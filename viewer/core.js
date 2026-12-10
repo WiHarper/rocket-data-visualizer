@@ -170,7 +170,64 @@ FV.prepare = function (raw) {
     baro.aglView = v;
   }
   FV.computeChase(F);
+  FV.computeTrack(F);
   return F;
+};
+
+// ---------------------------------------------------------------- sideways motion (estimate)
+// There is no GPS, so horizontal position is estimated by dead reckoning: the IMU's specific force,
+// rotated to the world by the gyro attitude, minus gravity as measured on the pad, integrated twice
+// from first motion. Valid while the rocket flies on its own (launch to ejection); after the ejection
+// shock the chute swings and the estimate would only drift, so the position is held there and the
+// rocket descends vertically from that point. Heading is relative (no compass): the direction of the
+// track is real relative to the pad attitude, its compass bearing is not known. Needs the gyro.
+FV.computeTrack = function (F) {
+  F.track = null;
+  if (!F.has_gyro) return;
+  const imu = F.imu, e = F.ev;
+  const tStop = (e.shock != null && e.shock > e.apogee - 3 ? e.shock : e.apogee + 1) - 0.03;
+  const world = (i) => {
+    const f = [imu.ax[i], imu.ay[i], imu.az[i]], [w, x, y, z] = FV.quatAt(imu, imu.t[i]);
+    const cx = y * f[2] - z * f[1], cy = z * f[0] - x * f[2], cz = x * f[1] - y * f[0];
+    return [f[0] + 2 * (w * cx + y * cz - z * cy), f[1] + 2 * (w * cy + z * cx - x * cz), f[2] + 2 * (w * cz + x * cy - y * cx)];
+  };
+  // Gravity and accel bias in world axes, from the pad.
+  const g = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < imu.t.length && imu.t[i] < -0.2; i++) {
+    if (imu.t[i] < -2) continue;
+    const a = world(i);
+    g[0] += a[0]; g[1] += a[1]; g[2] += a[2]; n++;
+  }
+  if (!n) return;
+  g[0] /= n; g[1] /= n; g[2] /= n;
+  // Integrate (trapezoid) on the IMU's own samples, from first motion to the ejection shock.
+  const ts = [0], px = [0], py = [0], pz = [0];
+  let vx = 0, vy = 0, vz = 0, x = 0, y = 0, z = 0, prevA = null, prevT = 0;
+  for (let i = 0; i < imu.t.length; i++) {
+    const t = imu.t[i];
+    if (t <= 0) continue;
+    if (t > tStop) break;
+    const w = world(i), a = [w[0] - g[0], w[1] - g[1], w[2] - g[2]], dt = t - prevT;
+    const pa = prevA || a;
+    const nvx = vx + 0.5 * (pa[0] + a[0]) * dt, nvy = vy + 0.5 * (pa[1] + a[1]) * dt, nvz = vz + 0.5 * (pa[2] + a[2]) * dt;
+    x += 0.5 * (vx + nvx) * dt; y += 0.5 * (vy + nvy) * dt; z += 0.5 * (vz + nvz) * dt;
+    vx = nvx; vy = nvy; vz = nvz; prevA = a; prevT = t;
+    ts.push(t); px.push(x); py.push(y); pz.push(z);
+  }
+  // Resample to a 120 Hz grid for fast lookup; hold after the end.
+  const dt = 1 / 120, N = Math.ceil(tStop / dt) + 2, gx = new Float32Array(N), gy = new Float32Array(N);
+  for (let k = 0; k < N; k++) { const t = Math.min(k * dt, prevT); gx[k] = FV.interp(ts, px, t); gy[k] = FV.interp(ts, py, t); }
+  // Quality check: the same integration vertically, against the baro altitude at the stop time.
+  const zBaro = FV.interp(F.baro.t, F.baro.aglView, prevT);
+  F.track = { dt, x: gx, y: gy, tEnd: prevT, zErr: z - zBaro, end: [x, y] };
+};
+// Estimated sideways position (ENU east, north metres from the pad) at time t; 0 without a track.
+FV.trackAt = function (F, t) {
+  const tr = F.track;
+  if (!tr || t <= 0) return [0, 0];
+  const p = Math.min(tr.x.length - 1.001, t / tr.dt), i = Math.floor(p), f = p - i;
+  return [tr.x[i] + (tr.x[i + 1] - tr.x[i]) * f, tr.y[i] + (tr.y[i + 1] - tr.y[i]) * f];
 };
 
 // ---------------------------------------------------------------- chase camera
@@ -254,6 +311,7 @@ FV.sample = function (F, x) {
     t: x,
     agl: FV.interp(baro.t, baro.agl, x),
     aglView: FV.interp(baro.t, baro.aglView, x),
+    side: FV.trackAt(F, x),
     vz: FV.interp(baro.t, baro.vz, x),
     maxAgl: 0,
     axialG: avgW ? FV.meanBack(imu.t, imu.axialG, x, avgW) : FV.interp(imu.t, imu.axialG, x),

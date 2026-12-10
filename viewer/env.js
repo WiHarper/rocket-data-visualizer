@@ -1,7 +1,7 @@
 // Scenery: a high-desert launch site in the spirit of the Mojave. Rolling ground with washes, a dry
 // lakebed, 3D mountain ranges, creosote, grass, Joshua trees and rocks, and a club-launch site (pads,
 // rail, bunker, canopies, trucks, windsock, tower, power line). Decoration only, from a fixed seed, so
-// every frame and export looks the same. The flight data never moves the rocket horizontally.
+// every frame and export looks the same.
 //
 // Ground, rock and sky are photographs from Poly Haven (CC0), packed into vendor/polyhaven.js by
 // tools/make_assets.py. The sky photo lights the scene (image-based lighting); its sun was measured
@@ -10,8 +10,8 @@
 
 // Sky photo per preset; az = sun azimuth in the scene (rad, three.js x/z), gain = relative exposure.
 FV.PRESETS = {
-  midday: { sky: "midday", az: 0.96, gain: 1.0, fogDensity: 0.85e-4 },
-  golden: { sky: "golden", az: 0.34, gain: 0.85, fogDensity: 1.05e-4 },
+  midday: { sky: "midday", az: 0.96, gain: 1.0, clouds: 0.22, fogDensity: 0.85e-4 },
+  golden: { sky: "golden", az: 0.34, gain: 0.85, clouds: 0.18, fogDensity: 1.05e-4 },
 };
 
 FV.Env = class {
@@ -52,16 +52,54 @@ FV.Env = class {
     };
     this.tex = {};
     for (const [k, uri] of Object.entries(A.tex)) this.tex[k] = load(uri, k.endsWith("_diff"));
+    // Visible sky and lighting: the photo averaged down to a smooth, high-precision (half-float)
+    // map. The 8-bit JPEG itself shows its blocks and brightness steps when the ground camera zooms
+    // in to a few degrees; detail up there comes from the procedural clouds instead.
     this.skyTex = {};
+    const blank = new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+    blank.needsUpdate = true;
     for (const [k, s] of Object.entries(A.sky)) {
-      const t = load(s.img, true, false);
-      t.wrapS = THREE.RepeatWrapping;
-      t.generateMipmaps = false; // no mip seam at the wrap; the sky is barely minified
-      t.minFilter = THREE.LinearFilter;
-      this.skyTex[k] = t;
+      this.skyTex[k] = blank;
+      waits.push(new Promise((res) => {
+        const img = new Image();
+        img.onload = () => { this.skyTex[k] = this.smoothSky(img); res(); };
+        img.onerror = res;
+        img.src = s.img;
+      }));
     }
     // Resolves when every image has decoded; the scene re-applies the preset then (env map).
     this.ready = Promise.all(waits);
+  }
+
+  // Average the sky photo in linear light over 8x8 blocks (fractional precision, no JPEG blocks),
+  // blur once, and store as a 512x128 half-float texture with smooth bilinear filtering.
+  smoothSky(img) {
+    const W = img.naturalWidth, H = img.naturalHeight, B = 8, w = W / B, h = H / B;
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(img, 0, 0);
+    const px = x.getImageData(0, 0, W, H).data;
+    const lut = new Float32Array(256).map((_, i) => { const v = i / 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    const acc = new Float32Array(w * h * 3);
+    for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) {
+      const o = (yy * W + xx) * 4, k = (Math.floor(yy / B) * w + Math.floor(xx / B)) * 3;
+      acc[k] += lut[px[o]]; acc[k + 1] += lut[px[o + 1]]; acc[k + 2] += lut[px[o + 2]];
+    }
+    const out = new Uint16Array(w * h * 4), toH = THREE.DataUtils.toHalfFloat, n = B * B;
+    for (let r = 0; r < h; r++) for (let q = 0; q < w; q++) {
+      let sr = 0, sg = 0, sb = 0, cnt = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const rr = Math.min(h - 1, Math.max(0, r + dy)), qq = (q + dx + w) % w, k = (rr * w + qq) * 3, wt = dx || dy ? 1 : 2;
+        sr += acc[k] * wt; sg += acc[k + 1] * wt; sb += acc[k + 2] * wt; cnt += wt;
+      }
+      const o = ((h - 1 - r) * w + q) * 4; // image row 0 (zenith) -> top of the texture
+      out[o] = toH(sr / cnt / n); out[o + 1] = toH(sg / cnt / n); out[o + 2] = toH(sb / cnt / n); out[o + 3] = toH(1);
+    }
+    const t = new THREE.DataTexture(out, w, h, THREE.RGBAFormat, THREE.HalfFloatType);
+    t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping;
+    t.magFilter = t.minFilter = THREE.LinearFilter;
+    t.needsUpdate = true;
+    return t;
   }
 
   // ------------------------------------------------------------ height field
@@ -187,30 +225,68 @@ FV.Env = class {
   }
 
   // ------------------------------------------------------------ sky
-  // The sky photo (upper hemisphere, sun painted out) plus an analytic sun disc. Below the horizon:
-  // a ground colour, so the reflection/lighting map has a floor.
+  // The sky photo's colours (upper hemisphere, sun painted out) plus an analytic sun disc and two
+  // procedural cloud layers: scattered cumulus ~2.4 km up and thin cirrus ~8 km up. The clouds are
+  // noise evaluated per pixel, so they stay sharp at any zoom. Below the horizon: a ground colour, so
+  // the reflection/lighting map has a floor.
   buildSky() {
     const m = new THREE.ShaderMaterial({
       depthWrite: false, depthTest: false, side: THREE.BackSide,
       uniforms: {
         uSky: { value: null }, uRot: { value: 0 }, uGain: { value: 1 }, uSun: { value: this.sunDir },
         uSunRad: { value: new THREE.Vector3() }, uGround: { value: new THREE.Vector3() }, uDisc: { value: 1 },
+        uNoise: { value: this.noiseTex }, uT: { value: 0 }, uCov: { value: 0.3 }, uCloudSun: { value: new THREE.Vector3() },
+        uCloudAmb: { value: new THREE.Vector3() }, uCloudWind: { value: new THREE.Vector2(7, 2.5) },
       },
       vertexShader: `varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }`,
-      fragmentShader: `uniform sampler2D uSky; uniform float uRot, uGain, uDisc; uniform vec3 uSun, uSunRad, uGround; varying vec3 vD;
+      fragmentShader: `uniform sampler2D uSky, uNoise; uniform float uRot, uGain, uDisc, uT, uCov; uniform vec3 uSun, uSunRad, uGround, uCloudSun, uCloudAmb;
+        uniform vec2 uCloudWind; varying vec3 vD;
         vec3 skyAt(vec3 d){
           float c = cos(uRot), s = sin(uRot);
           vec3 q = vec3(d.x * c + d.z * s, d.y, -d.x * s + d.z * c);
           vec2 uv = vec2(atan(q.z, q.x) * 0.15915494 + 0.5, asin(clamp(q.y, 0.0, 1.0)) * 0.63661977);
           return texture2D(uSky, vec2(uv.x, max(uv.y, 0.002))).rgb * uGain;
         }
+        float fbm(vec2 p, int oct){
+          float s = 0.0, a = 0.5; mat2 R = mat2(0.8, -0.6, 0.6, 0.8);
+          for (int i = 0; i < 8; i++) { if (i >= oct) break; s += a * texture2D(uNoise, p).r; p = R * p * 2.07 + 0.31; a *= 0.5; }
+          return clamp((s / (1.0 - pow(0.5, float(oct))) - 0.5) * 2.8 + 0.5, 0.0, 1.0); // normalised, contrast-stretched
+        }
+        // Cumulus: coverage from low octaves, edges eroded by fine ones; lit side from the density
+        // gradient towards the sun, darker thick cores, a silver lining looking towards the sun.
+        vec4 cumulus(vec3 d){
+          float H = 2400.0 - cameraPosition.y, dist = H / d.y;
+          vec2 cp = cameraPosition.xz + d.xz * dist + uCloudWind * uT;
+          vec2 sxz = normalize(uSun.xz + 1e-4);
+          float n = fbm(cp / 9000.0, 8), ns = fbm((cp + sxz * 400.0) / 9000.0, 5);
+          float lo = 1.0 - uCov;
+          float dens = smoothstep(lo - 0.06, lo + 0.26, n);
+          if (dens <= 0.0) return vec4(0.0);
+          float lit = clamp(0.62 + (n - ns) * 4.0, 0.22, 1.0) * mix(1.0, 0.72, smoothstep(lo + 0.1, lo + 0.3, n));
+          float silver = pow(max(dot(d, uSun), 0.0), 10.0) * (1.0 - dens) * 1.5;
+          vec3 col = uCloudSun * (lit + silver) + uCloudAmb;
+          float fade = smoothstep(0.06, 0.3, d.y) * exp(-dist / 30000.0);
+          return vec4(col, dens * fade);
+        }
+        vec4 cirrus(vec3 d){
+          float H = 8000.0 - cameraPosition.y, dist = H / d.y;
+          vec2 cp = cameraPosition.xz + d.xz * dist + uCloudWind * 2.0 * uT;
+          vec2 q = mat2(0.94, -0.34, 0.34, 0.94) * cp / vec2(16000.0, 3500.0);
+          float n = fbm(q, 6) * 0.75 + fbm(cp / 1800.0, 3) * 0.25;
+          float a = smoothstep(0.62, 0.9, n) * 0.22 * smoothstep(0.08, 0.35, d.y) * exp(-dist / 60000.0);
+          return vec4(uCloudSun * 0.85 + uCloudAmb * 1.1, a);
+        }
         void main(){
           vec3 d = normalize(vD);
           vec3 c = skyAt(d);
-          if (d.y < 0.0) c = mix(c, uGround, smoothstep(0.0, -0.04, d.y));
           float s = dot(d, uSun);
           c += uSunRad * smoothstep(0.999985, 0.999993, s) * uDisc;          // disc, ~0.3 deg
           c += uSunRad * 0.0006 * pow(max(s, 0.0), 2000.0) * uDisc;            // tight glow
+          if (d.y > 0.012 && uCov > 0.0) {
+            vec4 ci = cirrus(d); c = mix(c, ci.rgb, ci.a);
+            vec4 cu = cumulus(d); c = mix(c, cu.rgb, cu.a);
+          }
+          if (d.y < 0.0) c = mix(c, uGround, smoothstep(0.0, -0.04, d.y));
           gl_FragColor = vec4(c, 1.0);
           #include <colorspace_fragment>
         }`,
@@ -220,7 +296,6 @@ FV.Env = class {
     this.sky.frustumCulled = false;
     this.group.add(this.sky);
   }
-
   // Image-based lighting from the sky photo and the floor colour (diffuse light and reflections).
   buildEnvMap() {
     const sc = new THREE.Scene();
@@ -315,19 +390,50 @@ FV.Env = class {
       uLake: { value: new THREE.Vector4(L.x, L.z, L.a, L.b) }, uLakeRot: { value: L.rot },
     };
     const decl = `uniform sampler2D tSandD, tSandN, tSandA, tStD, tStN, tStA, tLakeD, tLakeN, tRockD, tRockN, uNoise, uMap;
-      uniform float uExt, uLakeRot; uniform vec4 uLake;`;
+      uniform float uExt, uLakeRot; uniform vec4 uLake;
+      // Large-scale relief for distant slopes: ridged noise (gullies) plus two finer octaves, as a
+      // height field whose gradient bends the normal. Smooth at any zoom, nothing repeats visibly.
+      float fvRelief(vec2 q){
+        return (1.0 - abs(2.0 * texture2D(uNoise, q / 420.0).r - 1.0)) + 0.35 * texture2D(uNoise, q / 110.0).r + 0.12 * texture2D(uNoise, q / 31.0).r;
+      }
+      // Distant scrub: one dark dot per bush on a jittered 6 m grid (about 65% of cells), with
+      // anti-aliasing: once a dot is smaller than a pixel, its average darkening is used instead.
+      vec2 fvH2(vec2 q){ q = vec2(dot(q, vec2(127.1, 311.7)), dot(q, vec2(269.5, 183.3))); return fract(sin(q) * 43758.5453); }
+      // A bush stands up, a dot lies flat: seen at a grazing angle a dot squashes into a dash, so
+      // each dot is stretched along the line of sight (vd, by k) to look round on screen.
+      float fvScrub(vec2 q, vec2 vd, float k){
+        vec2 c = floor(q / 6.0), f = fract(q / 6.0); float m = 0.0;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 o = vec2(i, j), h = fvH2(c + o), h2 = fvH2(c + o + 17.3);
+          vec2 dv = f - o - (0.15 + 0.7 * h);
+          float along = dot(dv, vd), across = dot(dv, vec2(-vd.y, vd.x));
+          float r = (0.05 + 0.15 * h2.x * h2.x) * (0.85 + 0.3 * h.y), d = length(vec2(along / k, across));
+          float occ = 0.25 + 0.6 * texture2D(uNoise, (c + o) * 6.0 / 170.0).r;   // patchy density
+          m = max(m, step(1.0 - occ, h2.y) * smoothstep(r, r * 0.3, d) * (0.6 + 0.4 * h.x));
+        }
+        float fw = length(fwidth(q)) / 6.0;
+        return mix(m, 0.05, smoothstep(0.12, 0.5, fw));
+      }
+      vec3 fvReliefN(vec2 q, vec3 N, float amp){
+        float e = 3.0, h0 = fvRelief(q), hx = fvRelief(q + vec2(e, 0.0)), hz = fvRelief(q + vec2(0.0, e));
+        return normalize(N - vec3(hx - h0, 0.0, hz - h0) * (amp / e));
+      }`;
     // Photo ground at two scales and rotations blended by noise (no visible tiling), stony patches,
     // the cracked lakebed, rock on slopes and peaks; tinted by the site map; normals fade with range.
     const body = `
       vec3 Ng = normalize(vFvN); vec2 p = vFvW.xz;
       float dist = length(vFvW - cameraPosition);
       float fd = 1.0 - smoothstep(60.0, 700.0, dist);
+      // Photo albedo fades to its average colour with range: a texture that repeats every few metres
+      // shows as a regular pattern through a long lens. Variation far away comes from noise instead.
+      float fa = 1.0 - smoothstep(120.0, 600.0, dist);
+      #define NF(t, v) mix(textureLod(t, vec2(0.5), 20.0).rgb, v, fa)
       const float C = 0.80902, S = 0.58779;
       vec2 uA = p / 2.1, uB = vec2(C * p.x - S * p.y, S * p.x + C * p.y) / 5.3;
       vec3 TA = fvTan(vec3(1.0, 0.0, 0.0), Ng), BA = fvTan(vec3(0.0, 0.0, 1.0), Ng);
       vec3 TB = fvTan(vec3(C, 0.0, -S), Ng), BB = fvTan(vec3(S, 0.0, C), Ng);
       float wB = smoothstep(0.36, 0.64, texture2D(uNoise, p / 29.0).r);
-      vec3 alb = mix(texture2D(tSandD, uA).rgb, texture2D(tSandD, uB).rgb, wB);
+      vec3 alb = NF(tSandD, mix(texture2D(tSandD, uA).rgb, texture2D(tSandD, uB).rgb, wB));
       vec3 nrm = normalize(mix(fvToW(fvNor(tSandN, uA), TA, BA, Ng), fvToW(fvNor(tSandN, uB), TB, BB, Ng), wB));
       vec3 arm = mix(texture2D(tSandA, uA).rgb, texture2D(tSandA, uB).rgb, wB);
       // Stony patches.
@@ -335,7 +441,7 @@ FV.Env = class {
       if (ws > 0.001) {
         vec2 uS = p / 2.7;
         ws = clamp(ws * 1.6 - 0.6 * (1.0 - dot(texture2D(tStD, uS).rgb, vec3(0.6))), 0.0, 1.0);
-        alb = mix(alb, texture2D(tStD, uS).rgb, ws);
+        alb = mix(alb, NF(tStD, texture2D(tStD, uS).rgb), ws);
         nrm = normalize(mix(nrm, fvToW(fvNor(tStN, uS), TA, BA, Ng), ws));
         arm = mix(arm, texture2D(tStA, uS).rgb, ws);
       }
@@ -344,7 +450,7 @@ FV.Env = class {
       float lake = smoothstep(1.05, 0.62, length(vec2((dl.x * c + dl.y * s) / uLake.z, (-dl.x * s + dl.y * c) / uLake.w)));
       if (lake > 0.001) {
         vec2 uL = p / 3.4;
-        alb = mix(alb, texture2D(tLakeD, uL).rgb * vec3(1.12, 1.1, 1.06), lake);
+        alb = mix(alb, NF(tLakeD, texture2D(tLakeD, uL).rgb) * vec3(1.12, 1.1, 1.06), lake);
         nrm = normalize(mix(nrm, fvToW(fvNor(tLakeN, uL), TA, BA, Ng), lake));
         arm = mix(arm, vec3(1.0, 0.95, 0.0), lake);
       }
@@ -353,6 +459,7 @@ FV.Env = class {
       vec3 tint = texture2D(uMap, clamp(p / uExt + 0.5, 0.001, 0.999)).rgb / base;
       alb *= mix(vec3(1.0), tint, 0.5 * (1.0 - lake * 0.8));
       alb *= 0.86 + 0.28 * texture2D(uNoise, p / 190.0).r;
+      alb *= mix(0.84 + 0.2 * texture2D(uNoise, p / 53.0).r + 0.12 * texture2D(uNoise, p / 17.0).r, 1.0, fa);
       float al = dot(alb, vec3(0.3, 0.59, 0.11));
       alb = mix(vec3(al), alb, 0.62) * vec3(1.08, 1.02, 0.94) * 1.18;
       // Rock on slopes and peaks (biplanar, two scales).
@@ -360,18 +467,30 @@ FV.Env = class {
       float rk = clamp(smoothstep(0.14, 0.4, slope + (n2 - 0.5) * 0.25) + smoothstep(40.0, 220.0, vFvW.y) * 0.6, 0.0, 1.0);
       vec3 farN = Ng;
       if (rk > 0.001) {
-        bool xs = abs(Ng.x) > abs(Ng.z);
-        vec2 ur = (xs ? vFvW.zy : vFvW.xy);
-        vec3 TR = fvTan(xs ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), Ng), BR = fvTan(vec3(0.0, 1.0, 0.0), Ng);
-        vec3 r1 = texture2D(tRockD, ur / 7.0).rgb, r2 = texture2D(tRockD, ur / 53.0).rgb;
-        vec3 rock = mix(r1, r2, 0.5) * vec3(1.1, 1.04, 0.97) * (0.92 + 0.12 * sin(vFvW.y * 0.11 + n2 * 9.0));
-        // Mountains seen from km away: large-scale relief from the rock normals (not faded with range),
-        // darker desert-varnish patches and steeper faces.
-        rock *= (0.68 + 0.6 * texture2D(uNoise, ur / 900.0).r) * (1.0 - 0.25 * smoothstep(0.35, 0.8, slope));
-        farN = fvToW(fvNor(tRockN, ur / 160.0) * vec3(1.6, 1.6, 1.0), TR, BR, Ng);
+        // Triplanar with smooth weights: blend the three projections instead of switching between
+        // them, which left blocky patches with straight seams on the hills.
+        vec3 tw = pow(abs(Ng), vec3(4.0)); tw /= dot(tw, vec3(1.0));
+        vec2 ux = vFvW.zy, uy = vFvW.xz, uz = vFvW.xy;
+        vec3 TX = fvTan(vec3(0.0, 0.0, 1.0), Ng), TY = fvTan(vec3(1.0, 0.0, 0.0), Ng), TZ = TY;
+        vec3 BX = fvTan(vec3(0.0, 1.0, 0.0), Ng), BY = fvTan(vec3(0.0, 0.0, 1.0), Ng), BZ = BX;
+        #define TRI_D(S) (texture2D(tRockD, ux / S).rgb * tw.x + texture2D(tRockD, uy / S).rgb * tw.y + texture2D(tRockD, uz / S).rgb * tw.z)
+        #define TRI_N(S, k) normalize(fvToW(fvNor(tRockN, ux / S) * k, TX, BX, Ng) * tw.x + fvToW(fvNor(tRockN, uy / S) * k, TY, BY, Ng) * tw.y + fvToW(fvNor(tRockN, uz / S) * k, TZ, BZ, Ng) * tw.z)
+        vec3 rock = NF(tRockD, mix(TRI_D(7.0), TRI_D(53.0), 0.5)) * vec3(1.1, 1.04, 0.97) * (0.92 + 0.12 * sin(vFvW.y * 0.11 + n2 * 9.0));
+        // Mountains seen from km away: procedural relief (not faded with range), darker
+        // desert-varnish patches and steeper faces.
+        rock *= (0.68 + 0.6 * texture2D(uNoise, p / 900.0).r) * (1.0 - 0.25 * smoothstep(0.35, 0.8, slope));
+        farN = fvReliefN(p, Ng, 18.0);
         alb = mix(alb, rock, rk);
-        nrm = normalize(mix(nrm, fvToW(fvNor(tRockN, ur / 7.0), TR, BR, Ng), rk));
-        arm = mix(arm, vec3(0.9, 0.85, 0.0), rk);
+        nrm = normalize(mix(nrm, TRI_N(7.0, vec3(1.0)), rk));        arm = mix(arm, vec3(0.9, 0.85, 0.0), rk);
+      }
+      // Distant scrub beyond the modelled bushes, not on the lakebed or steep rock.
+      float scrubW = smoothstep(380.0, 520.0, dist) * (1.0 - lake) * (1.0 - smoothstep(0.3, 0.7, rk));
+      if (scrubW > 0.001) {
+        vec3 vw = vFvW - cameraPosition;
+        vec2 vd = normalize(vw.xz + 1e-4);
+        float k = clamp(0.75 / max(abs(dot(normalize(vw), Ng)), 0.05), 1.0, 4.0);
+        float sc = fvScrub(p, vd, k);
+        alb = mix(alb, vec3(0.15, 0.15, 0.09) * (0.8 + 0.4 * texture2D(uNoise, p / 9.0).r), 0.75 * scrubW * sc);
       }
       // Far away the photo detail fades out; keep its average darkening (occlusion, bumpy shading)
       // so there is no bright band where the fade happens.
@@ -523,10 +642,12 @@ FV.Env = class {
       const h = 0.15 + this.rnd() * 0.06, v = 1.0 + this.rnd() * 0.35;
       return { p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(h, 0.1 + this.rnd() * 0.12, 0.5).multiplyScalar(v) };
     };
-    const nearItems = this.scatter(4200, 22, 320).map(([x, y, z]) => mk(x, y, z));
-    const farItems = this.scatter(13000, 320, 3200).map(([x, y, z]) => mk(x, y, z));
+    // Detailed bushes out to 450 m; cheap ones (9 leaf cards, no stems, no shadows) out to 3.5 km at
+    // a density that thins gently with range, so distant ground isn't bare through a long lens.
+    const nearItems = this.scatter(7500, 22, 450).map(([x, y, z]) => mk(x, y, z));
+    const farItems = [...this.scatter(22000, 450, 1400), ...this.scatter(26000, 1400, 3500)].map(([x, y, z]) => mk(x, y, z));
     this.chunked(near, mat, nearItems, 60);
-    this.chunked(far, mat, farItems, 500, false);
+    this.chunked(far, mat, farItems, 400, false);
     // Contact shade: a soft dark patch under each bush near the pad.
     const c2 = document.createElement("canvas"); c2.width = c2.height = 64;
     const x2 = c2.getContext("2d"), gr = x2.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -561,7 +682,7 @@ FV.Env = class {
     const geo = this.merge(parts, true);
     const mat = new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.9 });
     const o = new THREE.Object3D();
-    const items = this.scatter(9000, 6, 160).map(([X, Y, Z]) => {
+    const items = this.scatter(16000, 6, 260).map(([X, Y, Z]) => {
       const s = 0.6 + this.rnd() * 0.9;
       o.position.set(X, Y - 0.01, Z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(s, s * (0.7 + this.rnd() * 0.6), s); o.updateMatrix();
       return { p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(0.11 + this.rnd() * 0.03, 0.3, 0.5).multiplyScalar(1.5 + this.rnd() * 0.4) };
@@ -856,6 +977,9 @@ FV.Env = class {
     u.uGain.value = G;
     u.uSunRad.value.set(...A.sunCol).multiplyScalar(60 * G);
     u.uGround.value.set(0.34, 0.27, 0.19).multiplyScalar((E * G) / Math.PI);
+    u.uCov.value = P.clouds;
+    u.uCloudSun.value.set(...A.sunCol).multiplyScalar((A.sunE * G * 0.8) / Math.PI);
+    u.uCloudAmb.value.set(0.72, 0.78, 0.9).multiplyScalar((A.skyE * G * 0.9) / Math.PI);
     this.haze.setRGB(...A.horizon).multiplyScalar(G * 1.05).multiply(new THREE.Color(1.04, 1.0, 0.94));
     this.buildEnvMap();
     return { sunCol: new THREE.Color(...A.sunCol), sunI: A.sunE * G, fog: this.haze, fogDensity: P.fogDensity, sunSky: A.sunCol };
@@ -864,6 +988,7 @@ FV.Env = class {
   // Keep the sky dome centred on the camera; flutter the windsock.
   update(camera, t = 0) {
     this.sky.position.copy(camera.position);
+    this.sky.material.uniforms.uT.value = t;
     if (this.sock) {
       this.sock.rotation.y = Math.atan2(-this.wind.z, this.wind.x) + 0.12 * Math.sin(t * 1.7) + 0.05 * Math.sin(t * 4.3);
       this.sock.rotation.z = -0.25 + 0.06 * Math.sin(t * 2.9);
