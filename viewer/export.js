@@ -1,5 +1,5 @@
 // Frame-exact export: PNG of the current frame, MP4 (WebCodecs H.264 + mp4-muxer) and GIF (gifenc).
-// The stage is re-laid out at 1920 px wide, every frame is rendered at a fixed time step, and the
+// The stage is re-laid out in the fixed 16:9 layout at 1920 px wide, every frame is rendered at a fixed time step, and the
 // canvases (3D, charts, HUD) are composited. Nothing is screen-recorded.
 "use strict";
 
@@ -47,7 +47,7 @@ FV.Exporter = class {
   // resolution. A full-frame view sizes the 3D canvas to the whole output and switches its camera.
   async atSize(W, H, fn, cine, view = FV.EXPORT_VIEWS.dash) {
     const app = this.app, sc = app.scene, dpr = devicePixelRatio;
-    const old = app.cssW, oldMode = sc.mode, oldRest = sc.REST, oldQ = sc.qi;
+    const oldMode = sc.mode, oldRest = sc.REST, oldQ = sc.qi;
     await sc.env.ready; // photo textures decoded
     app.exporting = true;
     sc.setQuality(FV.QUALITY.length - 1); // exports always at the top quality, whatever the live level
@@ -63,7 +63,7 @@ FV.Exporter = class {
       app.exporting = false; sc.cinematic = false; sc.REST = oldRest;
       sc.setQuality(oldQ);
       if (sc.mode !== oldMode) sc.setMode(oldMode, true);
-      app.layout(old); app.render();
+      app.layout(); app.render();
     }
   }
 

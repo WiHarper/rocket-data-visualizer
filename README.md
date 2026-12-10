@@ -32,10 +32,13 @@ An offline viewer for rocket flight logs from TinyFC (and the old L1 flight comp
 2. **Open `index.html`** in Chrome or Edge (double-click). It works from `file://`.
    - Optional server: `python -m http.server 8765`, then open <http://localhost:8765/>.
 
-**Views are linkable:** `index.html?flight=synthetic&t=0.9&win=boost&cam=wide&speed=0.1&auto=0`. **Copy link** puts the current flight, moment, camera and settings in a link like this (not for your own loaded data, which stays in the browser).
+**Views are linkable:** `index.html?flight=synthetic&t=0.9&win=boost&cam=ground&speed=0.1&auto=1`. **Copy link** puts the current flight, moment, camera and settings in a link like this (not for your own loaded data, which stays in the browser).
 - `win` is `full`, `20`, `4`, `1`, `boost` or `a,b`.
-- `cam` is `chase` (default), `follow`, `ground`, `wide` or `free`; `chase=2` sets the Chase strength.
+- `cam` is `chase` (default) or `ground` (tripod); `chase=2` sets the Chase strength.
+- `auto=1` turns on Auto slow-mo (off by default).
 - `light` is `midday` (default) or `golden`.
+
+**Layout.** The live view fills the window: in a landscape window it widens (the 3D view gets 60% of the extra width), and in a tall window (narrower than 5:4) the 3D view sits above the charts. Exports always use the fixed 16:9 layout.
 
 **Controls.** The main bar has play, the scrubber, Flight, Load data, Camera, Speed and the Jump buttons. **Settings** holds Auto slow-mo, the chart window, Chase strength, Light and Quality; **Export** holds the export options; **About** lists the notes for the current flight and the credits.
 
@@ -46,9 +49,9 @@ An offline viewer for rocket flight logs from TinyFC (and the old L1 flight comp
 | Seek | Drag the scrubber, or click on a chart |
 | Zoom the charts | Drag on any chart (all charts follow). Double-click to reset. |
 | Chart window | Whole flight, Follow 20/4/1 s, or Boost close-up (shows the 960 Hz detail versus 20 Hz) |
-| Camera | **Chase (accel)** (default): true scale, and measured acceleration moves the rocket within the frame; drag to orbit. **Follow**: the same, with the rocket fixed in the frame. **Ground (tripod)**: like real launch footage, from a tripod 40 m from the pad at eye height; an operator pans to follow the rocket, zooms out for the boost and in for the coast, apogee and descent, with a little hand-held wobble (`cam=ground`). **Wide**: whole flight, rocket enlarged, with the factor shown. **Free**. |
+| Camera | **Chase** (default): true scale, and measured acceleration moves the rocket within the frame; drag to orbit, scroll to zoom. **Tripod**: like real launch footage, from a tripod 40 m from the pad at eye height; an operator pans to follow the rocket, zooms out for the boost and in for the coast, apogee and descent, with a little hand-held wobble (`cam=ground`). |
 | Chase strength | 0.5× to 3× (Chase camera only) |
-| Speed | 0.05× to 10×. **Auto slow-mo** plays the boost at 0.1×, ejection at 0.15×, apogee and landing at 0.4×, and the descent at 4×. |
+| Speed | 0.05× to 10×. **Auto slow-mo** (off by default, in Settings) plays the boost at 0.1×, ejection at 0.15×, apogee and landing at 0.4×, and the descent at 4×. |
 | Quality | **Auto** (default), High, Medium or Low, for the live 3D view only; exports always render at High. High renders at up to 2× the screen resolution with ambient occlusion and an 8k shadow map; Medium at screen resolution without ambient occlusion and a 4k shadow map; Low below screen resolution without bloom and a 2k shadow map. Auto times a few frames once the scenery is loaded (and again after a window resize) to pick a start level, then, while playing, steps down when frames drop under 40 fps and up while they keep pace with the display. If a step down doesn't speed things up (the limit is the CPU or the display, not the 3D), it undoes it and stops adjusting. The choice is remembered in the browser. |
 
 **Phones** get a notice instead of the viewer (it needs a large screen and a desktop GPU), with a "Try anyway" button. The notice stops the page before the 3D scenery downloads.

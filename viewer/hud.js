@@ -42,14 +42,6 @@ FV.Hud = class {
     if ((app.playing || app.exporting) && Math.abs(sp - 1) > 0.01) c.fillText(`${sp < 1 ? "slow motion " + sp.toFixed(2) : sp.toFixed(sp < 10 ? 1 : 0)}×`, FV.L.W - 16, 43);
     c.textAlign = "left";
 
-    if (app.scene.mode === "wide" && app.scene.k > 1.5) {
-      c.textAlign = "right";
-      c.font = font(600, 11);
-      c.shadowColor = "rgba(0,0,0,0.7)"; c.shadowBlur = 4;
-      c.fillStyle = "#f2f2f2";
-      c.fillText(`rocket drawn ${Math.round(app.scene.k)}× size`, V.x + V.w - 12, V.y + 22);
-      c.shadowBlur = 0;
-    }
     c.textAlign = "left";
 
     // Bottom panel: readouts and dials.
