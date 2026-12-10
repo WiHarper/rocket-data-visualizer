@@ -678,42 +678,35 @@ FV.Scene = class {
     return { pos: g.C, aim, fov, dx: w(1.3, 0.4, 3.7) * k, dy: w(1.1, 1.9, 2.9) * k };
   }
   // ------------------------------------------------------------ views
-  setMode(mode, reset) {
+  // Two cameras: "chase" (orbitable, follows the rocket, moved by measured acceleration) and
+  // "ground" (the tripod operator). Anything else falls back to chase.
+  setMode(mode) {
+    if (mode !== "ground") mode = "chase";
     this.mode = mode;
-    const apo = this.apo;
-    const wide = mode === "wide";
-    this.k = wide ? Math.max(1, apo / 12 / this.L) : 1;
-    const h = wide ? Math.max(1, apo / 12) : 1; // horizontal decor scale
-    this.decor.scale.set(h, 1, h);
+    this.k = 1;
+    this.decor.scale.set(1, 1, 1);
     for (const s of this.labels) {
-      const sc = wide ? apo / 7 : 0.36;
-      s.visible = !wide || s.userData.major;
+      const sc = 0.36;
       s.scale.set(sc, sc / 4, 1);
-      s.position.set(s.userData.right ? 0.62 * h : -0.52 * h - sc * 1.02, s.userData.h, 0);
+      s.position.set(s.userData.right ? 0.62 : -0.52 - sc * 1.02, s.userData.h, 0);
     }
     const ground = mode === "ground";
     this.decor.visible = !ground;
-    if (ground) for (const s of this.labels) s.visible = false;
+    for (const s of this.labels) s.visible = !ground;
     this.controls.enabled = !ground;
-    this.trail.visible = wide;
-    this.smokeMat.uniforms.uScale.value = wide ? this.k * 0.07 : 1;
-    this.sparkMat.uniforms.uScale.value = wide ? this.k * 0.1 : 1;
-    if (reset || mode !== "free") this.resetCamera();
+    this.trail.visible = false;
+    this.smokeMat.uniforms.uScale.value = 1;
+    this.sparkMat.uniforms.uScale.value = 1;
+    this.resetCamera();
   }
 
   resetCamera() {
     if (this.mode === "ground") return;
-    const apo = this.apo;
     const p = this.rocket.position.clone();
-    if (this.mode === "wide") {
-      this.controls.target.set(0, apo * 0.52, 0);
-      this.camera.position.set(apo * 1.0, apo * 0.6, apo * 1.35);
-    } else {
-      // Aim a little below the rocket so it rests above the readout panel at the bottom of the view.
-      this.controls.target.copy(p).y -= this.REST;
-      this.camera.position.copy(p).add(new THREE.Vector3(1.2, 0.28 - this.REST, 1.45));
-    }
-    this.anchor = this.mode === "wide" ? null : p.clone();
+    // Aim a little below the rocket so it rests above the readout panel at the bottom of the view.
+    this.controls.target.copy(p).y -= this.REST;
+    this.camera.position.copy(p).add(new THREE.Vector3(1.2, 0.28 - this.REST, 1.45));
+    this.anchor = p.clone();
     this.zoom = 1;
     this.controls.update();
   }
@@ -759,11 +752,11 @@ FV.Scene = class {
     const n = FV.idx(F.baro.t, t) + 1;
     this.trail.geometry.setDrawRange(0, t < F.baro.t[0] ? 0 : n);
 
-    if (this.mode === "follow" || this.mode === "chase") {
-      // The camera tracks an anchor: the rocket itself (follow), or the rocket minus the
-      // acceleration-driven chase offset (ENU -> three.js), so the rocket moves within the frame.
+    if (this.mode === "chase") {
+      // The camera tracks an anchor: the rocket minus the acceleration-driven chase offset
+      // (ENU -> three.js), so the rocket moves within the frame.
       const anchor = this.rocket.position.clone();
-      if (this.mode === "chase" && s.chase) anchor.sub(new THREE.Vector3(s.chase[0], s.chase[2], -s.chase[1]));
+      if (s.chase) anchor.sub(new THREE.Vector3(s.chase[0], s.chase[2], -s.chase[1]));
       // Under the chute: frame rocket and canopy together (aim higher, step back), until it lands.
       const land = F.ev.landing ?? Infinity;
       const frame = Math.min(1, Math.max(0, (t - this.tEj - 0.2) / 1.2)) * (1 - Math.min(1, Math.max(0, (t - land - 0.5) / 1.5)));

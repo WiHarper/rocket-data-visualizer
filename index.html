@@ -46,7 +46,7 @@
     <label>Flight <select id="flight"></select></label>
     <button id="bload" title="Show your own flight log (CSV). Files stay in your browser.">Load data…</button>
     <label>Camera
-      <select id="cam"><option value="chase" selected>Chase</option><option value="follow">Follow</option><option value="ground">Ground (tripod)</option><option value="wide">Wide</option><option value="free">Free</option></select>
+      <select id="cam"><option value="chase" selected>Chase</option><option value="ground">Tripod</option></select>
     </label>
     <label>Speed
       <select id="speed">
@@ -60,7 +60,6 @@
       <button data-ev="shock">Ejection</button><button data-ev="landing">Landing</button>
     </span>
     <span class="spacer"></span>
-    <span id="valid"></span>
     <button id="blink" title="Copy a link to this flight, moment and camera">Copy link</button>
     <button popovertarget="pset">Settings</button>
     <button popovertarget="pexp">Export</button>
@@ -70,7 +69,7 @@
 
 <div id="pset" class="panel" popover>
   <h2>Settings</h2>
-  <label title="Slow down for boost, apogee, ejection and landing; speed up the descent"><input type="checkbox" id="auto" checked> Auto slow-mo</label>
+  <label title="Slow down for boost, apogee, ejection and landing; speed up the descent"><input type="checkbox" id="auto"> Auto slow-mo</label>
   <label>Charts
     <select id="win">
       <option value="full">Whole flight</option><option value="20">Follow 20 s</option><option value="4">Follow 4 s</option>

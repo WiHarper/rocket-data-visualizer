@@ -7,7 +7,7 @@ class App {
     this.el = {
       stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), clock: $("clock"),
       flight: $("flight"), speed: $("speed"), auto: $("auto"), win: $("win"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
-      xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"), valid: $("valid"),
+      xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
       xcine: $("xcine"), xvdash: $("xvdash"), xvchase: $("xvchase"), xvground: $("xvground"), xread: $("xread"), xres: $("xres"), xspp: $("xspp"), xblur: $("xblur"), xdof: $("xdof"),
       modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mcancel: $("mcancel"),
       quality: $("quality"), qinfo: $("qinfo"), blink: $("blink"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
@@ -157,7 +157,7 @@ class App {
     if (el.cam.value !== "chase") p.set("cam", el.cam.value);
     if (el.light.value !== "midday") p.set("light", el.light.value);
     if (el.speed.value !== "1") p.set("speed", el.speed.value);
-    if (!el.auto.checked) p.set("auto", "0");
+    if (el.auto.checked) p.set("auto", "1");
     if (el.chase.value !== "1") p.set("chase", el.chase.value);
     const w = this.charts.win;
     if (w !== "full") p.set("win", Array.isArray(w) ? w.map((x) => x.toFixed(3)).join(",") : el.win.value);
@@ -181,11 +181,6 @@ class App {
     this.charts.setFlight(F);
     this.el.scrub.min = F.tMin;
     this.el.scrub.max = F.tMax;
-    const v = F.validation || [];
-    const ok = v.filter((r) => r.ok).length;
-    this.el.valid.textContent = v.length ? `Validation: ${ok}/${v.length} checks pass` : "";
-    this.el.valid.className = ok === v.length ? "ok" : "bad";
-    this.el.valid.title = v.map((r) => `${r.ok ? "PASS" : "FAIL"}  ${r.check} = ${r.value == null ? "-" : r.value.toFixed(3)}  in [${r.lo}, ${r.hi}]`).join("\n");
     document.title = F.title + " | TinyFC flight viewer";
     this.el.fnotes.replaceChildren(...[F.subtitle, ...(F.notes || []), F.rocket_note].filter(Boolean).map((n) => Object.assign(document.createElement("li"), { textContent: n })));
     const up = this.el.flight.value === "upload";
@@ -196,15 +191,16 @@ class App {
     this.updateExportInfo();
   }
 
-  // Size the stage (CSS px). Default: fit the window above the controls.
-  // ?flight=synthetic&t=1.2&win=boost|full|20|4|1|a,b&cam=follow|chase|wide|free&chase=1&light=midday|golden&speed=0.1&auto=0
+  // Size the stage. layout(): fill the window above the controls (responsive design size).
+  // layout(cssW): the fixed 1280 x 720 export layout at cssW CSS px wide.
+  // ?flight=synthetic&t=1.2&win=boost|full|20|4|1|a,b&cam=chase|ground&chase=1&light=midday|golden&speed=0.1&auto=1
   applyUrl() {
     const p = new URLSearchParams(location.search), el = this.el;
     if (p.has("speed")) { el.speed.value = p.get("speed"); this.tl.speed = +p.get("speed"); }
     if (p.has("auto")) { el.auto.checked = p.get("auto") !== "0"; this.tl.auto = el.auto.checked; }
     if (p.has("chase")) el.chase.value = p.get("chase");
     if (p.has("light")) { el.light.value = p.get("light"); el.light.onchange(); }
-    if (p.has("cam")) { el.cam.value = p.get("cam"); el.cam.onchange(); }
+    if (p.has("cam")) { el.cam.value = p.get("cam") === "ground" ? "ground" : "chase"; el.cam.onchange(); }
     const w = p.get("win");
     if (w) {
       if (w.includes(",")) this.setChartWindow(w.split(",").map(Number));
@@ -216,13 +212,18 @@ class App {
 
   layout(cssW) {
     if (!this.F) return;
+    let W = 1280, H = 720;
     if (!cssW) {
-      const availW = window.innerWidth - 24;
-      const availH = window.innerHeight - this.el.controls.offsetHeight - 24;
-      cssW = Math.max(640, Math.floor(Math.min(availW, (availH * 16) / 9)));
+      const availW = Math.max(640, window.innerWidth - 24);
+      const availH = Math.max(360, window.innerHeight - this.el.controls.offsetHeight - 24);
+      const aspect = availW / availH;
+      if (aspect >= 1.25) { H = 720; W = Math.round(Math.min(2600, Math.max(1100, H * aspect))); }
+      else { W = 1000; H = Math.round(Math.min(1700, Math.max(800, W / aspect))); }
+      cssW = Math.floor(W * Math.max(0.5, Math.min(availW / W, availH / H)));
     }
+    FV.L = FV.makeLayout(W, H);
     this.cssW = cssW;
-    const s = cssW / FV.L.W, h = FV.L.H * s;
+    const s = cssW / FV.L.W, h = Math.floor(FV.L.H * s);
     const st = this.el.stage;
     st.style.width = cssW + "px";
     st.style.height = h + "px";

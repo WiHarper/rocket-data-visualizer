@@ -3,13 +3,19 @@
 const FV = (window.FV = {});
 FV.G = 9.80665;
 
-// Stage layout in design units (1280 x 720); the stage is scaled to fit, or to 1920 px for export.
-FV.L = {
-  W: 1280, H: 720,
-  head: 48,
-  view: { x: 0, y: 48, w: 560, h: 672 },
-  charts: { x: 566, y: 54, w: 708, h: 660 },
+// Stage layout in design units. Exports always use 1280 x 720 (scaled to 1920 or 3840 px wide).
+// Live, the stage fills the window: in landscape it stays 720 units tall and widens, the 3D view
+// taking 60% of the extra width; in a tall window the 3D view sits above the charts.
+FV.makeLayout = function (W, H) {
+  const head = 48;
+  if (W / H < 1.25) {
+    const vh = Math.round((H - head) * 0.5);
+    return { W, H, head, stacked: true, view: { x: 0, y: head, w: W, h: vh }, charts: { x: 6, y: head + vh + 6, w: W - 12, h: H - head - vh - 12 } };
+  }
+  const vw = Math.round(Math.max(440, 560 + 0.6 * (W - 1280)));
+  return { W, H, head, view: { x: 0, y: head, w: vw, h: H - head }, charts: { x: vw + 6, y: head + 6, w: W - vw - 12, h: H - head - 12 } };
 };
+FV.L = FV.makeLayout(1280, 720);
 
 FV.STATES = [
   { name: "INIT", color: null },
