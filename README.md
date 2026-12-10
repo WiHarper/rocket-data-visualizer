@@ -38,20 +38,24 @@ An offline viewer for rocket flight logs from TinyFC (and the old L1 flight comp
 - `auto=1` turns on Auto slow-mo (off by default).
 - `light` is `midday` (default) or `golden`.
 
-**Layout.** The live view fills the window: in a landscape window it widens (the 3D view gets 60% of the extra width), and in a tall window (narrower than 5:4) the 3D view sits above the charts. Exports always use the fixed 16:9 layout.
+**Layout.** The viewer is one full-window app: the header (flight picker and clock), the 3D view and charts, and one control bar at the bottom. The stage fills the window: in a landscape window it widens (the 3D view gets 60% of the extra width), and in a tall window (narrower than 5:4) the 3D view sits above the charts. Exports always use the fixed 16:9 layout.
 
-**Controls.** The main bar has play, the scrubber, Flight, Load data, Camera, Speed and the Jump buttons. **Settings** holds Auto slow-mo, the chart window, Chase strength, Light and Quality; **Export** holds the export options; **About** lists the notes for the current flight and the credits.
+**Controls.** The flight picker is the title in the header (its last entry, "Load your own data…", opens Load data). The bar has play, the scrubber with clickable event marks (Launch, Burnout, Apogee, Ejection, Landing; a label that would overlap its neighbour shows on hover), the speed toggle (¼× ½× 1× 2× 5×), the camera toggle (Chase / Tripod), and icons for Load data, Copy link, Export, Settings, Help, About and Fullscreen. **Settings** holds Auto slow-mo, the chart window, Chase strength, Light and Quality; **Export** the export options; **Help** (or `?`) the keys; **About** the notes for the current flight and the credits. In fullscreen (`F`) the stage takes the whole screen and the bar floats over it, fading after 2.5 s without mouse movement.
 
 | Action | Control |
 |---|---|
 | Play or pause | Space or ▶ |
+| Jump to an event | Click its mark above the scrubber |
+| Camera | `C` switches Chase / Tripod |
+| Whole flight on the charts | `W` |
+| Fullscreen | `F` |
 | Step | ← / → (one IMU sample, or 50 ms at 20 Hz). Add Shift for 1 s. |
 | Seek | Drag the scrubber, or click on a chart |
 | Zoom the charts | Drag on any chart (all charts follow). Double-click to reset. |
 | Chart window | Whole flight, Follow 20/4/1 s, or Boost close-up (shows the 960 Hz detail versus 20 Hz) |
 | Camera | **Chase** (default): true scale, and measured acceleration moves the rocket within the frame; drag to orbit, scroll to zoom. **Tripod**: like real launch footage, from a tripod 40 m from the pad at eye height; an operator pans to follow the rocket, zooms out for the boost and in for the coast, apogee and descent, with a little hand-held wobble (`cam=ground`). |
 | Chase strength | 0.5× to 3× (Chase camera only) |
-| Speed | 0.05× to 10×. **Auto slow-mo** (off by default, in Settings) plays the boost at 0.1×, ejection at 0.15×, apogee and landing at 0.4×, and the descent at 4×. |
+| Speed | ¼× to 5× (a link can set any speed, e.g. `speed=0.1`). **Auto slow-mo** (off by default, in Settings) plays the boost at 0.1×, ejection at 0.15×, apogee and landing at 0.4×, and the descent at 4×. |
 | Quality | **Auto** (default), High, Medium or Low, for the live 3D view only; exports always render at High. High renders at up to 2× the screen resolution with ambient occlusion and an 8k shadow map; Medium at screen resolution without ambient occlusion and a 4k shadow map; Low below screen resolution without bloom and a 2k shadow map. Auto times a few frames once the scenery is loaded (and again after a window resize) to pick a start level, then, while playing, steps down when frames drop under 40 fps and up while they keep pace with the display. If a step down doesn't speed things up (the limit is the CPU or the display, not the 3D), it undoes it and stops adjusting. The choice is remembered in the browser. |
 
 **Phones** get a notice instead of the viewer (it needs a large screen and a desktop GPU), with a "Try anyway" button. The notice stops the page before the 3D scenery downloads.
@@ -72,7 +76,7 @@ The page re-lays itself out at the output size (1920 × 1080, or 3840 × 2160 fo
 
 ## Loading your own data
 
-**Load data** (or drop files anywhere on the page) opens a dialog that reads CSV files in the browser; nothing is uploaded. It accepts one combined log or separate files, with any delimiter (comma, semicolon, tab), preamble lines and comments before the header, and quoted fields. It guesses which columns are time, accelerometer, gyro, altitude or pressure, flight state and events from common spellings (`Time_ms`, `Accel X (g)`, `gyro_z`, `Altitude (ft)`, `pressure_hpa`, ...), and the units from the header or the data:
+**Load data** (the upload icon, the last entry of the flight picker, or drop files anywhere on the page) opens a dialog that reads CSV files in the browser; nothing is uploaded. It accepts one combined log or separate files, with any delimiter (comma, semicolon, tab), preamble lines and comments before the header, and quoted fields. It guesses which columns are time, accelerometer, gyro, altitude or pressure, flight state and events from common spellings (`Time_ms`, `Accel X (g)`, `gyro_z`, `Altitude (ft)`, `pressure_hpa`, ...), and the units from the header or the data:
 
 | Quantity | Units | Guessed from |
 |---|---|---|

@@ -31,40 +31,51 @@
 </div>
 <script src="viewer/gate.js"></script>
 
+<div id="app">
+<div id="main">
 <div id="stage">
   <canvas id="c3d"></canvas>
   <canvas id="hud"></canvas>
+  <select id="flight" title="Pick a flight, or load your own data" aria-label="Flight"></select>
+</div>
 </div>
 
 <div id="controls">
-  <div class="row">
-    <button id="play" title="Play / pause (Space)">&#9654;</button>
+  <button id="play" class="ico big" title="Play / pause (Space)" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="p" d="M8 5.5v13l11-6.5z"/><path class="z" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
+  <div id="scrubwrap">
+    <div id="marks"></div>
     <input id="scrub" type="range" step="any" value="0" aria-label="Flight time">
-    <span id="clock">T+0.000 s</span>
   </div>
-  <div class="row">
-    <label>Flight <select id="flight"></select></label>
-    <button id="bload" title="Show your own flight log (CSV). Files stay in your browser.">Load data…</button>
-    <label>Camera
-      <select id="cam"><option value="chase" selected>Chase</option><option value="ground">Tripod</option></select>
-    </label>
-    <label>Speed
-      <select id="speed">
-        <option value="0.05">0.05&times;</option><option value="0.1">0.1&times;</option><option value="0.25">0.25&times;</option>
-        <option value="0.5">0.5&times;</option><option value="1" selected>1&times;</option><option value="2">2&times;</option>
-        <option value="5">5&times;</option><option value="10">10&times;</option>
-      </select>
-    </label>
-    <span class="jumps">Jump to
-      <button data-ev="launch">Launch</button><button data-ev="burnout">Burnout</button><button data-ev="apogee">Apogee</button>
-      <button data-ev="shock">Ejection</button><button data-ev="landing">Landing</button>
-    </span>
-    <span class="spacer"></span>
-    <button id="blink" title="Copy a link to this flight, moment and camera">Copy link</button>
-    <button popovertarget="pset">Settings</button>
-    <button popovertarget="pexp">Export</button>
-    <button popovertarget="pabout">About</button>
+  <div class="seg" id="speed" title="Playback speed">
+    <button data-v="0.25">¼×</button><button data-v="0.5">½×</button><button data-v="1" class="on">1×</button><button data-v="2">2×</button><button data-v="5">5×</button>
   </div>
+  <div class="seg" id="cam" title="Camera (C)">
+    <button data-v="chase" class="on">Chase</button><button data-v="ground">Tripod</button>
+  </div>
+  <div class="icons">
+    <button id="bload" class="ico" title="Load your own data (CSV). Files stay in your browser." aria-label="Load data"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 15v4h14v-4"/></svg></button>
+    <button id="blink" class="ico" title="Copy a link to this flight, moment and camera" aria-label="Copy link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
+    <button class="ico" popovertarget="pexp" title="Export PNG, MP4 or GIF" aria-label="Export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2.5h6L17 7h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+    <button class="ico" popovertarget="pset" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+    <button class="ico" popovertarget="phelp" title="Keys and mouse (?)" aria-label="Help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5v.7M12 17h.01"/></svg></button>
+    <button class="ico" popovertarget="pabout" title="About" aria-label="About"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg></button>
+    <button id="bfull" class="ico" title="Fullscreen (F)" aria-label="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+  </div>
+</div>
+</div>
+
+<div id="phelp" class="panel" popover>
+  <h2>Keys and mouse</h2>
+  <table class="keys">
+    <tr><td><kbd>Space</kbd></td><td>Play / pause</td></tr>
+    <tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd></td><td>Step one sample; with <kbd>Shift</kbd>, 1 s</td></tr>
+    <tr><td><kbd>Home</kbd></td><td>Back to the start</td></tr>
+    <tr><td><kbd>C</kbd></td><td>Switch camera (Chase / Tripod)</td></tr>
+    <tr><td><kbd>W</kbd></td><td>Charts: whole flight</td></tr>
+    <tr><td><kbd>F</kbd></td><td>Fullscreen</td></tr>
+    <tr><td><kbd>?</kbd></td><td>This help</td></tr>
+  </table>
+  <p class="hint">Scrubber marks: click to jump to launch, burnout, apogee, ejection or landing.<br>Charts: drag to zoom (all follow), double-click to reset, click to seek.<br>3D (Chase): drag to orbit, scroll to zoom.<br>Drop CSV files anywhere to load your own flight.</p>
 </div>
 
 <div id="pset" class="panel" popover>
@@ -84,7 +95,6 @@
     <select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
     <span id="qinfo" class="hint"></span>
   </label>
-  <p class="hint">Drag on a chart to zoom, double-click to reset, click to seek. Drag the 3D view to orbit, scroll to zoom.<br>Keys: Space play/pause, &larr; &rarr; step (Shift = 1 s), Home start, F whole flight.</p>
 </div>
 
 <div id="pexp" class="panel wide" popover>
