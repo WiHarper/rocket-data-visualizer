@@ -30,7 +30,7 @@ FV.Hud = class {
     c.fillStyle = "#f2f2f2";
     c.font = font(600, 19, true);
     c.letterSpacing = "-0.04em";
-    c.fillText(F.title, 16, 31);
+    if (app.exporting) c.fillText(F.title, 16, 31); // live, the flight picker shows it
     c.letterSpacing = "0px";
     c.textAlign = "right";
     c.fillStyle = "#f2f2f2";

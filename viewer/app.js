@@ -1,11 +1,37 @@
 // Wiring: flight loading, layout, playback loop, controls, keyboard and export buttons.
 "use strict";
 
+// A row of buttons acting as one choice (camera, speed). Same interface as a <select>:
+// .value (string) and .onchange.
+FV.Seg = class {
+  constructor(el) {
+    this.el = el;
+    this._v = el.querySelector("button.on")?.dataset.v ?? null;
+    el.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-v]");
+      if (!b || b.dataset.v === this._v) return;
+      this.value = b.dataset.v;
+      if (this.onchange) this.onchange();
+    });
+  }
+  get value() { return this._v; }
+  set value(v) {
+    this._v = String(v);
+    for (const b of this.el.querySelectorAll("button[data-v]")) b.classList.toggle("on", b.dataset.v === this._v);
+  }
+};
+
+const EVENT_MARKS = [
+  { ev: "launch", label: "Launch", c: "#ff8a3d" }, { ev: "burnout", label: "Burnout", c: "#4ea1ff" },
+  { ev: "apogee", label: "Apogee", c: "#3ccf91" }, { ev: "shock", label: "Ejection", c: "#ff5a6a" },
+  { ev: "landing", label: "Landing", c: "#b38cff" },
+];
+
 class App {
   constructor() {
     const $ = (id) => document.getElementById(id);
     this.el = {
-      stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), clock: $("clock"),
+      stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"),
       flight: $("flight"), speed: $("speed"), auto: $("auto"), win: $("win"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
       xcine: $("xcine"), xvdash: $("xvdash"), xvchase: $("xvchase"), xvground: $("xvground"), xread: $("xread"), xres: $("xres"), xspp: $("xspp"), xblur: $("xblur"), xdof: $("xdof"),
@@ -13,6 +39,8 @@ class App {
       quality: $("quality"), qinfo: $("qinfo"), blink: $("blink"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
       xmp4: $("xmp4"),
     };
+    this.el.speed = new FV.Seg(this.el.speed);
+    this.el.cam = new FV.Seg(this.el.cam);
     if (!$("gate").hidden) return; // phone notice (viewer/gate.js)
     if (!document.createElement("canvas").getContext("webgl2")) {
       return this.fail("This browser can't run the 3D view (WebGL 2 is off or unsupported). Try a current Chrome, Edge, Firefox or Safari, with hardware acceleration turned on.");
@@ -43,10 +71,11 @@ class App {
     if (!list.length) {
       return this.fail("No flights found. Run build_all.bat (see README).");
     }
-    const names = { synthetic: "Synthetic TinyFC flight", l1: "L1 flight, March 2026" };
+    const names = { synthetic: "Synthetic TinyFC flight (not real data)", l1: "L1 flight, March 2026" };
     for (const id of list) this.el.flight.add(new Option(names[id] || id, id));
+    this.el.flight.add(new Option("Load your own data…", "__load"));
     const want = new URLSearchParams(location.search).get("flight");
-    this.el.flight.value = want && list.includes(want) ? want : list.includes("synthetic") ? "synthetic" : list[0];
+    this.el.flight.value = this.curId = want && list.includes(want) ? want : list.includes("synthetic") ? "synthetic" : list[0];
     this.loader = new FV.LoadUI(this);
     if (!("VideoEncoder" in window)) { this.el.xmp4.disabled = true; this.el.xmp4.title = "MP4 export needs WebCodecs (a current Chrome or Edge)"; }
     this.qPref = localStorage.getItem("fv.quality") || "auto";
@@ -62,6 +91,7 @@ class App {
   }
 
   loadFlight(id) {
+    this.curId = id;
     const go = () => {
       this.cache[id] = this.cache[id] || FV.prepare(window.FLIGHTS[id]);
       this.setFlight(this.cache[id]);
@@ -84,7 +114,7 @@ class App {
     let o = [...this.el.flight.options].find((x) => x.value === "upload");
     if (!o) { o = new Option("", "upload"); this.el.flight.add(o, 0); }
     o.textContent = "Your data: " + F.title;
-    this.el.flight.value = "upload";
+    this.el.flight.value = this.curId = "upload";
     this.setFlight(F);
   }
 
@@ -186,7 +216,6 @@ class App {
     const up = this.el.flight.value === "upload";
     this.el.blink.disabled = up;
     this.el.blink.title = up ? "Your own data stays in this browser, so it can't be linked" : "Copy a link to this flight, moment and camera";
-    for (const b of document.querySelectorAll("[data-ev]")) b.disabled = this.jumpTime(b.dataset.ev) == null;
     this.layout();
     this.updateExportInfo();
   }
@@ -214,8 +243,9 @@ class App {
     if (!this.F) return;
     let W = 1280, H = 720;
     if (!cssW) {
-      const availW = Math.max(640, window.innerWidth - 24);
-      const availH = Math.max(360, window.innerHeight - this.el.controls.offsetHeight - 24);
+      const fs = document.body.classList.contains("fs");
+      const availW = Math.max(640, window.innerWidth);
+      const availH = Math.max(360, window.innerHeight - (fs ? 0 : this.el.controls.offsetHeight));
       const aspect = availW / availH;
       if (aspect >= 1.25) { H = 720; W = Math.round(Math.min(2600, Math.max(1100, H * aspect))); }
       else { W = 1000; H = Math.round(Math.min(1700, Math.max(800, W / aspect))); }
@@ -232,7 +262,10 @@ class App {
     this.el.c3d.style.top = V.y * s + "px";
     this.scene.resize(V.w * s, V.h * s, devicePixelRatio);
     this.hud.resize(cssW, h, devicePixelRatio, s);
+    // Flight picker sits over the header title (the HUD draws the title only in exports).
+    Object.assign(this.el.flight.style, { left: 11 * s + "px", top: 8 * s + "px", height: 32 * s + "px", fontSize: 19 * s + "px" });
     this.charts.build(s);
+    this.buildMarks();
     this.render();
   }
 
@@ -247,7 +280,7 @@ class App {
     this.hud.draw(F, r, this);
     if (!this.exporting) {
       this.el.scrub.value = t;
-      this.el.clock.textContent = FV.fmtT(t);
+      this.el.scrub.style.setProperty("--p", ((100 * (t - F.tMin)) / (F.tMax - F.tMin)).toFixed(2) + "%");
     }
   }
 
@@ -291,9 +324,9 @@ class App {
     if (this.tl.t >= this.F.tMax - 0.01) this.tl.t = this.F.tMin;
     this.playing = true;
     this.tl.reset(this.F);
-    this.el.play.textContent = "❚❚";
+    this.el.play.classList.add("on");
   }
-  pause() { this.playing = false; this.el.play.textContent = "▶"; }
+  pause() { this.playing = false; this.el.play.classList.remove("on"); }
   seek(t) {
     this.tl.t = Math.max(this.F.tMin, Math.min(this.F.tMax, t));
     this.tl.reset(this.F);
@@ -352,11 +385,62 @@ class App {
     }
   }
 
+  // Event marks above the scrubber; a label that would overlap the previous one shows on hover only.
+  buildMarks() {
+    const F = this.F, box = this.el.marks;
+    box.replaceChildren();
+    const at = { launch: 0, burnout: F.ev.burnout, apogee: F.ev.apogee, shock: F.ev.shock, landing: F.ev.landing };
+    let lastEnd = -Infinity;
+    const w = box.clientWidth || 600;
+    for (const m of EVENT_MARKS) {
+      const t = at[m.ev];
+      if (t == null || this.jumpTime(m.ev) == null) continue;
+      const f = (t - F.tMin) / (F.tMax - F.tMin);
+      const b = document.createElement("button");
+      b.className = "mark";
+      b.style.left = (100 * f).toFixed(3) + "%";
+      b.style.setProperty("--c", m.c);
+      b.title = `Jump to ${m.label.toLowerCase()} (${FV.fmtT(t)})`;
+      b.innerHTML = `<span>${m.label}</span><i></i>`;
+      b.onclick = () => this.seek(this.jumpTime(m.ev));
+      box.appendChild(b);
+      const half = (m.label.length * 5.6) / 2 + 4, x = f * w;
+      if (x - half < lastEnd) b.classList.add("quiet"); else lastEnd = x + half;
+    }
+  }
+
+  toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  }
+  poke() {
+    const b = document.body;
+    b.classList.remove("idle");
+    clearTimeout(this.idleT);
+    if (!b.classList.contains("fs")) return;
+    this.idleT = setTimeout(() => {
+      if (this.el.controls.matches(":hover") || document.querySelector(":popover-open, dialog[open]")) return this.poke();
+      b.classList.add("idle");
+    }, 2500);
+  }
+
   bind() {
     const el = this.el;
     el.play.onclick = () => (this.playing ? this.pause() : this.play());
     el.scrub.oninput = () => this.seek(+el.scrub.value);
-    el.flight.onchange = () => this.loadFlight(el.flight.value);
+    el.flight.onchange = () => {
+      if (el.flight.value === "__load") { el.flight.value = this.curId; this.loader.open(); }
+      else this.loadFlight(el.flight.value);
+      el.flight.blur();
+    };
+    el.bfull.onclick = () => this.toggleFullscreen();
+    document.addEventListener("fullscreenchange", () => {
+      document.body.classList.toggle("fs", !!document.fullscreenElement);
+      this.layout();
+      this.poke();
+    });
+    // Fullscreen: the bar fades after 2.5 s without mouse movement (not while over it or a panel is open).
+    window.addEventListener("mousemove", () => this.poke());
     el.speed.onchange = () => { this.tl.speed = +el.speed.value; this.updateExportInfo(); };
     el.auto.onchange = () => { this.tl.auto = el.auto.checked; this.updateExportInfo(); };
     el.win.onchange = () => {
@@ -401,7 +485,10 @@ class App {
         this.pause();
         this.seek(this.tl.t + d);
       } else if (e.key === "Home") this.seek(this.F.tMin);
-      else if (e.key === "f") this.setChartWindow("full");
+      else if (e.key === "w" || e.key === "W") this.setChartWindow("full");
+      else if (e.key === "f" || e.key === "F") this.toggleFullscreen();
+      else if (e.key === "c" || e.key === "C") { el.cam.value = el.cam.value === "chase" ? "ground" : "chase"; el.cam.onchange(); }
+      else if (e.key === "?") document.getElementById("phelp").togglePopover();
     });
   }
 }
