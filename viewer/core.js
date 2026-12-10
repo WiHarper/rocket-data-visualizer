@@ -13,7 +13,7 @@ FV.L = {
 
 FV.STATES = [
   { name: "INIT", color: null },
-  { name: "PAD", color: "#8a93a6" },
+  { name: "PAD", color: "#909090" },
   { name: "BOOST", color: "#ff8a3d" },
   { name: "COAST", color: "#4ea1ff" },
   { name: "DESCENT", color: "#3ccf91" },

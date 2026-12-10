@@ -88,7 +88,7 @@ FV.Exporter = class {
     }
     const st = app.el.stage.getBoundingClientRect();
     const k = out.width / st.width;
-    c.fillStyle = "#0b1220";
+    c.fillStyle = "#212529";
     c.fillRect(0, 0, out.width, out.height);
     const put = (cv) => {
       const r = cv.getBoundingClientRect();
@@ -105,11 +105,11 @@ FV.Exporter = class {
     const lines = [FV.fmtT(t), `ALT ${r.agl.toFixed(1)} m`, `VS ${r.vz >= 0 ? "+" : "−"}${Math.abs(r.vz).toFixed(1)} m/s`];
     const x = 36 * s, y = H - 36 * s - 108 * s;
     c.save();
-    c.fillStyle = "rgba(10,14,22,0.5)";
+    c.fillStyle = "rgba(24,25,27,0.5)";
     c.beginPath(); c.roundRect(x, y, 250 * s, 108 * s, 10 * s); c.fill();
     c.fillStyle = "#ffffff";
     c.textBaseline = "alphabetic";
-    lines.forEach((l, i) => { c.font = `${i ? 600 : 700} ${(i ? 22 : 26) * s}px ui-monospace, Consolas, monospace`; c.fillText(l, x + 16 * s, y + (34 + i * 31) * s); });
+    lines.forEach((l, i) => { c.font = `${i ? 600 : 700} ${(i ? 22 : 26) * s}px 'Geist Mono', ui-monospace, 'Cascadia Mono', monospace`; c.fillText(l, x + 16 * s, y + (34 + i * 31) * s); });
     c.restore();
   }
 
@@ -130,15 +130,23 @@ FV.Exporter = class {
     if (typeof VideoEncoder === "undefined") throw new Error("This browser has no WebCodecs VideoEncoder. Use Chrome or Edge.");
     const [W, H] = this.size(o), k4 = W > 1920;
     // Hardware encoding is ~4x faster than Chrome's software default at 1080p; fall back if unavailable.
+    // Rate control: constant quality (a fixed quantizer per frame) first. A bitrate target is only a
+    // ceiling to some hardware encoders: an RTX 5070 asked for 16 Mbit/s in "variable" mode delivered
+    // 3.3 Mbit/s, which looked like a badly compressed web video. Then constant bitrate, then variable.
     let cfg = null;
+    const rate = k4 ? 60e6 : o ? 24e6 : 16e6, QP = k4 ? 20 : 18;
     const codecs = k4 ? [fps > 30 ? "avc1.640034" : "avc1.640033", "avc1.640034"] : [fps > 30 ? "avc1.64002A" : "avc1.640028", "avc1.42E02A"];
     for (const codec of codecs) {
       for (const hw of ["prefer-hardware", "no-preference"]) {
-        const c = { codec, width: W, height: H, bitrate: k4 ? 60e6 : o ? 24e6 : 16e6, framerate: fps, hardwareAcceleration: hw };
-        if (!cfg && (await VideoEncoder.isConfigSupported(c)).supported) cfg = c;
+        for (const mode of ["quantizer", "constant", "variable"]) {
+          const c = { codec, width: W, height: H, framerate: fps, hardwareAcceleration: hw, bitrateMode: mode };
+          if (mode !== "quantizer") c.bitrate = rate;
+          if (!cfg && (await VideoEncoder.isConfigSupported(c)).supported) cfg = c;
+        }
       }
     }
     if (!cfg) throw new Error(`No H.264 encoder available for ${W}x${H} in this browser.`);
+    const qOpt = cfg.bitrateMode === "quantizer" ? { avc: { quantizer: QP } } : {};
     const [a, b] = this.range(kind);
     const times = this.frameTimes(a, b, fps);
     const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: fps }, fastStart: "in-memory" });
@@ -163,7 +171,7 @@ FV.Exporter = class {
         if (this.cancel) break;
         this.composite(out, view);
         const vf = new VideoFrame(out, { timestamp: Math.round((i * 1e6) / fps), duration: Math.round(1e6 / fps) });
-        enc.encode(vf, { keyFrame: i % (fps * 2) === 0 });
+        enc.encode(vf, { keyFrame: i % (fps * 2) === 0, ...qOpt });
         vf.close();
         while (enc.encodeQueueSize > 4) await new Promise((r) => enc.addEventListener("dequeue", r, { once: true }));
         if (o || i % 3 === 0) { progress((i + 1) / times.length, `frame ${i + 1} / ${times.length}${eta((i + 1) / times.length)}`); await yieldUI(); }

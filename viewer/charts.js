@@ -61,7 +61,7 @@ FV.Charts = class {
     this.s = s;
     const L = FV.L.charts, n = this.specs.length, gap = 8;
     const h = (L.h - gap * (n - 1)) / n;
-    const font = Math.round(11 * s) + "px system-ui, Segoe UI, sans-serif";
+    const font = Math.round(11 * s) + "px Roboto, 'Segoe UI', system-ui, sans-serif";
     this.specs.forEach((sp, i) => {
       const el = document.createElement("div");
       el.className = "chart";
@@ -79,7 +79,7 @@ FV.Charts = class {
 
   opts(sp, w, h, font, top) {
     const s = this.s, self = this;
-    const axisBase = { stroke: "#9aa7bb", font, size: 44 * s, gap: 3 * s, ticks: { stroke: "#2b3547", width: 1, size: 4 * s }, grid: { stroke: "#1f2838", width: 1 } };
+    const axisBase = { stroke: "#a8a8a8", font, size: 44 * s, gap: 3 * s, ticks: { stroke: "#3a3d42", width: 1, size: 4 * s }, grid: { stroke: "#2c2f33", width: 1 } };
     const showPts = (u, si, i0, i1) => i0 == null || (i1 - i0) < u.bbox.width / (7 * devicePixelRatio);
     const series = [{}].concat(sp.series.map((d) => ({
       label: d.label, stroke: d.alpha ? hexA(d.stroke, d.alpha) : d.stroke, width: d.width * s, dash: d.dash && d.dash.map((v) => v * s),
@@ -177,7 +177,7 @@ FV.Charts = class {
     }
     if (sp.zero) {
       const y = u.valToPos(0, sp.dual ? "deg" : "y", true);
-      ctx.strokeStyle = "rgba(200,210,230,0.25)";
+      ctx.strokeStyle = "rgba(220,220,220,0.22)";
       ctx.setLineDash([]);
       ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + width, y); ctx.stroke();
     }
@@ -185,7 +185,7 @@ FV.Charts = class {
     const rows = [];
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    ctx.font = `600 ${10 * s}px system-ui, Segoe UI, sans-serif`;
+    ctx.font = `600 ${10 * s}px Roboto, 'Segoe UI', system-ui, sans-serif`;
     for (const e of F.events) {
       const st = eventStyle(e);
       if (!st) continue;
@@ -203,7 +203,7 @@ FV.Charts = class {
         rows.push({ row, x0: x, x1: x + w });
         const ly = y0 + 4 * s + row * 14 * s;
         ctx.setLineDash([]);
-        ctx.fillStyle = "rgba(11,18,32,0.85)";
+        ctx.fillStyle = "rgba(33,37,41,0.88)";
         ctx.fillRect(x + 2 * s, ly, w - 2 * s, 12.5 * s);
         ctx.fillStyle = st.color;
         ctx.fillText(st.label, x + 5 * s, ly + 10 * s);
@@ -212,19 +212,21 @@ FV.Charts = class {
     ctx.restore();
     // Title and key above the plot area.
     ctx.save();
-    ctx.font = `600 ${11 * s}px system-ui, Segoe UI, sans-serif`;
-    ctx.fillStyle = "#dfe7f3";
+    ctx.font = `600 ${11 * s}px 'Geist Mono', ui-monospace, 'Cascadia Mono', monospace`;
+    ctx.letterSpacing = "-0.03em";
+    ctx.fillStyle = "#e8e8e8";
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.fillText(sp.title, left, y0 - 6 * s);
+    ctx.letterSpacing = "0px";
     let kx = left + width;
-    ctx.font = `${10 * s}px system-ui, Segoe UI, sans-serif`;
+    ctx.font = `${10 * s}px Roboto, 'Segoe UI', system-ui, sans-serif`;
     for (let i = sp.series.length - 1; i >= 0; i--) {
       const d = sp.series[i];
       if (!d.label) continue;
       const w = ctx.measureText(d.label).width;
       kx -= w;
-      ctx.fillStyle = "#b8c4d6";
+      ctx.fillStyle = "#bdbdbd";
       ctx.fillText(d.label, kx, y0 - 6 * s);
       kx -= 16 * s;
       ctx.strokeStyle = d.stroke;
@@ -287,6 +289,6 @@ function eventStyle(e) {
     const c = { launch: "#ff8a3d", burnout: "#4ea1ff", apogee: "#3ccf91", landed: "#b38cff", safe: "#ff4d5e" }[e.event] || "#ccc";
     return { color: c, label: e.event };
   }
-  return { color: "rgba(220,228,240,0.4)", dash: true };
+  return { color: "rgba(225,225,225,0.4)", dash: true };
 }
 FV.eventStyle = eventStyle;

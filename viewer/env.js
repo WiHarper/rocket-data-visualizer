@@ -14,6 +14,34 @@ FV.PRESETS = {
   golden: { sky: "golden", az: 0.34, gain: 0.85, clouds: 0.18, fogDensity: 1.05e-4 },
 };
 
+const WHITE = new THREE.Color(1, 1, 1);
+
+// Desert dust on a vehicle material: sand colour and matte finish that fade up from the ground
+// (object-space height, so it follows the model), broken up by noise. `amount` 0..1.
+function dusty(mat, amount) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uDust = { value: amount };
+    sh.vertexShader = "varying vec3 vDustP;\n" + sh.vertexShader.replace("#include <begin_vertex>",
+      "#include <begin_vertex>\n  vDustP = (modelMatrix * vec4(transformed, 1.0)).xyz - modelMatrix[3].xyz;");
+    sh.fragmentShader = `varying vec3 vDustP;
+uniform float uDust;
+float dHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float dNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(dHash(i), dHash(i + vec2(1, 0)), f.x), mix(dHash(i + vec2(0, 1)), dHash(i + vec2(1, 1)), f.x), f.y);
+}
+` + sh.fragmentShader
+      .replace("#include <map_fragment>", `#include <map_fragment>
+  vec2 dq = vec2(vDustP.x + vDustP.z, vDustP.y);
+  float dn = dNoise(dq * vec2(3.0, 5.0)) * 0.6 + dNoise(dq * vec2(9.0, 40.0)) * 0.4;
+  float dust = uDust * clamp(smoothstep(1.05, 0.3, vDustP.y + (dn - 0.5) * 0.35) + 0.12 * dn, 0.0, 1.0);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.46, 0.37, 0.27), dust);`)
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.95, dust);");
+  };
+  mat.customProgramCacheKey = () => "dust";
+  return mat;
+}
+
 FV.Env = class {
   constructor(renderer) {
     this.renderer = renderer;
@@ -817,8 +845,11 @@ FV.Env = class {
 
     this.canopy(-24, -27, 0.3, 0x2c5fa8, add, box, std, steel, dark);
     this.canopy(-31, -31, 0.25, 0xb03a2e, add, box, std, steel, dark);
+    // The tripod camera looks past the pad along bearing ~-105 deg (Midday) / ~-140 deg (Golden hour):
+    // the white truck sits right behind the pad in the Midday tripod shot (on purpose), the red one
+    // is kept a few degrees off the Golden-hour line.
     this.truck(-12, -46, 1.2, 0xe9e9e6);
-    this.truck(-40, -40, 0.9, 0x8a1f1f);
+    this.truck(-45, -26, 0.55, 0x8a1f1f);
     this.truck(6, -70, 2.6, 0x34495e);
 
     // Shipping container: corrugated steel (bump map).
@@ -916,49 +947,190 @@ FV.Env = class {
     this.group.add(g);
   }
 
-  // Pickup truck: extruded side profiles with rounded edges, glass greenhouse, bed, wheels.
+  // Crew-cab pickup, ~5.9 x 2.0 x 1.9 m, front at +x. The cab and bed sides are extruded side
+  // profiles with the wheel arches cut out; the bed is open; wheels are lathed tyres with tread and
+  // six-spoke rims. Paint, tyres and plastics carry desert dust that fades up from the ground.
+  // Parts are merged into one mesh per material (about a dozen draw calls per truck).
   truck(x, z, ry, color) {
-    const g = new THREE.Group();
-    const paint = new THREE.MeshPhysicalMaterial({ color, roughness: 0.35, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.06 });
-    const glass = new THREE.MeshPhysicalMaterial({ color: 0x0b0f14, roughness: 0.03, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.02 });
-    const black = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.65 });
-    const chrome = new THREE.MeshStandardMaterial({ color: 0xd8dce2, metalness: 1, roughness: 0.18 });
-    const tire = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.95 });
-    const mesh = (geo, mat, px = 0, py = 0, pz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); m.castShadow = m.receiveShadow = true; g.add(m); return m; };
-    const prof = (pts, depth, bevel) => {
-      const s = new THREE.Shape(); s.moveTo(...pts[0]); for (const p of pts.slice(1)) s.lineTo(...p); s.closePath();
-      return new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 4, curveSegments: 6 }).translate(0, 0, -depth / 2);
+    const T = FV.Env.truckKit || (FV.Env.truckKit = FV.Env.makeTruckKit());
+    const paint = dusty(new THREE.MeshPhysicalMaterial({ color, roughness: 0.42, metalness: 0.25, clearcoat: 0.55, clearcoatRoughness: 0.22 }), 0.55);
+    const buckets = new Map();
+    const put = (mat, geo, p = [0, 0, 0], r = [0, 0, 0], s = [1, 1, 1]) => {
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(...p), new THREE.Quaternion().setFromEuler(new THREE.Euler(...r)), new THREE.Vector3(...s));
+      if (!buckets.has(mat)) buckets.set(mat, []);
+      buckets.get(mat).push({ geo, m, c: WHITE });
     };
-    // Lower body to the beltline, full length.
-    mesh(prof([[-2.72, 0.5], [2.5, 0.5], [2.7, 0.62], [2.72, 0.86], [2.55, 1.02], [1.05, 1.08], [-2.72, 1.05]], 1.82, 0.06), paint);
-    // Greenhouse (glass) and painted roof and pillars.
-    mesh(prof([[0.98, 1.08], [0.36, 1.6], [-0.88, 1.63], [-1.0, 1.08]], 1.7, 0.05), glass);
-    mesh(prof([[0.42, 1.6], [0.33, 1.66], [-0.9, 1.69], [-0.92, 1.62]], 1.74, 0.04), paint);
-    for (const s of [-1, 1]) mesh(new THREE.BoxGeometry(0.12, 0.55, 0.04), paint, -0.32, 1.37, s * 0.89);
-    // Bed walls, tailgate and liner.
-    for (const s of [-1, 1]) mesh(new THREE.BoxGeometry(1.72, 0.42, 0.06), paint, -1.86, 1.29, s * 0.9);
-    mesh(new THREE.BoxGeometry(0.06, 0.42, 1.86), paint, -2.72, 1.29, 0);
-    mesh(new THREE.BoxGeometry(0.06, 0.42, 1.86), paint, -1.02, 1.29, 0);
-    mesh(new THREE.BoxGeometry(1.66, 0.02, 1.74), black, -1.87, 1.1, 0);
-    // Bumpers, grille, lights, mirrors.
-    mesh(new THREE.BoxGeometry(0.16, 0.22, 1.96), chrome, 2.76, 0.58, 0);
-    mesh(new THREE.BoxGeometry(0.14, 0.2, 1.96), black, -2.8, 0.58, 0);
-    mesh(new THREE.BoxGeometry(0.04, 0.28, 1.0), black, 2.74, 0.86, 0);
-    for (const s of [-1, 1]) {
-      mesh(new THREE.BoxGeometry(0.04, 0.12, 0.3), new THREE.MeshStandardMaterial({ color: 0xf4f4ee, roughness: 0.08 }), 2.73, 0.9, s * 0.72);
-      mesh(new THREE.BoxGeometry(0.04, 0.22, 0.14), new THREE.MeshStandardMaterial({ color: 0x9a1010, roughness: 0.2 }), -2.76, 1.25, s * 0.86);
-      mesh(new THREE.BoxGeometry(0.16, 0.14, 0.08), black, 0.75, 1.2, s * 1.0);
+    const { glass, trim, plastic, metal, chrome, tyre, lamp, red, plate, seam, dark } = T.mat;
+    const rbox = T.rbox, ext = T.ext;
+    const FW = 1.78, RW = -1.86, WY = 0.385, AR = 0.5, AY = 0.42; // wheel centres, arch radius/centre
+
+    // Cab body to the beltline: nose, hood, doors; front arch cut out.
+    const cab = new THREE.Shape();
+    cab.moveTo(-1.0, 0.42); cab.lineTo(FW - AR, AY); cab.absarc(FW, AY, AR, Math.PI, 0, true);
+    for (const p of [[2.8, 0.42], [2.93, 0.56], [2.96, 0.8], [2.94, 1.02], [2.84, 1.13], [1.6, 1.2], [1.05, 1.23], [-1.0, 1.23]]) cab.lineTo(...p);
+    const cabGeo = ext(cab, 2.0, 0.07);
+    T.tumble(cabGeo, 0.9, 0.05);
+    put(paint, cabGeo);
+    // Greenhouse: tinted glass, painted roof, pillars, black beltline trim. The greenhouse leans in
+    // (TK per metre above the beltline), the roof rounds into the windshield and rear window, has
+    // rounded edges and a slight crown, and overlaps the top of the glass like a roof rail.
+    const TK = 0.2, lean = (y) => 1 - TK * (y - 1.21);
+    const gh = new THREE.Shape();
+    gh.moveTo(1.05, 1.21); gh.lineTo(0.24, 1.74); gh.quadraticCurveTo(0.12, 1.81, -0.05, 1.82);
+    gh.lineTo(-0.7, 1.83); gh.quadraticCurveTo(-0.8, 1.82, -0.84, 1.74); gh.lineTo(-0.96, 1.21);
+    const ghGeo = ext(gh, 1.76, 0.05);
+    T.tumble(ghGeo, 1.21, TK);
+    put(glass, ghGeo);
+    const roof = new THREE.Shape();
+    roof.moveTo(0.27, 1.73); roof.quadraticCurveTo(0.14, 1.835, -0.05, 1.85); roof.lineTo(-0.68, 1.862);
+    roof.quadraticCurveTo(-0.83, 1.855, -0.875, 1.74);
+    const roofGeo = ext(roof, 1.79, 0.045);
+    T.tumble(roofGeo, 1.21, TK);
+    { // crown: the top skin bows up ~2.5 cm at the centre line
+      const p = roofGeo.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const y = p.getY(i), w = Math.min(1, Math.max(0, (y - 1.79) / 0.05)), zn = p.getZ(i) / 0.81;
+        p.setY(i, y + w * 0.025 * Math.max(0, 1 - zn * zn));
+      }
+      roofGeo.computeVertexNormals();
     }
-    // Wheels: tyre, rim, hub; arches as dark half-rings on the body side.
-    for (const [a, b] of [[1.72, 1], [1.72, -1], [-1.78, 1], [-1.78, -1]]) {
-      mesh(new THREE.TorusGeometry(0.29, 0.11, 14, 36), tire, a, 0.4, b * 0.92);
-      const rim = mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.2, 28), chrome, a, 0.4, b * 0.92); rim.rotation.x = Math.PI / 2;
-      const hub = mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.23, 16), black, a, 0.4, b * 0.92); hub.rotation.x = Math.PI / 2;
-      const arch = mesh(new THREE.TorusGeometry(0.46, 0.035, 8, 24, Math.PI), black, a, 0.5, b * 0.97);
-      arch.scale.set(1, 1, 0.4);
+    put(paint, roofGeo);
+    put(trim, rbox(0.16, 0.05, 0.035, 0.015), [-0.6, 1.9, 0]); // shark-fin antenna
+    put(red, rbox(0.03, 0.03, 0.32, 0.01), [-0.865, 1.775, 0], [0, 0, -0.5]); // third brake light
+    for (const sz of [-1, 1]) {
+      const zz = sz * 0.885 * lean(1.515), tilt = -sz * Math.atan(0.885 * TK);
+      put(paint, rbox(1.0, 0.075, 0.04, 0.012), [0.62, 1.49, zz], [tilt, 0, 2.563]); // A
+      put(paint, rbox(0.09, 0.56, 0.04, 0.012), [-0.02, 1.5, zz], [tilt, 0, 0]); // B
+      put(paint, rbox(0.17, 0.58, 0.04, 0.012), [-0.88, 1.49, zz], [tilt, 0, -0.22]); // C
+      put(trim, rbox(2.0, 0.03, 0.03, 0.01), [0.05, 1.225, sz * 0.9]);
     }
-    g.position.set(x, 0, z); g.rotation.y = ry;
+    // Bed: side walls with the rear arch, front wall, floor, liner tubs, rail caps, tailgate.
+    const bs = new THREE.Shape();
+    bs.moveTo(-1.03, 0.42); bs.lineTo(RW + AR, AY); bs.absarc(RW, AY, AR, 0, Math.PI, false);
+    bs.lineTo(-2.88, 0.42); bs.lineTo(-2.88, 1.25); bs.lineTo(-1.03, 1.25);
+    const bedGeo = ext(bs, 0.1, 0.025);
+    for (const sz of [-1, 1]) {
+      put(paint, bedGeo, [0, 0, sz * 0.95]);
+      put(plastic, rbox(1.84, 0.035, 0.13, 0.012), [-1.955, 1.265, sz * 0.94]);
+      put(plastic, rbox(0.95, 0.32, 0.22, 0.05), [RW, 0.86, sz * 0.77]);
+    }
+    put(paint, rbox(0.08, 0.66, 1.8, 0.02), [-1.08, 0.93, 0]);
+    put(plastic, rbox(1.76, 0.03, 1.8, 0.01), [-1.97, 0.72, 0]);
+    put(paint, rbox(0.075, 0.8, 1.79, 0.02), [-2.845, 0.85, 0]); // tailgate
+    put(trim, rbox(0.03, 0.05, 0.24, 0.01), [-2.885, 1.12, 0]);
+    put(plate, rbox(0.012, 0.15, 0.3, 0.004), [-2.886, 0.66, 0]);
+    // Chassis and dark wheel-well liners (open, so the tyres stay visible inside the arches).
+    put(dark, new THREE.BoxGeometry(5.3, 0.16, 1.0), [0, 0.4, 0]);
+    for (const wx of [FW, RW]) for (const sz of [-1, 1]) {
+      put(dark, T.liner, [wx, AY, sz * 0.83], [Math.PI / 2, 0, 0]);
+      put(dark, new THREE.CircleGeometry(AR, 24, 0, Math.PI), [wx, AY, sz * 0.68], [0, sz > 0 ? Math.PI : 0, 0]);
+      put(paint, T.flare, [wx, AY, sz * 0.995], [0, 0, 0], [1, 1, 0.55]); // body-colour arch lip
+    }
+    // Front: grille with bars, wrap-around headlamps, bumper, plate.
+    put(plastic, rbox(0.06, 0.36, 1.22, 0.03), [2.955, 0.84, 0]);
+    for (const gy of [0.74, 0.84, 0.94]) put(chrome, rbox(0.025, 0.03, 1.16, 0.01), [2.99, gy, 0]);
+    put(chrome, rbox(0.03, 0.04, 1.3, 0.015), [2.975, 1.03, 0]);
+    for (const sz of [-1, 1]) {
+      put(lamp, rbox(0.06, 0.15, 0.36, 0.03), [2.935, 0.98, sz * 0.76]);
+      put(lamp, rbox(0.26, 0.13, 0.03, 0.015), [2.8, 0.98, sz * 0.985]);
+      put(red, rbox(0.035, 0.34, 0.1, 0.012), [-2.89, 1.0, sz * 0.95]);
+      put(red, rbox(0.1, 0.34, 0.02, 0.008), [-2.84, 1.0, sz * 1.005]);
+    }
+    put(metal, rbox(0.24, 0.24, 2.04, 0.06), [2.99, 0.52, 0]);
+    put(plate, rbox(0.012, 0.15, 0.3, 0.004), [3.115, 0.52, 0]);
+    put(metal, rbox(0.22, 0.2, 2.0, 0.05), [-2.97, 0.5, 0]);
+    // Sides: door seams, handles, mirrors, running boards, mud flaps.
+    for (const sz of [-1, 1]) {
+      const zs = sz * 1.002;
+      for (const sx of [1.04, -0.01, -0.98]) put(seam, new THREE.BoxGeometry(0.008, 0.68, 0.006), [sx, 0.84, zs]);
+      put(seam, new THREE.BoxGeometry(2.02, 0.008, 0.006), [0.03, 0.5, zs]);
+      put(seam, new THREE.BoxGeometry(0.008, 0.7, 0.006), [-1.055, 0.85, sz * 1.0]); // cab-bed gap
+      for (const hx of [0.62, -0.38]) put(trim, rbox(0.16, 0.035, 0.03, 0.012), [hx, 1.03, sz * 1.012]);
+      put(plastic, rbox(0.11, 0.2, 0.24, 0.04), [0.94, 1.34, sz * 1.15]);
+      put(plastic, rbox(0.07, 0.04, 0.17, 0.015), [0.98, 1.27, sz * 1.04]);
+      put(metal, rbox(1.9, 0.05, 0.16, 0.02), [0.02, 0.36, sz * 1.07]);
+      for (const bx of [-0.6, 0.6]) put(dark, new THREE.BoxGeometry(0.05, 0.08, 0.12), [bx, 0.39, sz * 0.99]);
+      for (const wx of [FW, RW]) put(plastic, rbox(0.02, 0.27, 0.26, 0.005), [wx - 0.56, 0.27, sz * 0.86]);
+    }
+    // Wheels: tyre, rim barrel, brake disc, six-spoke face, centre cap.
+    for (const wx of [FW, RW]) for (const sz of [-1, 1]) {
+      const wz = sz * 0.86, out = sz;
+      put(tyre, T.tyre, [wx, WY, wz], [Math.PI / 2, 0, 0], [1, 1, 0.985]);
+      put(dark, T.barrel, [wx, WY, wz], [Math.PI / 2, 0, 0]);
+      put(dark, T.disc, [wx, WY, wz - out * 0.02], [Math.PI / 2, 0, 0]);
+      put(metal, T.spokes, [wx, WY, wz + out * 0.085], [0, sz > 0 ? 0 : Math.PI, 0]);
+      put(trim, T.cap, [wx, WY, wz + out * 0.11], [Math.PI / 2, 0, 0]);
+    }
+
+    const g = new THREE.Group();
+    for (const [mat, parts] of buckets) {
+      const m = new THREE.Mesh(this.merge(parts, true), mat);
+      m.castShadow = m.receiveShadow = true;
+      g.add(m);
+    }
+    g.position.set(x, this.H(x, z) - 0.012, z); g.rotation.y = ry;
     this.group.add(g);
+  }
+
+  // Shared truck geometry and materials (built once).
+  static makeTruckKit() {
+    const ext = (shape, width, b) => new THREE.ExtrudeGeometry(shape, { depth: width - 2 * b, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 3, curveSegments: 20 }).translate(0, 0, -(width - 2 * b) / 2);
+    const rbox = (w, h, d, r) => {
+      r = Math.min(r, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3);
+      const s = new THREE.Shape(), x0 = -w / 2, y0 = -h / 2;
+      s.moveTo(x0 + r, y0); s.lineTo(x0 + w - r, y0); s.quadraticCurveTo(x0 + w, y0, x0 + w, y0 + r);
+      s.lineTo(x0 + w, y0 + h - r); s.quadraticCurveTo(x0 + w, y0 + h, x0 + w - r, y0 + h);
+      s.lineTo(x0 + r, y0 + h); s.quadraticCurveTo(x0, y0 + h, x0, y0 + h - r);
+      s.lineTo(x0, y0 + r); s.quadraticCurveTo(x0, y0, x0 + r, y0);
+      return new THREE.ExtrudeGeometry(s, { depth: Math.max(1e-3, d - 2 * r), bevelEnabled: true, bevelThickness: r, bevelSize: r, bevelOffset: -r, bevelSegments: 2, curveSegments: 3 }).translate(0, 0, -Math.max(1e-3, d - 2 * r) / 2);
+    };
+    // Sides lean in above the beltline-ish height y0 (tumblehome), by k per metre.
+    const tumble = (geo, y0, k) => {
+      const p = geo.attributes.position;
+      for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y > y0) p.setZ(i, p.getZ(i) * (1 - k * (y - y0))); }
+      geo.computeVertexNormals();
+    };
+    // Tyre: lathed section (radius 0.395 m, 0.27 m wide) with a tread band for the bump map.
+    const sec = [[0.24, -0.12], [0.3, -0.134], [0.355, -0.133], [0.383, -0.118], [0.394, -0.09], [0.396, 0], [0.394, 0.09], [0.383, 0.118], [0.355, 0.133], [0.3, 0.134], [0.24, 0.12]];
+    const tyreGeo = new THREE.LatheGeometry(sec.map(([r, y]) => new THREE.Vector2(r, y)), 56);
+    const cv = document.createElement("canvas"); cv.width = 512; cv.height = 64;
+    const cx = cv.getContext("2d");
+    cx.fillStyle = "#808080"; cx.fillRect(0, 0, 512, 64);
+    for (let i = 0; i < 64; i++) {
+      const x0 = i * 8, o = i % 2 ? 3 : 0;
+      cx.fillStyle = "#e0e0e0"; cx.fillRect(x0, 24, 6, 7 + o); cx.fillRect(x0 + 1 + o, 33, 6, 7);
+      cx.fillStyle = "#909090"; cx.fillRect(x0, 17, 4, 5); cx.fillRect(x0 + 2, 42, 4, 5);
+    }
+    const tread = new THREE.CanvasTexture(cv); tread.wrapS = THREE.RepeatWrapping; tread.anisotropy = 8;
+    // Six-spoke rim face: a disc with six windows.
+    const face = new THREE.Shape(); face.absarc(0, 0, 0.236, 0, Math.PI * 2, false);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2, h = new THREE.Path(), wo = 0.12, wi = 0.3;
+      h.absarc(0, 0, 0.205, a + wo, a + Math.PI / 3 - wo, false);
+      h.absarc(0, 0, 0.085, a + Math.PI / 3 - wi, a + wi, true);
+      face.holes.push(h);
+    }
+    const spokes = new THREE.ExtrudeGeometry(face, { depth: 0.02, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.006, bevelOffset: -0.006, bevelSegments: 2, curveSegments: 10 });
+    const liner = new THREE.CylinderGeometry(0.5, 0.5, 0.3, 24, 1, true, Math.PI / 2, Math.PI);
+    const flare = new THREE.TorusGeometry(0.505, 0.04, 8, 28, Math.PI);
+    const std = ({ dust = 0.5, ...o }) => dusty(new THREE.MeshStandardMaterial(o), dust);
+    const mat = {
+      glass: new THREE.MeshPhysicalMaterial({ color: 0x141a20, roughness: 0.05, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03 }),
+      trim: std({ color: 0x1c1d1f, roughness: 0.45, dust: 0.25 }),
+      plastic: std({ color: 0x232426, roughness: 0.75, dust: 0.7 }),
+      metal: std({ color: 0x8d9196, metalness: 0.85, roughness: 0.38, dust: 0.45 }),
+      chrome: new THREE.MeshStandardMaterial({ color: 0xd4d8dd, metalness: 1, roughness: 0.16 }),
+      tyre: std({ color: 0x2a2826, roughness: 0.9, bumpMap: tread, bumpScale: 2.5, dust: 0.45 }),
+      lamp: new THREE.MeshPhysicalMaterial({ color: 0xc9d2d8, metalness: 0.5, roughness: 0.08, clearcoat: 1 }),
+      red: new THREE.MeshPhysicalMaterial({ color: 0x8a0c0c, roughness: 0.12, clearcoat: 1, emissive: 0x2a0000 }),
+      plate: std({ color: 0xe4e2d8, roughness: 0.5, dust: 0.3 }),
+      seam: new THREE.MeshStandardMaterial({ color: 0x050505, roughness: 1 }),
+      dark: new THREE.MeshStandardMaterial({ color: 0x0e0e0f, roughness: 0.9, side: THREE.DoubleSide }),
+    };
+    return { ext, rbox, tumble, tyre: tyreGeo, spokes, liner, flare, mat,
+      barrel: new THREE.CylinderGeometry(0.236, 0.236, 0.23, 28, 1, true),
+      disc: new THREE.CylinderGeometry(0.19, 0.19, 0.03, 28),
+      cap: new THREE.CylinderGeometry(0.045, 0.05, 0.03, 16) };
   }
 
   // ------------------------------------------------------------ lighting presets
