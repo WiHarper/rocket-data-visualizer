@@ -1,0 +1,308 @@
+// Flight data model, lookups, layout and the timeline (shared by live playback and export).
+"use strict";
+const FV = (window.FV = {});
+FV.G = 9.80665;
+
+// Stage layout in design units (1280 x 720); the stage is scaled to fit, or to 1920 px for export.
+FV.L = {
+  W: 1280, H: 720,
+  head: 48,
+  view: { x: 0, y: 48, w: 560, h: 672 },
+  charts: { x: 566, y: 54, w: 708, h: 660 },
+};
+
+FV.STATES = [
+  { name: "INIT", color: null },
+  { name: "PAD", color: "#8a93a6" },
+  { name: "BOOST", color: "#ff8a3d" },
+  { name: "COAST", color: "#4ea1ff" },
+  { name: "DESCENT", color: "#3ccf91" },
+  { name: "LANDED", color: "#b38cff" },
+  { name: "SAFE", color: "#ff4d5e" },
+];
+
+// ---------------------------------------------------------------- decoding
+function b64ToBuf(s) {
+  const bin = atob(s);
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8.buffer;
+}
+FV.decode = function decode(o) {
+  if (o === null || typeof o !== "object") return o;
+  if (Array.isArray(o)) return o.map(decode);
+  if (typeof o.f32 === "string") return new Float32Array(b64ToBuf(o.f32));
+  if (typeof o.f64 === "string") return new Float64Array(b64ToBuf(o.f64));
+  const r = {};
+  for (const k in o) r[k] = decode(o[k]);
+  return r;
+};
+
+// ---------------------------------------------------------------- lookups
+// Index of the last sample with t[i] <= x (clamped to [0, n-1]).
+FV.idx = function (t, x) {
+  let lo = 0, hi = t.length - 1;
+  if (x <= t[0]) return 0;
+  if (x >= t[hi]) return hi;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (t[m] <= x) lo = m; else hi = m;
+  }
+  return lo;
+};
+FV.interp = function (t, v, x) {
+  const i = FV.idx(t, x);
+  if (i >= t.length - 1 || x <= t[0]) return v[i];
+  const f = (x - t[i]) / (t[i + 1] - t[i]);
+  return v[i] + (v[i + 1] - v[i]) * f;
+};
+FV.step = function (t, v, x) { return v[FV.idx(t, x)]; };
+// Mean of v over (x - w, x]; falls back to interpolation when no sample is inside.
+FV.meanBack = function (t, v, x, w) {
+  const b = FV.idx(t, x), a = FV.idx(t, x - w);
+  if (b <= a) return FV.interp(t, v, x);
+  let s = 0;
+  for (let i = a + 1; i <= b; i++) s += v[i];
+  return s / (b - a);
+};
+FV.quatAt = function (imu, x) {
+  const t = imu.t, q = imu.q, i = FV.idx(t, x);
+  const j = Math.min(i + 1, t.length - 1);
+  const f = j > i && x > t[i] ? (x - t[i]) / (t[j] - t[i]) : 0;
+  let a = [q[4 * i], q[4 * i + 1], q[4 * i + 2], q[4 * i + 3]];
+  let b = [q[4 * j], q[4 * j + 1], q[4 * j + 2], q[4 * j + 3]];
+  if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0) b = b.map((v) => -v);
+  const r = a.map((v, k) => v + (b[k] - v) * f);
+  const n = Math.hypot(...r);
+  return r.map((v) => v / n); // [w, x, y, z], body -> world (ENU, z up)
+};
+
+function prefixMax(t, v, from) {
+  const out = new Float32Array(v.length);
+  let m = -Infinity;
+  for (let i = 0; i < v.length; i++) {
+    if (t[i] >= from && v[i] > m) m = v[i];
+    out[i] = m;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- flight
+FV.prepare = function (raw) {
+  const F = FV.decode(raw);
+  const G = FV.G;
+  const imu = F.imu, baro = F.baro;
+  imu.axialG = imu.az.map((v) => v / G);
+  imu.magG = imu.mag.map((v) => v / G);
+  imu.maxAxialG = prefixMax(imu.t, imu.axialG, -0.5);
+  baro.maxAgl = prefixMax(baro.t, baro.agl, -1);
+  if (F.has_gyro) {
+    // Roll angle (relative, integrated from the z rate) for the spin dial.
+    const r = new Float64Array(imu.t.length);
+    for (let i = 1; i < r.length; i++) r[i] = r[i - 1] + 0.5 * (imu.spin[i] + imu.spin[i - 1]) * (imu.t[i] - imu.t[i - 1]);
+    imu.roll = r;
+  }
+  F.tMin = Math.min(imu.t[0], baro.t[0]);
+  F.tMax = Math.max(imu.t[imu.t.length - 1], baro.t[baro.t.length - 1]);
+  F.events.sort((a, b) => a.t - b.t);
+  const find = (ev, src) => F.events.find((e) => e.event === ev && (!src || e.source === src));
+  F.ev = {
+    launch: 0,
+    burnout: (find("burnout", "data") || find("burnout") || { t: null }).t,
+    apogee: F.stats.t_apogee - F.t_launch_abs,
+    shock: F.stats.t_shock != null ? F.stats.t_shock - F.t_launch_abs : null,
+    landing: F.stats.t_landing != null ? F.stats.t_landing - F.t_launch_abs : null,
+    pyro: (find("pyro") || { t: null }).t,
+  };
+  // State runs for the coloured band.
+  F.stateRuns = [];
+  if (F.status) {
+    const st = F.status;
+    let a = 0;
+    for (let i = 1; i <= st.t.length; i++) {
+      if (i === st.t.length || st.state[i] !== st.state[a]) {
+        F.stateRuns.push({ a: st.t[a], b: i < st.t.length ? st.t[i] : st.t[st.t.length - 1], s: st.state[a] });
+        a = i;
+      }
+    }
+  }
+  F.imuHz = F.stats.imu_hz;
+  F.baroHz = F.stats.baro_hz;
+  // Altitude used only to place the rocket in the 3D view (charts and readouts keep the raw baro):
+  // 0 on the pad, a smooth trajectory in flight, held at rest after landing. Baro noise is about
+  // +/-0.3 m; a plain moving average left frame-to-frame steps that a telephoto (ground) camera
+  // shows as jitter. Instead: local quadratic regression with Gaussian weights. It keeps position,
+  // speed and acceleration of the real motion (no lag, no rounding of the boost) and removes the
+  // noise smoothly. Narrower around the boost, where the motion changes fastest; one-sided at launch
+  // and landing, so the pad and ground never leak into the flight.
+  {
+    const t = baro.t, a = baro.agl, n = t.length, v = new Float32Array(n);
+    const land = F.ev.landing ?? Infinity, boostEnd = (F.ev.burnout ?? 1.6) + 0.6;
+    let lo = 0;
+    for (let i = 0; i < n; i++) {
+      const ti = t[i];
+      if (ti < 0) { v[i] = 0; continue; }
+      const sg = ti < boostEnd ? 0.12 : 0.45, W = 2.5 * sg;
+      while (t[lo] < ti - W) lo++;
+      let S0 = 0, S1 = 0, S2 = 0, S3 = 0, S4 = 0, T0 = 0, T1 = 0, T2 = 0;
+      for (let j = lo; j < n && t[j] <= ti + W; j++) {
+        if (t[j] < 0 || t[j] > land) continue;
+        const d = t[j] - ti, w = Math.exp(-0.5 * (d / sg) * (d / sg)), d2 = d * d;
+        S0 += w; S1 += w * d; S2 += w * d2; S3 += w * d2 * d; S4 += w * d2 * d2;
+        T0 += w * a[j]; T1 += w * a[j] * d; T2 += w * a[j] * d2;
+      }
+      // Solve the 3x3 normal equations for the value at d = 0 (Cramer's rule).
+      const det = S0 * (S2 * S4 - S3 * S3) - S1 * (S1 * S4 - S2 * S3) + S2 * (S1 * S3 - S2 * S2);
+      const c0 = Math.abs(det) > 1e-12
+        ? (T0 * (S2 * S4 - S3 * S3) - S1 * (T1 * S4 - S3 * T2) + S2 * (T1 * S3 - S2 * T2)) / det
+        : S0 > 0 ? T0 / S0 : a[i];
+      v[i] = Math.max(0, c0);
+    }
+    // On the ground after landing: the baro settles a little off zero, so ease that offset out over
+    // the last 2 s of descent and pin the rocket to the ground.
+    if (land < Infinity) {
+      const off = v[FV.idx(t, land + 0.5)];
+      for (let i = 0; i < n; i++) {
+        if (t[i] > land + 0.5) v[i] = 0;
+        else if (t[i] > land - 2) { const u = (t[i] - (land - 2)) / 2.5; v[i] = Math.max(0, v[i] - off * u * u * (3 - 2 * u)); }
+      }
+    }
+    baro.aglView = v;
+  }
+  FV.computeChase(F);
+  return F;
+};
+
+// ---------------------------------------------------------------- chase camera
+// Camera offset driven by measured acceleration: the rocket's world acceleration (IMU rotated by the
+// gyro attitude, minus gravity as measured on the pad) drives a damped spring, so thrust pushes the
+// rocket up the screen and a sideways kick pushes it sideways. Acceleration only, never integrated
+// to a position, so it cannot drift: a visual effect, not a position estimate.
+// Without a gyro the direction is unknown: vertical only (axial assumed vertical), faded out after apogee.
+// Two springs: a soft one (1 Hz) for sustained thrust and drag, a stiff one (4 Hz) so short shocks
+// (ejection, chute opening, landing) show as a snap. Input averaged over 1/60 s: keeps a shock's
+// velocity change, cancels motor vibration.
+FV.CHASE = { hz: 240, avg: 1 / 60, springs: [{ f0: 1.0, zeta: 0.55, gain: 1 }, { f0: 4.0, zeta: 0.3, gain: 8 }], limUp: 0.24, limDown: 0.22, limH: 0.28, knee: 8 };
+FV.computeChase = function (F) {
+  const imu = F.imu, C = FV.CHASE, dt = 1 / C.hz;
+  const t0 = F.tMin, N = Math.ceil((F.tMax - t0) / dt) + 1;
+  const avg = F.imuHz > 2 / C.avg;
+  const body = (t) => avg
+    ? [FV.meanBack(imu.t, imu.ax, t, C.avg), FV.meanBack(imu.t, imu.ay, t, C.avg), FV.meanBack(imu.t, imu.az, t, C.avg)]
+    : [FV.interp(imu.t, imu.ax, t), FV.interp(imu.t, imu.ay, t), FV.interp(imu.t, imu.az, t)];
+  const world = (t) => {
+    const f = body(t);
+    if (!F.has_gyro) return [0, 0, f[2]];
+    const [w, x, y, z] = FV.quatAt(imu, t);
+    // v' = v + 2w (u x v) + 2 u x (u x v)
+    const cx = y * f[2] - z * f[1], cy = z * f[0] - x * f[2], cz = x * f[1] - y * f[0];
+    return [f[0] + 2 * (w * cx + y * cz - z * cy), f[1] + 2 * (w * cy + z * cx - x * cz), f[2] + 2 * (w * cz + x * cy - y * cx)];
+  };
+  // Gravity (plus any accel bias) as the world reading on the pad.
+  const g = [0, 0, 0];
+  let n = 0;
+  for (let t = -2; t <= -0.2; t += dt) {
+    if (t < imu.t[0]) continue;
+    const a = world(t);
+    g[0] += a[0]; g[1] += a[1]; g[2] += a[2]; n++;
+  }
+  if (n) { g[0] /= n; g[1] /= n; g[2] /= n; } else g[2] = FV.G;
+  const out = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
+  const st = C.springs.map((p) => ({ w: 2 * Math.PI * p.f0, z: p.zeta, g: p.gain, d: [0, 0, 0], v: [0, 0, 0] }));
+  for (let k = 0; k < N; k++) {
+    const t = t0 + k * dt;
+    const a = world(t);
+    let fade = 1;
+    if (!F.has_gyro) fade = t < F.ev.apogee ? 1 : Math.max(0, 1 - (t - F.ev.apogee) / 1.0);
+    for (let j = 0; j < 3; j++) {
+      const acc = (a[j] - g[j]) * fade;
+      let sum = 0;
+      for (const p of st) {
+        p.v[j] += (acc - 2 * p.z * p.w * p.v[j] - p.w * p.w * p.d[j]) * dt;
+        p.d[j] += p.v[j] * dt;
+        sum += p.g * p.d[j];
+      }
+      out[j][k] = sum;
+    }
+  }
+  // Largest offset in the flight, in any direction: it maps to the edge of the frame (see chaseAt).
+  let M = 1e-3;
+  for (let k = 0; k < N; k++) M = Math.max(M, Math.abs(out[2][k]), Math.hypot(out[0][k], out[1][k]));
+  F.chase = { t0, dt, x: out[0], y: out[1], z: out[2], max: M, vertOnly: !F.has_gyro };
+};
+// Offset (ENU metres) of the rocket from the screen centre at time x; strength 0 = rigid follow.
+FV.chaseAt = function (F, x, strength) {
+  const c = F.chase, C = FV.CHASE;
+  const p = Math.max(0, Math.min(c.x.length - 1.001, (x - c.t0) / c.dt));
+  const i = Math.floor(p), f = p - i;
+  const at = (a) => a[i] + (a[i + 1] - a[i]) * f;
+  const dx = at(c.x) * strength, dy = at(c.y) * strength, dz = at(c.z) * strength;
+  // Logarithmic, never a hard cap: small kicks still move the rocket, big ones compress. One scale
+  // for the whole flight (its largest offset reaches the frame edge at 1x), so up, down and sideways
+  // stay comparable. Less room below: the readout panel covers the bottom of the view.
+  const d0 = c.max / C.knee, norm = Math.log1p(c.max / d0);
+  const g = (v, lim) => (lim * Math.log1p(Math.abs(v) / d0)) / norm;
+  const h = Math.hypot(dx, dy), hs = h > 1e-9 ? g(h, C.limH) / h : 0;
+  return [dx * hs, dy * hs, Math.sign(dz) * g(dz, dz >= 0 ? C.limUp : C.limDown)];
+};
+
+// Current readings at time x, for the HUD and the 3D scene.
+FV.sample = function (F, x) {
+  const imu = F.imu, baro = F.baro, G = FV.G;
+  const avgW = F.imuHz > 200 ? 0.02 : 0; // smooth 960 Hz vibration for the needle
+  const r = {
+    t: x,
+    agl: FV.interp(baro.t, baro.agl, x),
+    aglView: FV.interp(baro.t, baro.aglView, x),
+    vz: FV.interp(baro.t, baro.vz, x),
+    maxAgl: 0,
+    axialG: avgW ? FV.meanBack(imu.t, imu.axialG, x, avgW) : FV.interp(imu.t, imu.axialG, x),
+    magG: avgW ? FV.meanBack(imu.t, imu.magG, x, avgW) : FV.interp(imu.t, imu.magG, x),
+    maxAxialG: 0,
+    state: F.status ? FV.step(F.status.t, F.status.state, x) : null,
+    flAgl: F.status ? FV.step(F.status.t, F.status.agl, x) : null,
+  };
+  if (x < F.status?.t[0]) r.state = null;
+  // "So far" maxima include the interpolated current value.
+  r.maxAgl = Math.max(0, FV.step(baro.t, baro.maxAgl, x), x > -1 ? r.agl : 0);
+  r.maxAxialG = Math.max(0, FV.step(imu.t, imu.maxAxialG, x), x > -0.5 ? r.axialG : 0);
+  if (F.has_gyro) {
+    r.q = FV.quatAt(imu, x);
+    r.tilt = FV.interp(imu.t, imu.tilt, x);
+    r.spinDps = avgW ? FV.meanBack(imu.t, imu.spin, x, 0.05) : FV.interp(imu.t, imu.spin, x);
+    r.roll = FV.interp(imu.t, imu.roll, x);
+  }
+  return r;
+};
+
+// ---------------------------------------------------------------- timeline
+// Auto slow-mo: speed factors by flight phase, multiplied by the user speed.
+FV.autoFactor = function (F, x) {
+  const e = F.ev;
+  const zones = [
+    [e.launch - 0.6, (e.burnout ?? 1.5) + 0.6, 0.1],
+    [e.shock != null ? e.shock - 0.4 : NaN, e.shock + 0.9, 0.15],
+    [e.apogee - 1.2, e.apogee + 0.8, 0.4],
+    [e.landing != null ? e.landing - 0.6 : NaN, e.landing + 1.5, 0.4],
+  ];
+  for (const [a, b, f] of zones) if (x >= a && x <= b) return f;
+  if (x < e.launch) return 1;
+  if (e.landing != null && x > e.landing) return 8;
+  if (x > e.apogee) return 4;
+  return 1;
+};
+
+FV.Timeline = class {
+  constructor() { this.t = 0; this.cur = 1; this.speed = 1; this.auto = false; }
+  target(F) { return this.speed * (this.auto ? FV.autoFactor(F, this.t) : 1); }
+  reset(F) { this.cur = this.target(F); }
+  // Advance by dtReal seconds of wall (or video) time; speed changes ease over ~0.2 s.
+  advance(F, dtReal) {
+    const tg = this.target(F);
+    this.cur += (tg - this.cur) * Math.min(1, dtReal / 0.2);
+    this.t += dtReal * this.cur;
+    return this.t;
+  }
+};
+
+FV.fmtT = (x) => (x < 0 ? "T−" : "T+") + Math.abs(x).toFixed(3) + " s";

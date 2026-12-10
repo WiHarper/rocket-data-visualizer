@@ -1,0 +1,66 @@
+# Status and notes (2026-12-09)
+
+Where the viewer stands, how the 3D side is put together, how to test it, and what's next.
+Nothing in the repo is committed yet (only the initial commit exists).
+
+## Ground rules (from the start of the project)
+
+- **No horizontal position.** There is no GPS. The rocket only ever moves vertically, at the
+  measured (baro) altitude. Cameras may move; the rocket may not be moved sideways by data.
+- Flame, smoke, nose separation, chute, wind and shimmer are **decoration timed from measured
+  events** (burnout, ejection shock, landing). The README says so.
+- Offline single page: classic `<script>` tags, works from `file://`, no build step.
+- Use KiCad's Python (`C:\Program Files\KiCad\10.0\bin\python.exe`) for scripts. The TinyFC
+  KiCad project folder is read-only.
+
+## How the 3D view works (map of the code)
+
+| File | What it does |
+|---|---|
+| `viewer/core.js` | Data prep. `baro.aglView` is the altitude used only for 3D placement: 0 on the pad, a Gaussian-weighted local quadratic fit in flight (σ 0.12 s around the boost, 0.45 s elsewhere), pinned to the ground after landing. Chase-camera offsets (`computeChase`, log-compressed). |
+| `viewer/env.js` | Scenery: height field, photo-textured ground (`patch()` injects GLSL into `MeshStandardMaterial`), rocks, creosote (leaf cards), grass, Joshua trees, launch site props, sky photo and image-based lighting, `PRESETS` (Midday, Golden hour). Instances are split into cells (`chunked`) so camera and shadow passes cull them. |
+| `viewer/scene.js` | Renderer (logarithmic depth buffer), sun light and shadows, post chain (`buildPost`: RenderPass → GTAO → bloom → heat shimmer → grade → OutputPass), rocket, flame, smoke and sparks particles, chute, cameras (chase, follow, ground tripod, wide, free). |
+| `viewer/cinematic.js` | Accumulated rendering: jitter, shutter and lens samples summed in linear HDR; shadows once per frame; post once on the average. Used for cinematic export and for the paused view refining itself. |
+| `viewer/export.js` | PNG, MP4 (WebCodecs + mp4-muxer) and GIF; export views (dashboard, 3D chase, 3D ground) with the optional corner readout. |
+| `vendor/polyhaven.js` | Poly Haven textures and skies (CC0) as data URLs. Built by `tools/make_assets.py`, which also measures each sky's sun and paints it out. |
+| `vendor/three-post.js` | three.js post-processing add-ons, from the same r187 package. Built by `tools/vendor.py --post`. GTAO is patched to read the logarithmic depth buffer: it gets view distance directly from it. Converting back to perspective depth loses precision and stripes the AO. |
+
+## Testing
+
+- **Use the Claude app's browser pane or your own Chrome**, with the dev server
+  (`python -m http.server 8765`). Since the photo-real scene, headless Chrome with SwiftShader (CPU)
+  can't finish even one frame in minutes.
+- Handy checks in the page console: `app.render()`, `new FV.Cinematic(app.scene).render(app, t, 1/30, {spp: 16, blur: true})`,
+  and `document.getElementById("c3d").toDataURL()` to grab frames.
+- Jitter check used for the tripod fix: project the rocket to the screen at 60 fps and take the RMS
+  of the second difference of its screen y (thousandths of frame height). It's now 0.02 in the coast
+  and 0.01 under the chute on the synthetic flight (it was 5.2 and 2.3).
+- After editing JS, the browser may serve the old file: `fetch(src, {cache: "reload"})` each
+  changed script, then reload.
+
+## Performance notes
+
+- Pane (AMD Radeon 860M iGPU, small preview): about 10 ms per live frame with everything on; cinematic
+  64 samples took 0.33 s (1.5 s before the rewrite, with a lighter scene).
+- RTX 5070 laptop (user's Chrome): whole synthetic flight as a 4K cinematic dashboard at 64 samples took
+  about 2 minutes at 1×, about 8 minutes with auto slow-mo.
+
+## Known issues and loose ends
+
+- `docs/` screenshots predate the photo-real scene.
+- Ground camera: the zoom takes about a second to tighten after burnout, so the rocket is small
+  for a moment (an operator-like lag; `wf` in `buildGroundCam`).
+- Heat shimmer has only been checked at the pane's small size.
+- The landed nose cone and rocket lie at fixed offsets beside the pad; the crumpled chute too.
+- Chrome may ask once to allow multiple downloads when exporting several views.
+
+## Ideas not done yet
+
+1. **Data overlay for full-frame views:** thin altitude and acceleration graphs along the bottom
+   edge, so the 3D video also shows what TinyFC measured. (Recommended next.)
+2. **Highlight-reel camera:** cut chase → tripod → chase at flight events in one export.
+3. **Scale cues:** a person at the pad with the launch controller.
+4. **Shareable web version:** host the page with the synthetic flight; move the embedded textures
+   out to image files for faster loading.
+5. **Sound in the MP4:** motor roar following thrust, ejection pop, wind (WebAudio offline render).
+6. **Second rocket model** for the real airframe.

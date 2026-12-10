@@ -1,0 +1,6 @@
+t_s,event,value,gate_driven
+61.300,launch,,
+63.090,burnout,,
+69.070,apogee,,
+69.070,pyro,50,0
+121.730,landed,,
