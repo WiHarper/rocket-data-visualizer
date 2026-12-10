@@ -1,0 +1,74 @@
+{
+  "id": "l1",
+  "title": "L1 flight, March 2026",
+  "subtitle": "Old flight computer, 20 Hz, accel clipped at 4 g, no gyro",
+  "rocket_note": "L1 rocket not modelled: drawn with Cosmic Cargo proportions, upright (no gyro, so no attitude).",
+  "accel_clip_mps2": 39.18,
+  "vz_window_s": 0.5,
+  "notes": [
+    "Altitude: barometer (pressure altitude) minus the pad mean.",
+    "Vertical speed: derived, a straight-line fit to baro AGL over +/-0.5 s (20 Hz, noisy under the drogue).",
+    "Accel: rocket axis = old Accel_Y. Clipped at +/-39.18 m/s2 (4 g) during the 1.6 s boost.",
+    "About one sample per second is missing (the logger stalled on its 1 Hz GPS read): ~19 Hz effective.",
+    "Flight-logic states and events: TinyFC flight logic replayed on this log on the PC (replay.exe). Pyro: would have fired, nothing was connected.",
+    "No gyro: attitude unknown, rocket drawn upright. GPS deliberately not used."
+  ],
+  "expected": {
+    "launch_t": [
+      929.7,
+      929.9
+    ],
+    "burnout_t": [
+      931.3,
+      931.6
+    ],
+    "apogee_t": [
+      940.3,
+      940.45
+    ],
+    "apogee_agl_m": [
+      513.5,
+      515.5
+    ],
+    "shock_t": [
+      943.6,
+      943.8
+    ],
+    "shock_mps2": [
+      -36.5,
+      -35.0
+    ],
+    "landing_t": [
+      973.0,
+      975.5
+    ],
+    "ground_alt_m": [
+      126.7,
+      127.1
+    ],
+    "descent_rate_mps": [
+      -17.0,
+      -15.0
+    ],
+    "fl_launch_t": [
+      929.7,
+      929.9
+    ],
+    "fl_burnout_t": [
+      931.3,
+      931.6
+    ],
+    "fl_apogee_t": [
+      940.3,
+      941.6
+    ],
+    "fl_pyro_t": [
+      940.3,
+      941.6
+    ],
+    "fl_landed_t": [
+      974.0,
+      982.0
+    ]
+  }
+}

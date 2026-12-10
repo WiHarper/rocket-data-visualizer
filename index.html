@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TinyFC flight viewer</title>
+<link rel="stylesheet" href="vendor/uPlot.min.css">
+<link rel="stylesheet" href="viewer/style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="c3d"></canvas>
+  <canvas id="hud"></canvas>
+</div>
+
+<div id="controls">
+  <div class="row">
+    <button id="play" title="Play / pause (Space)">&#9654;</button>
+    <input id="scrub" type="range" step="any" value="0">
+    <span id="clock">T+0.000 s</span>
+  </div>
+  <div class="row">
+    <label>Flight <select id="flight"></select></label>
+    <label>Speed
+      <select id="speed">
+        <option value="0.05">0.05&times;</option><option value="0.1">0.1&times;</option><option value="0.25">0.25&times;</option>
+        <option value="0.5">0.5&times;</option><option value="1" selected>1&times;</option><option value="2">2&times;</option>
+        <option value="5">5&times;</option><option value="10">10&times;</option>
+      </select>
+    </label>
+    <label title="Slow down for boost, apogee, ejection and landing; speed up the descent"><input type="checkbox" id="auto" checked> Auto slow-mo</label>
+    <label>Charts
+      <select id="win">
+        <option value="full">Whole flight</option><option value="20">Follow 20 s</option><option value="4">Follow 4 s</option>
+        <option value="1">Follow 1 s</option><option value="boost">Boost close-up</option><option value="custom" disabled>Zoomed (drag)</option>
+      </select>
+    </label>
+    <label>Camera
+      <select id="cam"><option value="chase" selected>Chase (accel)</option><option value="follow">Follow</option><option value="ground">Ground (tripod)</option><option value="wide">Wide</option><option value="free">Free</option></select>
+    </label>
+    <label title="How strongly measured acceleration moves the rocket within the frame (Chase camera)">Chase
+      <select id="chase"><option value="0.5">0.5&times;</option><option value="1" selected>1&times;</option><option value="2">2&times;</option><option value="3">3&times;</option></select>
+    </label>
+    <label>Light
+      <select id="light"><option value="midday">Midday</option><option value="golden">Golden hour</option></select>
+    </label>
+    <span class="jumps">Jump:
+      <button data-ev="launch">Launch</button><button data-ev="burnout">Burnout</button><button data-ev="apogee">Apogee</button>
+      <button data-ev="shock">Ejection</button><button data-ev="landing">Landing</button>
+    </span>
+  </div>
+  <div class="row">
+    <span>Export</span>
+    <select id="xrange">
+      <option value="flight">Whole flight</option><option value="ascent">Launch to apogee</option>
+      <option value="boost">Boost</option><option value="apogee">Apogee and ejection</option><option value="view">Chart zoom range</option>
+    </select>
+    <select id="xfps"><option value="30">30 fps</option><option value="60">60 fps</option></select>
+    <span title="Each ticked view is exported as its own file, one after another">Views:</span>
+    <label title="Charts, 3D view and readouts, with the camera selected above"><input type="checkbox" id="xvdash" checked> Dashboard</label>
+    <label title="Full-frame 3D, chase camera"><input type="checkbox" id="xvchase"> 3D chase</label>
+    <label title="Full-frame 3D, ground (tripod) camera"><input type="checkbox" id="xvground"> 3D ground</label>
+    <label title="Time, altitude and vertical speed in the corner of full-frame 3D views"><input type="checkbox" id="xread" checked> Readout</label>
+    <button id="xpng">PNG frame</button><button id="xmp4">MP4</button><button id="xgif">GIF (800 px)</button>
+    <span id="xinfo"></span>
+  </div>
+  <div class="row">
+    <label title="Offline, very high quality: each frame averages many renders (anti-aliasing, motion blur, optional depth of field); shadows, ambient occlusion and bloom once per frame. Slower than real time."><input type="checkbox" id="xcine"> Cinematic</label>
+    <select id="xres" disabled><option value="1080p">1080p</option><option value="4k">4K</option></select>
+    <select id="xspp" disabled title="Renders averaged per frame"><option value="16">16 samples</option><option value="64" selected>64 samples</option><option value="256">256 samples</option></select>
+    <label><input type="checkbox" id="xblur" checked disabled> Motion blur</label>
+    <label><input type="checkbox" id="xdof" disabled> Depth of field</label>
+    <span class="hint">Drag on a chart to zoom, double-click to reset, click to seek. Drag the 3D view to orbit. Space, &larr; &rarr; (Shift = 1 s).</span>
+    <span id="valid"></span>
+  </div>
+</div>
+
+<div id="modal" hidden>
+  <div class="box"><div id="mtext"></div><div class="bar"><div id="mbar"></div></div><button id="mcancel">Cancel</button></div>
+</div>
+
+<script src="vendor/three.js"></script>
+<script src="vendor/three-post.js"></script>
+<script src="vendor/polyhaven.js"></script>
+<script src="vendor/uPlot.iife.min.js"></script>
+<script src="vendor/mp4-muxer.js"></script>
+<script src="vendor/gifenc.js"></script>
+<script src="flights/index.js"></script>
+<script src="viewer/core.js"></script>
+<script src="viewer/env.js"></script>
+<script src="viewer/scene.js"></script>
+<script src="viewer/charts.js"></script>
+<script src="viewer/hud.js"></script>
+<script src="viewer/cinematic.js"></script>
+<script src="viewer/export.js"></script>
+<script src="viewer/app.js"></script>
+</body>
+</html>
