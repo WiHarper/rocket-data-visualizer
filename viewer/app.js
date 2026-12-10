@@ -31,7 +31,9 @@ class App {
     const want = new URLSearchParams(location.search).get("flight");
     if (want && list.includes(want)) this.el.flight.value = want;
     this.bind();
-    this.loadFlight(this.el.flight.value);
+    // Canvas text (HUD, charts) only uses a web font once it is loaded, so wait for both faces.
+    const faces = ["600 12px 'Geist Mono'", "400 12px Roboto"].map((f) => document.fonts.load(f));
+    Promise.all(faces).catch(() => {}).then(() => this.loadFlight(this.el.flight.value));
     requestAnimationFrame((ts) => this.loop(ts));
   }
 

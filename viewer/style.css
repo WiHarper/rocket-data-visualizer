@@ -1,30 +1,31 @@
 :root { color-scheme: dark; }
-html, body { margin: 0; background: #070b14; color: #c9d4e5; font: 13px system-ui, "Segoe UI", sans-serif; }
+html, body { margin: 0; background: #1c1c1d; color: #e8e8e8; font: 13px Roboto, "Segoe UI", system-ui, sans-serif; }
 body { display: flex; flex-direction: column; align-items: center; padding: 12px 12px 0; box-sizing: border-box; min-height: 100vh; }
 
-#stage { position: relative; background: #0b1220; overflow: hidden; border-radius: 6px; box-shadow: 0 0 0 1px #1c2638; }
+#stage { position: relative; background: #212529; overflow: hidden; border-radius: 6px; box-shadow: 0 0 0 1px #2c3035; }
 #c3d { position: absolute; display: block; cursor: grab; z-index: 1; }
 #hud { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 5; }
 .chart { position: absolute; z-index: 2; }
-.chart .u-select { background: rgba(124, 196, 255, 0.15); }
+.chart .u-select { background: rgba(38, 152, 186, 0.18); }
 .chart .u-over { cursor: crosshair; }
 
 #controls { width: 100%; max-width: 1900px; padding: 8px 4px 10px; box-sizing: border-box; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 4px 0; }
-#scrub { flex: 1; accent-color: #4ea1ff; }
-#clock { font: 700 15px Consolas, "Cascadia Mono", monospace; min-width: 120px; text-align: right; }
-button, select { background: #182235; color: #dfe7f3; border: 1px solid #2c3a55; border-radius: 4px; padding: 4px 9px; font: inherit; cursor: pointer; }
-button:hover:not(:disabled), select:hover { border-color: #4ea1ff; }
+#scrub { flex: 1; accent-color: #2698ba; }
+#clock { font: 600 15px "Geist Mono", ui-monospace, "Cascadia Mono", monospace; letter-spacing: -0.03em; min-width: 120px; text-align: right; }
+button, select { background: #2c3237; color: #e8e8e8; border: 1px solid #424246; border-radius: 4px; padding: 4px 9px; font: inherit; cursor: pointer; }
+button:hover:not(:disabled), select:hover { border-color: #2698ba; color: #fff; }
 button:disabled { opacity: 0.4; cursor: default; }
 #play { width: 44px; font-size: 15px; }
 .jumps button { margin-left: 2px; }
-#xinfo, .hint { color: #7f8ca3; }
+#xinfo, .hint { color: #8f8f8f; }
+input[type=checkbox] { accent-color: #2698ba; }
 #valid { margin-left: auto; font-weight: 600; cursor: help; }
 #valid.ok { color: #3ccf91; } #valid.bad { color: #ff4d5e; }
 .err { color: #ff4d5e; font-size: 16px; }
 
-#modal { position: fixed; inset: 0; background: rgba(5, 8, 14, 0.75); display: flex; align-items: center; justify-content: center; z-index: 10; }
+#modal { position: fixed; inset: 0; background: rgba(12, 12, 13, 0.75); display: flex; align-items: center; justify-content: center; z-index: 10; }
 #modal[hidden] { display: none; }
-#modal .box { background: #121a2a; border: 1px solid #2c3a55; border-radius: 8px; padding: 20px 24px; width: 420px; }
-#modal .bar { height: 8px; background: #1f2a3d; border-radius: 4px; margin: 12px 0; overflow: hidden; }
-#mbar { height: 100%; width: 0; background: #4ea1ff; }
+#modal .box { background: #212529; border: 1px solid #424246; border-radius: 8px; padding: 20px 24px; width: 420px; }
+#modal .bar { height: 8px; background: #2c3237; border-radius: 4px; margin: 12px 0; overflow: hidden; }
+#mbar { height: 100%; width: 0; background: #2698ba; }

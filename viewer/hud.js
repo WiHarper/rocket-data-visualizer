@@ -19,24 +19,26 @@ FV.Hud = class {
     c.clearRect(0, 0, this.canvas.width, this.canvas.height);
     c.setTransform(s * dpr, 0, 0, s * dpr, 0, 0);
     const V = FV.L.view;
-    const font = (w, px, mono) => `${w} ${px}px ${mono ? "Consolas, 'Cascadia Mono', monospace" : "system-ui, 'Segoe UI', sans-serif"}`;
+    const font = (w, px, mono) => `${w} ${px}px ${mono ? "'Geist Mono', ui-monospace, 'Cascadia Mono', monospace" : "Roboto, 'Segoe UI', system-ui, sans-serif"}`;
 
     // Header.
-    c.fillStyle = "#0e1626";
+    c.fillStyle = "#212529";
     c.fillRect(0, 0, FV.L.W, FV.L.head);
-    c.fillStyle = "#26324a";
+    c.fillStyle = "#424246";
     c.fillRect(0, FV.L.head - 1, FV.L.W, 1);
     c.textBaseline = "alphabetic";
-    c.fillStyle = "#f3f6fb";
-    c.font = font(700, 19);
+    c.fillStyle = "#f2f2f2";
+    c.font = font(600, 19, true);
+    c.letterSpacing = "-0.04em";
     c.fillText(F.title, 16, 31);
+    c.letterSpacing = "0px";
     c.textAlign = "right";
-    c.fillStyle = "#f3f6fb";
-    c.font = font(700, 26, true);
+    c.fillStyle = "#f2f2f2";
+    c.font = font(600, 26, true);
     c.fillText(FV.fmtT(r.t), FV.L.W - 16, 30);
     const sp = app.tl.cur;
     c.font = font(600, 11);
-    c.fillStyle = sp < 0.99 ? "#ffcf5c" : "#93a1b8";
+    c.fillStyle = sp < 0.99 ? "#ffcf5c" : "#9a9a9a";
     if ((app.playing || app.exporting) && Math.abs(sp - 1) > 0.01) c.fillText(`${sp < 1 ? "slow motion " + sp.toFixed(2) : sp.toFixed(sp < 10 ? 1 : 0)}×`, FV.L.W - 16, 43);
     c.textAlign = "left";
 
@@ -44,7 +46,7 @@ FV.Hud = class {
       c.textAlign = "right";
       c.font = font(600, 11);
       c.shadowColor = "rgba(0,0,0,0.7)"; c.shadowBlur = 4;
-      c.fillStyle = "#f3f6fb";
+      c.fillStyle = "#f2f2f2";
       c.fillText(`rocket drawn ${Math.round(app.scene.k)}× size`, V.x + V.w - 12, V.y + 22);
       c.shadowBlur = 0;
     }
@@ -53,20 +55,20 @@ FV.Hud = class {
     // Bottom panel: readouts and dials.
     const P = { x: V.x, y: V.y + V.h - 164, w: V.w, h: 164 };
     const grd = c.createLinearGradient(0, P.y - 30, 0, P.y + P.h);
-    grd.addColorStop(0, "rgba(11,18,32,0)");
-    grd.addColorStop(0.25, "rgba(11,18,32,0.78)");
-    grd.addColorStop(1, "rgba(11,18,32,0.92)");
+    grd.addColorStop(0, "rgba(24,25,27,0)");
+    grd.addColorStop(0.25, "rgba(24,25,27,0.78)");
+    grd.addColorStop(1, "rgba(24,25,27,0.92)");
     c.fillStyle = grd;
     c.fillRect(P.x, P.y - 30, P.w, P.h + 30);
 
     const col = (label, value, sub, x, yy, color) => {
       c.font = font(700, 10);
-      c.fillStyle = "#8f9cb3";
+      c.fillStyle = "#9a9a9a";
       c.fillText(label, x, yy);
       c.font = font(700, 25, true);
-      c.fillStyle = color || "#f3f6fb";
+      c.fillStyle = color || "#f2f2f2";
       c.fillText(value, x, yy + 26);
-      if (sub) { c.font = font(400, 10.5); c.fillStyle = "#8f9cb3"; c.fillText(sub, x, yy + 41); }
+      if (sub) { c.font = font(400, 10.5); c.fillStyle = "#9a9a9a"; c.fillText(sub, x, yy + 41); }
     };
     col("ALTITUDE AGL", r.agl.toFixed(1) + " m", "max " + r.maxAgl.toFixed(1) + " m", P.x + 16, P.y + 6);
     const arrow = r.vz > 0.5 ? "▲" : r.vz < -0.5 ? "▼" : " ";
@@ -86,7 +88,7 @@ FV.Hud = class {
       spinDial(c, P.x + 470, P.y + 62, 52, r, font);
     } else {
       c.font = font(600, 11);
-      c.fillStyle = "#7f8ca3";
+      c.fillStyle = "#8f8f8f";
       c.textAlign = "center";
       c.fillText("no gyro", P.x + 470, P.y + 64);
       c.textAlign = "left";
@@ -119,7 +121,7 @@ function dial(c, cx, cy, R, o) {
   const ang = (v) => a0 + ((Math.max(o.min, Math.min(o.max, v)) - o.min) / (o.max - o.min)) * (a1 - a0);
   c.lineCap = "round";
   c.lineWidth = 7;
-  c.strokeStyle = "#1f2a3d";
+  c.strokeStyle = "#2c3237";
   c.beginPath(); c.arc(cx, cy, R, a0, a1); c.stroke();
   if (o.red != null) {
     c.strokeStyle = "rgba(255,77,94,0.65)";
@@ -130,8 +132,8 @@ function dial(c, cx, cy, R, o) {
   c.lineCap = "butt";
   // Ticks.
   c.lineWidth = 1;
-  c.strokeStyle = "#5d6a80";
-  c.fillStyle = "#7f8ca3";
+  c.strokeStyle = "#606368";
+  c.fillStyle = "#8f8f8f";
   c.font = o.font(400, 8.5);
   c.textAlign = "center";
   const step = o.max - o.min > 12 ? 5 : 1;
@@ -152,15 +154,15 @@ function dial(c, cx, cy, R, o) {
   }
   // Needle.
   const a = ang(o.value);
-  c.strokeStyle = "#f3f6fb";
+  c.strokeStyle = "#f2f2f2";
   c.lineWidth = 2;
   c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + Math.cos(a) * (R - 6), cy + Math.sin(a) * (R - 6)); c.stroke();
-  c.fillStyle = "#f3f6fb";
+  c.fillStyle = "#f2f2f2";
   c.beginPath(); c.arc(cx, cy, 3, 0, 7); c.fill();
   c.font = o.font(700, 15, true);
   c.fillText(o.text, cx, cy + 30);
   c.font = o.font(700, 9.5);
-  c.fillStyle = "#8f9cb3";
+  c.fillStyle = "#9a9a9a";
   c.fillText(o.label, cx, cy + R + 14);
   c.font = o.font(400, 9.5);
   c.fillText(o.sub, cx, cy + R + 26);
@@ -170,12 +172,12 @@ function dial(c, cx, cy, R, o) {
 function spinDial(c, cx, cy, R, r, font) {
   // A disc that turns with the integrated roll angle (relative), and the spin rate.
   c.lineWidth = 2;
-  c.strokeStyle = "#2b3a52";
+  c.strokeStyle = "#3a3d42";
   c.beginPath(); c.arc(cx, cy, R, 0, 7); c.stroke();
   const a = (-r.roll * Math.PI) / 180 - Math.PI / 2;
   for (let k = 0; k < 3; k++) {
     const b = a + (k * 2 * Math.PI) / 3;
-    c.strokeStyle = k === 0 ? "#ff6fae" : "#3d4d68";
+    c.strokeStyle = k === 0 ? "#ff6fae" : "#4a4d52";
     c.lineWidth = k === 0 ? 4 : 2;
     c.beginPath(); c.moveTo(cx + Math.cos(b) * (R * 0.45), cy + Math.sin(b) * (R * 0.45));
     c.lineTo(cx + Math.cos(b) * (R - 3), cy + Math.sin(b) * (R - 3)); c.stroke();
@@ -183,10 +185,10 @@ function spinDial(c, cx, cy, R, r, font) {
   const rps = r.spinDps / 360;
   c.textAlign = "center";
   c.font = font(700, 15, true);
-  c.fillStyle = "#f3f6fb";
+  c.fillStyle = "#f2f2f2";
   c.fillText((rps >= 0 ? "+" : "") + rps.toFixed(2), cx, cy + 5);
   c.font = font(700, 9.5);
-  c.fillStyle = "#8f9cb3";
+  c.fillStyle = "#9a9a9a";
   c.fillText("SPIN rev/s", cx, cy + R + 14);
   c.font = font(400, 9.5);
   c.fillText(Math.abs(r.spinDps).toFixed(0) + " °/s", cx, cy + R + 26);
