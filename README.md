@@ -8,8 +8,9 @@ This repo is vibe-coded -- partially because I thought the final result would be
 
 An offline viewer for rocket flight logs from TinyFC (and the old L1 flight computer). It shows a 3D rocket on an altitude axis, oriented by the gyro-integrated attitude, with linked charts, dials, the flight-logic state and pyro decisions on one timeline. It exports MP4 (1080p, or 4K in cinematic mode), GIF or PNG for write-ups, as the full dashboard or as full-frame 3D from the chase or ground camera.
 
-- One HTML page and plain JavaScript; no build step, no framework, no server needed.
-- A Python prep step (numpy only) turns a flight folder of CSVs into `flights/<name>.js`, and checks the events against expected values.
+- One HTML page and plain JavaScript; no build step, no framework, no server needed. The same files run from `file://` and as the website at <https://visualizer.wilsonharper.net/> (Cloudflare Pages, see "Hosting").
+- **Load data** shows your own log in the browser: CSV files are read in the page and never uploaded (see "Loading your own data").
+- A Python prep step (numpy only) turns a flight folder of CSVs into `flights/<name>.js` for the built-in flights, and checks the events against expected values.
 
 > The screenshots below predate the photo-real scene (Poly Haven sky and ground, ground camera); they still show the charts and HUD correctly. To refresh them, export cinematic PNGs and replace the files in `docs/`.
 
@@ -31,12 +32,12 @@ An offline viewer for rocket flight logs from TinyFC (and the old L1 flight comp
 2. **Open `index.html`** in Chrome or Edge (double-click). It works from `file://`.
    - Optional server: `python -m http.server 8765`, then open <http://localhost:8765/>.
 
-**Views are linkable:** `index.html?flight=synthetic&t=0.9&win=boost&cam=wide&speed=0.1&auto=0`.
+**Views are linkable:** `index.html?flight=synthetic&t=0.9&win=boost&cam=wide&speed=0.1&auto=0`. **Copy link** puts the current flight, moment, camera and settings in a link like this (not for your own loaded data, which stays in the browser).
 - `win` is `full`, `20`, `4`, `1`, `boost` or `a,b`.
 - `cam` is `chase` (default), `follow`, `ground`, `wide` or `free`; `chase=2` sets the Chase strength.
 - `light` is `midday` (default) or `golden`.
 
-**Controls:**
+**Controls.** The main bar has play, the scrubber, Flight, Load data, Camera, Speed and the Jump buttons. **Settings** holds Auto slow-mo, the chart window, Chase strength, Light and Quality; **Export** holds the export options; **About** lists the notes for the current flight and the credits.
 
 | Action | Control |
 |---|---|
@@ -48,6 +49,9 @@ An offline viewer for rocket flight logs from TinyFC (and the old L1 flight comp
 | Camera | **Chase (accel)** (default): true scale, and measured acceleration moves the rocket within the frame; drag to orbit. **Follow**: the same, with the rocket fixed in the frame. **Ground (tripod)**: like real launch footage, from a tripod 40 m from the pad at eye height; an operator pans to follow the rocket, zooms out for the boost and in for the coast, apogee and descent, with a little hand-held wobble (`cam=ground`). **Wide**: whole flight, rocket enlarged, with the factor shown. **Free**. |
 | Chase strength | 0.5× to 3× (Chase camera only) |
 | Speed | 0.05× to 10×. **Auto slow-mo** plays the boost at 0.1×, ejection at 0.15×, apogee and landing at 0.4×, and the descent at 4×. |
+| Quality | **Auto** (default), High, Medium or Low, for the live 3D view only; exports always render at High. High renders at up to 2× the screen resolution with ambient occlusion and an 8k shadow map; Medium at screen resolution without ambient occlusion and a 4k shadow map; Low below screen resolution without bloom and a 2k shadow map. Auto times a few frames once the scenery is loaded (and again after a window resize) to pick a start level, then, while playing, steps down when frames drop under 40 fps and up while they keep pace with the display. If a step down doesn't speed things up (the limit is the CPU or the display, not the 3D), it undoes it and stops adjusting. The choice is remembered in the browser. |
+
+**Phones** get a notice instead of the viewer (it needs a large screen and a desktop GPU), with a "Try anyway" button. The notice stops the page before the 3D scenery downloads.
 
 ## Export
 
@@ -58,10 +62,26 @@ The page re-lays itself out at the output size (1920 × 1080, or 3840 × 2160 fo
 | **Views** | Tick any of **Dashboard** (the whole layout: 3D view, charts and readouts), **3D chase** and **3D ground** (the 3D view alone, full frame, with that camera). PNG, MP4 and GIF export one file per ticked view, one after another, with `_3d_chase` / `_3d_ground` in the file name. **Readout** adds time, altitude and vertical speed in the corner of full-frame views. Chrome may ask once whether the page may download several files. |
 | **PNG frame** | The current moment, at 1080p (or 4K with Cinematic) |
 | **MP4** | H.264 through the browser's WebCodecs encoder and `mp4-muxer`, at 30 or 60 fps, 1080p (or 4K with Cinematic). Chrome or Edge only. Encoded at constant quality (quantizer 18 at 1080p, 20 at 4K), so file size follows the content; where the browser does not support that it falls back to a constant 16–60 Mbit/s. (A plain bitrate target is only a ceiling to some hardware encoders: an RTX 5070 delivered 3.3 Mbit/s for a 24 Mbit/s request, which looked like a badly compressed web video.) |
-| **Cinematic** | Offline, very high quality, for PNG, MP4 and GIF. Each frame averages 16, 64 or 256 renders, summed in linear HDR. Between them the camera jitters by a sub-pixel (anti-aliasing), time moves across a 180° shutter (motion blur), and optionally the camera moves over a lens aperture focused on the rocket (depth of field). Shadows are drawn once per frame, and ambient occlusion, bloom and the grade run once on the average, so each extra sample costs one plain scene render. Output is 1080p or 4K. Measured: the whole synthetic flight as a 4K dashboard at 64 samples took about 2 minutes on an RTX 5070 laptop at 1× speed, and about 8 minutes with auto slow-mo (about 0.26 s a frame). Full-frame 3D views render more 3D pixels, so expect them to take longer. Make sure the browser is on the discrete GPU (Windows Settings → System → Display → Graphics). |
+| **Cinematic** | Offline, very high quality, for PNG, MP4 and GIF. Each frame averages 16 or 64 renders, summed in linear HDR. Between them the camera jitters by a sub-pixel (anti-aliasing), time moves across a 180° shutter (motion blur), and optionally the camera moves over a lens aperture focused on the rocket (depth of field). Shadows are drawn once per frame, and ambient occlusion, bloom and the grade run once on the average, so each extra sample costs one plain scene render. Output is 1080p or 4K. Measured: the whole synthetic flight as a 4K dashboard at 64 samples took about 2 minutes on an RTX 5070 laptop at 1× speed, and about 8 minutes with auto slow-mo (about 0.26 s a frame). Full-frame 3D views render more 3D pixels, so expect them to take longer. Make sure the browser is on the discrete GPU (Windows Settings → System → Display → Graphics). |
 | **GIF (800 px)** | Up to 20 fps, through `gifenc`. Keep GIFs short: the Boost range at 1× is a good size. |
 
 **Range** is one of: Whole flight, Launch to apogee, Boost, Apogee and ejection, or the current chart zoom. The video uses the current speed and auto slow-mo settings; the line next to the buttons shows how long the video will be.
+
+## Loading your own data
+
+**Load data** (or drop files anywhere on the page) opens a dialog that reads CSV files in the browser; nothing is uploaded. It accepts one combined log or separate files, with any delimiter (comma, semicolon, tab), preamble lines and comments before the header, and quoted fields. It guesses which columns are time, accelerometer, gyro, altitude or pressure, flight state and events from common spellings (`Time_ms`, `Accel X (g)`, `gyro_z`, `Altitude (ft)`, `pressure_hpa`, ...), and the units from the header or the data:
+
+| Quantity | Units | Guessed from |
+|---|---|---|
+| Time | s, ms, µs | the header, else the unit that gives a sensible sample interval and log length |
+| Acceleration | g, m/s² | the header, else the typical magnitude (about 1 → g, about 9.8 → m/s²) |
+| Gyro | deg/s, rad/s | the header, else the size of the rates |
+| Altitude | m, ft | the header |
+| Pressure | Pa, hPa/mbar, kPa, psi, inHg | the header, else the magnitude; converted with the ISA formula |
+
+The dialog shows every guess as a menu, so wrong ones can be fixed before **Show flight**. The rocket axis is the accelerometer axis that carried the boost (its sign makes the thrust positive), remapped right-handed to body z; it can be set by hand. A single accelerometer column is taken as the rocket axis. Without an accelerometer, acceleration is derived from the altitude (rough, and noted as such). The build is `prep/build.py` ported to JavaScript (`viewer/import.js`): same launch rule, ground reference, vertical speed fit, event detection and gyro attitude; on both included flights it reproduces the Python statistics to rounding error. On top of that it handles logger clock resets (keeps the segment with the flight), drops single-sample altitude glitches, and trims long logs to 20 s before launch through 20 s after landing. Everything it did is listed under About → This flight. Tested on the raw L1 `FLIGHT.CSV` and on variants of the synthetic flight (semicolon log in g/ft/deg/s with rotated axes, altitude-only tab-separated file, single-axis accelerometer with a separate hPa pressure file); real logs from other altimeters haven't been tested.
+
+For an exact match, write the format below.
 
 ## Input format (what the TinyFC decoder should write)
 
@@ -200,10 +220,24 @@ Status, a code map for the 3D view, testing tips and the idea backlog are in [`d
 
 | Path | Contents |
 |---|---|
-| `index.html`, `viewer/` | The page:<br>`core.js`: data, lookups, timeline<br>`scene.js`: 3D view<br>`charts.js`: uPlot charts<br>`hud.js`: dials and header<br>`export.js`: export<br>`app.js`: wiring |
+| `index.html`, `viewer/` | The page:<br>`gate.js`: phone notice<br>`core.js`: data, lookups, timeline<br>`scene.js`: 3D view and quality levels<br>`charts.js`: uPlot charts<br>`hud.js`: dials and header<br>`export.js`: export<br>`import.js`: CSV reading and the in-browser flight build<br>`loadui.js`: Load data dialog<br>`app.js`: wiring |
+| `favicon.svg`, `og.jpg` | Tab icon, and the link-preview image (1200 × 630, a dashboard frame of the synthetic flight) |
+| `_headers`, `build_site.sh` | Website: Cloudflare Pages headers, and the script that copies the site files into `dist/` |
 | `vendor/` | three.js r187 with OrbitControls, uPlot 1.6.32, mp4-muxer 5.2.2 and gifenc 1.0.3, all MIT-licensed (licences included). `tools/vendor.py` rewrites the ES modules as classic scripts, because Chrome won't load modules from `file://`. To update: `npm pack three uplot mp4-muxer gifenc`, extract each package, then `python tools/vendor.py <dir>`. `three-post.js` holds three.js's post-processing add-ons (`python tools/vendor.py --post <extracted three dir>`); its GTAO is patched to read the logarithmic depth buffer. |
 | `vendor/fonts.css` | Geist Mono and Roboto (SIL OFL 1.1; licences and the source `.woff2` files in `vendor/fonts/`), the fonts of wilsonharper.net, so the viewer and its exports match the site. Embedded as data URLs, because Chrome won't load font files from `file://`. Rebuild with `python tools/make_fonts.py`. The UI colours also come from the site's dark theme: background `#1c1c1d`, cards `#212529`, dividers `#424246`, accent `#2698ba`. |
 | `vendor/polyhaven.js` | Poly Haven photos (CC0, polyhaven.com): ground textures `gravelly_sand`, `dry_ground_rocks`, `dry_ground_01`, rock `dry_riverbed_rock`, skies `kloofendal_43d_clear_puresky` (Midday) and `qwantani_late_afternoon_puresky` (Golden hour). Embedded as data URLs, because WebGL can't read image files from `file://`. Rebuild with `python tools/make_assets.py <folder with the downloaded *_2k.jpg and *_4k.hdr>`, which resizes the textures and measures and removes the sun from each sky. |
 | `prep/` | `build.py` (CSV folder → bundle, with validation), `import_l1.py`, `make_synthetic.py` |
 | `data/` | Flight folders in the format above |
 | `flights/` | Generated bundles: base64-packed arrays with times relative to launch. Don't edit them; run `build_all.bat`. |
+
+## Hosting
+
+The website is the same files, published by Cloudflare Pages from this GitHub repo:
+
+- **Build command:** `sh build_site.sh`. It copies only what the site needs (`index.html`, `favicon.svg`, `og.jpg`, `_headers`, `viewer/`, `flights/`, `vendor/` scripts and licences) into `dist/`, about 19 MB. `data/`, `prep/`, `tools/` and `docs/` are not published. Nothing is compiled.
+- **Build output directory:** `dist`. **Framework preset:** None.
+- **Custom domain:** `visualizer.wilsonharper.net` (Pages → Custom domains).
+- **`_headers`:** a content security policy (scripts only from the site itself; images, fonts and video also from `data:`/`blob:`), `nosniff`, a strict referrer policy, no camera/microphone/location; `vendor/` cached for a day and `flights/` for an hour, both revalidated in the background.
+- **Try the built site locally:** run `sh build_site.sh` (Git Bash), then `python -m http.server 8766 --directory dist`. That server doesn't send the `_headers` headers.
+
+Every push to `main` redeploys. Each built-in flight is a separate file loaded when picked; the synthetic flight (9.9 MB) opens by default.

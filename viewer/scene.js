@@ -9,6 +9,18 @@
 const LOGD_V = "#include <common>\n#include <logdepthbuf_pars_vertex>\n";
 const LOGD_F = "#include <logdepthbuf_pars_fragment>\n";
 
+// Live rendering quality, lowest to highest. mul: render resolution as a multiple of the screen's
+// (above 1 is supersampling); ao: ambient occlusion; shadow: sun shadow map size; refine: sub-renders
+// averaged while the view is still. Exports always render at the top level.
+FV.QUALITY = [
+  { label: "Low", mul: 0.6, ao: false, bloom: false, shadow: 2048, refine: 8 },
+  { label: "Low", mul: 0.85, ao: false, bloom: false, shadow: 2048, refine: 8 },
+  { label: "Medium", mul: 1, ao: false, bloom: true, shadow: 4096, refine: 24 },
+  { label: "High", mul: 1.5, ao: true, bloom: true, shadow: 8192, refine: 48 },
+  { label: "High", mul: 2, ao: true, bloom: true, shadow: 8192, refine: 48 },
+];
+FV.QUALITY_PRESETS = { low: 1, medium: 2, high: 4 };
+
 FV.Scene = class {
   constructor(canvas) {
     this.canvas = canvas;
@@ -51,6 +63,7 @@ FV.Scene = class {
     this.world = new THREE.Group();
     this.scene.add(this.world);
     this.buildPost();
+    this.setQuality(4);
     this.applyPreset("midday");
     // The photos decode asynchronously: rebuild the lighting map once they are in.
     this.env.ready.then(() => this.applyPreset(this.preset));
@@ -864,9 +877,27 @@ FV.Scene = class {
     this.cord.visible = true;
   }
 
+  // Quality level (index into FV.QUALITY). Cheap to change: no scene rebuild.
+  setQuality(i) {
+    const q = (this.q = FV.QUALITY[(this.qi = Math.max(0, Math.min(FV.QUALITY.length - 1, i)))]);
+    this.aoPass.enabled = q.ao;
+    this.bloom.enabled = q.bloom;
+    const sh = this.sun.shadow;
+    if (sh.mapSize.x !== q.shadow) {
+      sh.mapSize.set(q.shadow, q.shadow);
+      if (sh.map) { sh.map.dispose(); sh.map = null; }
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.version++;
+    if (this.size) this.resize(...this.size);
+  }
+
   resize(wCss, hCss, dpr) {
-    // Live: supersampled 2x on top of MSAA. Cinematic export: output resolution (it jitters instead).
-    this.renderer.setPixelRatio(this.cinematic ? dpr : Math.min(3, dpr * 2));
+    this.size = [wCss, hCss, dpr];
+    // Live: the quality level's resolution (supersampled at High) on top of MSAA. Cinematic export:
+    // output resolution (it jitters instead).
+    const m = this.q.mul;
+    this.renderer.setPixelRatio(this.cinematic ? dpr : Math.max(0.5, Math.min(m > 1 ? 3 : dpr, dpr * m)));
     this.renderer.setSize(wCss, hCss, false);
     const pr = this.renderer.getPixelRatio();
     this.composer.setPixelRatio(pr);

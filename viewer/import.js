@@ -1,0 +1,622 @@
+// Load your own data: CSV files -> a flight bundle, entirely in the browser (nothing is uploaded).
+// A JavaScript port of prep/build.py plus a forgiving reader: any delimiter, preamble lines, one
+// combined log or separate files, column names guessed from common spellings, units guessed from
+// headers and from the data (and all of it adjustable in the Load data dialog before building).
+"use strict";
+
+FV.Import = (() => {
+  const G = FV.G;
+
+  // ------------------------------------------------------------------ CSV reading
+  function splitLine(line, d) {
+    if (!line.includes('"')) return line.split(d);
+    const out = [];
+    let cur = "", q = false;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i];
+      if (q) {
+        if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+        else if (c === '"') q = false;
+        else cur += c;
+      } else if (c === '"') q = true;
+      else if (c === d) { out.push(cur); cur = ""; }
+      else cur += c;
+    }
+    out.push(cur);
+    return out;
+  }
+  const isNum = (s) => s !== "" && isFinite(+s);
+
+  // Text -> { head: [names], cols: [Float64Array], str: [string[] | null], n }.
+  function parseCSV(text, name) {
+    const lines = text.replace(/^﻿/, "").split(/\r\n|\n|\r/);
+    const sample = lines.filter((l) => l.trim() && !/^\s*(#|\/\/)/.test(l)).slice(0, 60);
+    if (!sample.length) throw new Error(`${name}: the file is empty`);
+    // Delimiter: the candidate that gives the most consistent field count over the sample.
+    let d = ",", best = -1;
+    for (const c of [",", ";", "\t", "|"]) {
+      const counts = sample.map((l) => splitLine(l, c).length);
+      const mode = modeOf(counts), score = mode > 1 ? counts.filter((k) => k === mode).length * mode : 0;
+      if (score > best) { best = score; d = c; }
+    }
+    // Header: the last non-numeric line before the first run of numeric rows with the same width.
+    const rows = [];
+    for (const l of lines) if (l.trim() && !/^\s*(#|\/\/)/.test(l)) rows.push(splitLine(l, d).map((s) => s.trim()));
+    const width = modeOf(rows.slice(0, 200).map((r) => r.length));
+    // A data row starts with a number (the time) or is at least half numbers.
+    const isData = (r) => r.length === width && (isNum(r[0]) || r.filter(isNum).length >= Math.max(1, width / 2));
+    let first = rows.findIndex((r, i) => isData(r) && rows.slice(i, i + 5).every(isData));
+    if (first < 0) throw new Error(`${name}: could not find rows of numbers`);
+    let head = first > 0 && rows[first - 1].length >= width - 1 && !isData(rows[first - 1]) ? rows[first - 1] : null;
+    if (!head) head = Array.from({ length: width }, (_, j) => "column " + (j + 1));
+    head = head.map((h, j) => h.replace(/^"|"$/g, "") || "column " + (j + 1));
+    const body = rows.slice(first).filter((r) => r.length >= width - 1);
+    const n = body.length, cols = [], str = [];
+    for (let j = 0; j < width; j++) {
+      const v = new Float64Array(n);
+      let nonNum = 0;
+      for (let i = 0; i < n; i++) {
+        const s = body[i][j] ?? "";
+        v[i] = s === "" ? NaN : +s;
+        if (s !== "" && isNaN(v[i])) nonNum++;
+      }
+      cols.push(v);
+      str.push(nonNum > 0 ? body.map((r) => r[j] ?? "") : null);
+    }
+    return { name, head, cols, str, n };
+  }
+  function modeOf(a) {
+    const m = new Map();
+    let best = a[0], bc = 0;
+    for (const x of a) { const c = (m.get(x) || 0) + 1; m.set(x, c); if (c > bc) { bc = c; best = x; } }
+    return best;
+  }
+
+  // ------------------------------------------------------------------ guessing columns and units
+  // Header -> { key: normalised name without units, unit: unit text (from brackets or a suffix) }.
+  function normHead(h) {
+    const br = h.match(/[\(\[\{]([^\)\]\}]*)[\)\]\}]/);
+    let key = h.replace(/[\(\[\{].*?[\)\]\}]/g, " ").replace(/²/g, "2").replace(/°/g, "deg").replace(/µ/g, "u")
+      .replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    let unit = br ? br[1].trim().toLowerCase().replace(/²/g, "2").replace(/°/g, "deg").replace(/µ/g, "u") : "";
+    const suf = key.match(/_(s|sec|ms|us|millis|micros|g|mps2|ms2|m_s2|m_s_2|dps|deg_s|rad_s|rads|m|ft|feet|pa|hpa|kpa|mbar|psi|c|f)$/);
+    if (suf && !unit && key !== suf[1]) { unit = suf[1]; key = key.slice(0, -suf[0].length); }
+    return { key, unit };
+  }
+  const AX = { x: 0, y: 1, z: 2 };
+  function role(h) {
+    const { key: k } = normHead(h);
+    if (/gps|lat|lon|sat|speed|vel|course|heading|temp|batt|volt|cont|rssi|hdop|max_|_max/.test(k)) {
+      if (/^(state|flight_state|phase|mode)$/.test(k)) return { r: "state" };
+      if (/^(event|events|event_name)$/.test(k)) return { r: "event" };
+      return null;
+    }
+    if (/^(t|time|timestamp|ts|millis|micros|ms|us|sec|seconds|elapsed|elapsed_time|flight_time|time_since_boot|clock|tick)$/.test(k) || /^time(_|$)/.test(k)) return { r: "time" };
+    let m = k.match(/^(?:imu_)?(?:a|acc|accel|accl|acceleration|lin_acc|low_g|lowg)_?([xyz])$/) || k.match(/^([xyz])_?(?:acc|accel|acceleration)$/);
+    if (m) return { r: "acc", ax: AX[m[1]] };
+    m = k.match(/^(?:high_g|highg|hg)_?(?:acc|accel)?_?([xyz])$/);
+    if (m) return { r: "acc_hi", ax: AX[m[1]] };
+    m = k.match(/^(?:imu_)?(?:g|gyr|gyro|gyroscope|w|omega|rate|rot|ang_vel|angular_velocity|angular_rate)_?([xyz])$/) || k.match(/^([xyz])_?(?:gyro|rate)$/);
+    if (m) return { r: "gyro", ax: AX[m[1]] };
+    if (/^(acc|accel|accl|acceleration|axial_acc(el)?(eration)?|acc_axial|accel_axial|accel_z?_?axial|a)$/.test(k)) return { r: "acc1" };
+    if (/press|^p$|^baro_p/.test(k)) return { r: "pressure" };
+    if (/alt|height|^agl$|^asl$|^h$|^baro$|^baro_m$/.test(k)) return { r: "alt" };
+    if (/^(state|flight_state|phase|mode|status)$/.test(k)) return { r: "state" };
+    if (/^(event|events|event_name)$/.test(k)) return { r: "event" };
+    return null;
+  }
+
+  function finiteVals(v) { const o = []; for (const x of v) if (Number.isFinite(x)) o.push(x); return o; }
+  function median(a) { if (!a.length) return NaN; const s = Float64Array.from(a).sort(); return s[s.length >> 1]; }
+  function quantile(a, q) { if (!a.length) return NaN; const s = Float64Array.from(a).sort(); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; }
+
+  // Seconds per time unit: from the header if it says, else the scale that gives a sane sample interval and log length.
+  function timeScale(h, v) {
+    const u = normHead(h).unit + " " + normHead(h).key;
+    if (/\b(us|usec|micros|microseconds)\b|_us\b|micros/.test(u)) return 1e-6;
+    if (/\b(ms|msec|millis|milliseconds)\b|_ms\b|millis/.test(u)) return 1e-3;
+    if (/\b(s|sec|secs|seconds)\b/.test(u)) return 1;
+    const f = finiteVals(v), d = [];
+    for (let i = 1; i < f.length; i++) if (f[i] > f[i - 1]) d.push(f[i] - f[i - 1]);
+    let lo = Infinity, hi = -Infinity;
+    for (const x of f) { if (x < lo) lo = x; if (x > hi) hi = x; }
+    const dt = median(d), span = f.length ? hi - lo : 0;
+    for (const s of [1, 1e-3, 1e-6]) if (dt * s <= 1.0 && dt * s >= 2e-5 && span * s < 3e4) return s;
+    return 1;
+  }
+
+  const ACC_UNITS = { "m/s²": 1, g: G };
+  const GYRO_UNITS = { "deg/s": Math.PI / 180, "rad/s": 1 };
+  const ALT_UNITS = { m: 1, ft: 0.3048 };
+  const P_UNITS = { Pa: 1, "hPa / mbar": 100, kPa: 1000, psi: 6894.757, inHg: 3386.39 };
+  const TIME_UNITS = { s: 1, ms: 1e-3, "µs": 1e-6 };
+
+  function accUnit(h, cols) {
+    const u = normHead(h).unit;
+    if (/^g$|^gs$|g_?force/.test(u)) return "g";
+    if (/m\/?s|mps|ms2/.test(u)) return "m/s²";
+    const mags = [];
+    const n = cols[0].length, step = Math.max(1, Math.floor(n / 4000));
+    for (let i = 0; i < n; i += step) {
+      let s = 0, ok = true;
+      for (const c of cols) { if (!Number.isFinite(c[i])) { ok = false; break; } s += c[i] * c[i]; }
+      if (ok) mags.push(Math.sqrt(s));
+    }
+    const med = median(mags);
+    if (med > 0.4 && med < 3) return "g";
+    if (med >= 3) return "m/s²";
+    return quantile(mags, 0.999) > 25 ? "m/s²" : "g";
+  }
+  function gyroUnit(h, cols) {
+    const u = normHead(h).unit;
+    if (/deg|dps/.test(u)) return "deg/s";
+    if (/rad/.test(u)) return "rad/s";
+    const all = [];
+    for (const c of cols) for (let i = 0; i < c.length; i += Math.max(1, c.length >> 12)) if (Number.isFinite(c[i])) all.push(Math.abs(c[i]));
+    return quantile(all, 0.99) > 15 ? "deg/s" : "rad/s";
+  }
+  function altUnit(h) { return /ft|feet/.test(normHead(h).unit + " " + h.toLowerCase()) ? "ft" : "m"; }
+  function pUnit(h, v) {
+    const u = normHead(h).unit;
+    if (/hpa|mbar|mb\b/.test(u)) return "hPa / mbar";
+    if (/kpa/.test(u)) return "kPa";
+    if (/psi/.test(u)) return "psi";
+    if (/inhg/.test(u)) return "inHg";
+    if (/^pa$/.test(u)) return "Pa";
+    const m = median(finiteVals(v));
+    return m > 20000 ? "Pa" : m > 200 ? "hPa / mbar" : m > 35 ? "kPa" : m > 15 ? "inHg" : "psi";
+  }
+
+  // Files -> a suggested configuration (everything the dialog lets you change).
+  function guess(tables, meta) {
+    const cfg = { tables, meta: meta || {}, time: [], acc: null, gyro: null, alt: null, state: null, events: null, axis: "auto", title: "" };
+    tables.forEach((T, f) => {
+      const ti = T.head.findIndex((h) => role(h)?.r === "time");
+      const tc = ti >= 0 ? ti : 0;
+      cfg.time[f] = { col: tc, unit: unitName(TIME_UNITS, timeScale(T.head[tc], T.cols[tc])) };
+    });
+    const pick = (fn) => {
+      let best = null;
+      tables.forEach((T, f) => { const r = fn(T, f); if (r && (!best || r.score > best.score)) best = r; });
+      return best;
+    };
+    // Accelerometer: prefer a 3-axis low-g set, then a high-g set, then a single axial column.
+    cfg.acc = pick((T, f) => {
+      for (const kind of ["acc", "acc_hi"]) {
+        const cols = [null, null, null];
+        T.head.forEach((h, j) => { const r = role(h); if (r?.r === kind && cols[r.ax] == null) cols[r.ax] = j; });
+        if (cols.every((c) => c != null)) return { file: f, cols, score: (kind === "acc" ? 3e9 : 2e9) + T.n };
+      }
+      const j = T.head.findIndex((h) => role(h)?.r === "acc1");
+      return j >= 0 ? { file: f, cols: [null, null, j], score: 1e9 + T.n } : null;
+    });
+    if (cfg.acc) {
+      const T = tables[cfg.acc.file], c = cfg.acc.cols.filter((x) => x != null);
+      cfg.acc.unit = accUnit(T.head[c[0]], c.map((j) => T.cols[j]));
+    }
+    cfg.gyro = pick((T, f) => {
+      const cols = [null, null, null];
+      T.head.forEach((h, j) => { const r = role(h); if (r?.r === "gyro" && cols[r.ax] == null) cols[r.ax] = j; });
+      return cols.every((c) => c != null) ? { file: f, cols, score: T.n + (cfg.acc && cfg.acc.file === f ? 1e9 : 0) } : null;
+    });
+    if (cfg.gyro) {
+      const T = tables[cfg.gyro.file];
+      cfg.gyro.unit = gyroUnit(T.head[cfg.gyro.cols[0]], cfg.gyro.cols.map((j) => T.cols[j]));
+    }
+    const isStatus = (T) => T.head.some((h) => role(h)?.r === "state");
+    cfg.alt = pick((T, f) => {
+      if (isStatus(T) && tables.length > 1) return null;
+      const jp = T.head.findIndex((h) => role(h)?.r === "pressure"), ja = T.head.findIndex((h) => role(h)?.r === "alt");
+      // Pressure beats a computed altitude column only when there is no altitude.
+      if (ja >= 0) return { file: f, col: ja, kind: "alt", score: 2e9 + T.n - (/agl/.test(T.head[ja].toLowerCase()) ? 1e6 : 0) };
+      if (jp >= 0) return { file: f, col: jp, kind: "pressure", score: 1e9 + T.n };
+      return null;
+    });
+    if (cfg.alt) {
+      const T = tables[cfg.alt.file];
+      cfg.alt.unit = cfg.alt.kind === "alt" ? altUnit(T.head[cfg.alt.col]) : pUnit(T.head[cfg.alt.col], T.cols[cfg.alt.col]);
+    }
+    cfg.state = pick((T, f) => {
+      const j = T.head.findIndex((h) => role(h)?.r === "state");
+      return j >= 0 && !T.head.some((h) => role(h)?.r === "event") ? { file: f, col: j, score: T.n } : null;
+    });
+    cfg.events = pick((T, f) => {
+      const j = T.head.findIndex((h) => role(h)?.r === "event");
+      return j >= 0 ? { file: f, col: j, score: T.n } : null;
+    });
+    const m = cfg.meta;
+    cfg.title = m.title || tables.map((T) => T.name.replace(/\.[^.]+$/, "")).filter((s) => !/^(imu|baro|status|events)$/i.test(s))[0] || "Your flight";
+    return cfg;
+  }
+  function unitName(table, v) { return Object.keys(table).find((k) => table[k] === v); }
+
+  // ------------------------------------------------------------------ maths (as prep/build.py)
+  function runsOf(mask) {
+    const a = [], b = [];
+    for (let i = 0; i < mask.length; i++) {
+      if (mask[i] && (i === 0 || !mask[i - 1])) a.push(i);
+      if (mask[i] && (i === mask.length - 1 || !mask[i + 1])) b.push(i);
+    }
+    return [a, b];
+  }
+  function firstSustained(t, mask, hold, after = -Infinity) {
+    const m = mask.map((v, i) => v && t[i] >= after);
+    const [A, B] = runsOf(m);
+    for (let k = 0; k < A.length; k++) if (B[k] > A[k] && t[B[k]] - t[A[k]] >= hold - 1e-9) return [t[A[k]], A[k]];
+    return [null, null];
+  }
+  function lowerBound(t, x) { let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi) >> 1; if (t[m] < x) lo = m + 1; else hi = m; } return lo; }
+  function upperBound(t, x) { let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi) >> 1; if (t[m] <= x) lo = m + 1; else hi = m; } return lo; }
+  function localSlope(t, x, h) {
+    const n = t.length, out = new Float64Array(n);
+    let mean = 0;
+    for (let i = 0; i < n; i++) mean += t[i];
+    mean /= n;
+    const S1 = new Float64Array(n + 1), St = new Float64Array(n + 1), Stt = new Float64Array(n + 1), Sx = new Float64Array(n + 1), Stx = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) {
+      const tc = t[i] - mean;
+      S1[i + 1] = S1[i] + 1; St[i + 1] = St[i] + tc; Stt[i + 1] = Stt[i] + tc * tc; Sx[i + 1] = Sx[i] + x[i]; Stx[i + 1] = Stx[i] + tc * x[i];
+    }
+    for (let i = 0; i < n; i++) {
+      const lo = lowerBound(t, t[i] - h), hi = upperBound(t, t[i] + h);
+      const nn = S1[hi] - S1[lo], st = St[hi] - St[lo], stt = Stt[hi] - Stt[lo], sx = Sx[hi] - Sx[lo], stx = Stx[hi] - Stx[lo];
+      const den = nn * stt - st * st;
+      out[i] = den > 0 ? (nn * stx - st * sx) / den : NaN;
+    }
+    return out;
+  }
+  function qmul(a, b) {
+    const [w1, x1, y1, z1] = a, [w2, x2, y2, z2] = b;
+    return [w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2, w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+      w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2];
+  }
+  function qFromTo(u, v) {
+    const nu = Math.hypot(...u), nv = Math.hypot(...v);
+    u = u.map((x) => x / nu); v = v.map((x) => x / nv);
+    const w = 1 + u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    if (w < 1e-8) return [0, 1, 0, 0];
+    const q = [w, u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], n = Math.hypot(...q);
+    return q.map((x) => x / n);
+  }
+  function integrateAttitude(t, gx, gy, gz, q0, i0) {
+    const n = t.length, q = new Float32Array(4 * n);
+    let cur = q0.slice();
+    for (let k = 0; k <= i0; k++) q.set(q0, 4 * k);
+    for (let k = i0; k < n - 1; k++) {
+      const w = [0.5 * (gx[k] + gx[k + 1]), 0.5 * (gy[k] + gy[k + 1]), 0.5 * (gz[k] + gz[k + 1])];
+      const wn = Math.hypot(...w), ang = wn * (t[k + 1] - t[k]);
+      if (ang > 1e-12) {
+        const s = Math.sin(ang / 2) / wn;
+        cur = qmul(cur, [Math.cos(ang / 2), w[0] * s, w[1] * s, w[2] * s]);
+        const nn = Math.hypot(...cur);
+        cur = cur.map((x) => x / nn);
+      }
+      q.set(cur, 4 * (k + 1));
+    }
+    return q;
+  }
+  function medianRate(t) {
+    const d = [];
+    for (let i = 1; i < t.length; i++) if (t[i] > t[i - 1]) d.push(t[i] - t[i - 1]);
+    return d.length ? 1 / median(d) : null;
+  }
+  const isaAlt = (p) => 44330.77 * (1 - Math.pow(p / 101325, 0.190263));
+
+  // One stream (time + some columns) from a table: rows with finite values, the clock resets
+  // handled, sorted, duplicate times dropped. After a reset the segment kept is the one that
+  // overlaps `prefer` ([t0, t1] s) the most, else the one where `key` ranges widest (the flight).
+  function stream(cfg, file, cols, key, prefer) {
+    const T = cfg.tables[file], tc = cfg.time[file], ts = TIME_UNITS[tc.unit], tv = T.cols[tc.col];
+    const idx = [];
+    for (let i = 0; i < T.n; i++) if (Number.isFinite(tv[i]) && cols.every((j) => j == null || Number.isFinite(T.cols[j][i]))) idx.push(i);
+    // Segments split where the clock goes backwards by more than a second (a logger reset).
+    const segs = [];
+    let a = 0;
+    for (let k = 1; k <= idx.length; k++) if (k === idx.length || (tv[idx[k]] - tv[idx[k - 1]]) * ts < -1) { segs.push(idx.slice(a, k)); a = k; }
+    let best = segs[0] || [], bestR = -1;
+    if (segs.length > 1) for (const s of segs) {
+      let r;
+      if (prefer) {
+        let lo = Infinity, hi = -Infinity;
+        for (const i of s) { lo = Math.min(lo, tv[i] * ts); hi = Math.max(hi, tv[i] * ts); }
+        r = Math.min(hi, prefer[1]) - Math.max(lo, prefer[0]);
+      } else {
+        const v = s.map((i) => (key != null ? T.cols[key][i] : tv[i]));
+        r = quantile(v, 0.99) - quantile(v, 0.01); // robust to one-sample glitches
+      }
+      if (r > bestR) { bestR = r; best = s; }
+    }
+    best = best.slice().sort((x, y) => tv[x] - tv[y]);
+    const keep = [];
+    for (const i of best) if (!keep.length || tv[i] > tv[keep[keep.length - 1]]) keep.push(i);
+    return { t: Float64Array.from(keep, (i) => tv[i] * ts), col: (j) => Float64Array.from(keep, (i) => T.cols[j][i]), rows: keep, segs: segs.length };
+  }
+
+  // ------------------------------------------------------------------ build
+  // cfg (from guess, possibly edited) -> raw bundle (same shape as flights/*.js, with typed arrays).
+  function build(cfg) {
+    const meta = cfg.meta || {}, notes = [];
+    const fname = (f) => cfg.tables[f].name;
+    if (!cfg.alt) throw new Error("No altitude or pressure column was found. Pick one under Altitude.");
+
+    // Baro.
+    const B = stream(cfg, cfg.alt.file, [cfg.alt.col], cfg.alt.col);
+    let alt = B.col(cfg.alt.col);
+    if (cfg.alt.kind === "pressure") { const s = P_UNITS[cfg.alt.unit]; alt = alt.map((p) => isaAlt(p * s)); }
+    else { const s = ALT_UNITS[cfg.alt.unit]; alt = alt.map((v) => v * s); }
+    let tb = B.t;
+    // Single-sample glitches (e.g. a first reading before the sensor's first conversion): a sample
+    // more than 150 m off its neighbours while they agree with each other.
+    {
+      const keep = [], n = alt.length;
+      for (let i = 0; i < n; i++) {
+        const a = i === 0 ? alt[1] : alt[i - 1], b = i === n - 1 ? alt[n - 2] : i === 0 ? alt[2] : alt[i + 1];
+        const dev = Math.abs(alt[i] - (a + b) / 2), spread = Math.abs(b - a);
+        if (!(dev > 150 && dev > 3 * spread)) keep.push(i);
+      }
+      if (keep.length < alt.length) {
+        notes.push(`Dropped ${alt.length - keep.length} altitude glitch sample(s) (more than 150 m off their neighbours).`);
+        tb = Float64Array.from(keep, (i) => tb[i]); alt = Float64Array.from(keep, (i) => alt[i]);
+      }
+    }
+    if (tb.length < 20) throw new Error("Too few altitude samples (fewer than 20).");
+    const span = [tb[0], tb[tb.length - 1]];
+    if (B.segs > 1) notes.push(`The log's clock restarted ${B.segs - 1} time(s); using the segment with the flight in it.`);
+
+    // IMU.
+    let ti, ax, ay, az, gx = null, gy = null, gz = null, derivedAcc = false;
+    if (cfg.acc) {
+      const cols = cfg.acc.cols, gcols = cfg.gyro && cfg.gyro.file === cfg.acc.file ? cfg.gyro.cols : [];
+      const S = stream(cfg, cfg.acc.file, [...cols, ...gcols], cols[2], span);
+      const s = ACC_UNITS[cfg.acc.unit], z0 = new Float64Array(S.t.length);
+      ti = S.t;
+      const A = cols.map((j) => (j == null ? z0 : S.col(j).map((v) => v * s)));
+      let Gy = null;
+      if (cfg.gyro) {
+        const gs = GYRO_UNITS[cfg.gyro.unit];
+        if (cfg.gyro.file === cfg.acc.file) Gy = cfg.gyro.cols.map((j) => S.col(j).map((v) => v * gs));
+        else {
+          const SG = stream(cfg, cfg.gyro.file, cfg.gyro.cols, null, span);
+          Gy = cfg.gyro.cols.map((j) => resample(SG.t, SG.col(j), ti).map((v) => v * gs));
+          notes.push(`Gyro (${fname(cfg.gyro.file)}) resampled onto the accelerometer's clock.`);
+        }
+      }
+      // Rocket axis -> body z (nose up). Auto: the axis carrying the boost (largest 0.3 s mean of |a|).
+      const three = cols[0] != null && cols[1] != null;
+      let k = 2, sgn = 1;
+      if (cfg.axis !== "auto") { sgn = cfg.axis[0] === "-" ? -1 : 1; k = AX[cfg.axis[1]]; }
+      else {
+        const mag = A[0].map((_, i) => Math.hypot(A[0][i], A[1][i], A[2][i]));
+        const im = argmaxWindow(ti, mag, 0.3);
+        const lo = lowerBound(ti, ti[im] - 0.15), hi = upperBound(ti, ti[im] + 0.15), m = [0, 0, 0];
+        for (let i = lo; i < hi; i++) for (let c = 0; c < 3; c++) m[c] += A[c][i];
+        if (three) k = [0, 1, 2].reduce((b, c) => (Math.abs(m[c]) > Math.abs(m[b]) ? c : b), 2);
+        sgn = m[k] < 0 ? -1 : 1;
+      }
+      // Right-handed remap: z' = s*e_k, x' = s*e_(k+1), y' = e_(k+2).
+      const k1 = (k + 1) % 3, k2 = (k + 2) % 3;
+      const remap = (V) => [V[k1].map((v) => v * sgn), V[k2], V[k].map((v) => v * sgn)];
+      [ax, ay, az] = three ? remap(A) : [z0, z0, A[2].map((v) => v * sgn)];
+      if (Gy) [gx, gy, gz] = remap(Gy);
+      const nm = ["x", "y", "z"];
+      if (three && (k !== 2 || sgn < 0)) notes.push(`Rocket axis: the accelerometer's ${sgn < 0 ? "−" : "+"}${nm[k]} axis (it carried the boost).`);
+      if (!three) notes.push("Single-axis accelerometer: taken as the rocket axis; sideways acceleration unknown.");
+    } else {
+      // No accelerometer: acceleration derived from the altitude (a + g along the vertical).
+      derivedAcc = true;
+      ti = tb;
+      const v = localSlope(tb, alt, 0.5), a = localSlope(tb, v.map((x) => (Number.isFinite(x) ? x : 0)), 0.5);
+      az = a.map((x) => (Number.isFinite(x) ? x : 0) + G);
+      ax = new Float64Array(tb.length); ay = new Float64Array(tb.length);
+      notes.push("No accelerometer in the file: acceleration is derived from the altitude (smoothed twice), so it is rough and lags.");
+    }
+    let hasGyro = !!gx;
+
+    // Launch: axial >= 3 g held 50 ms (as the flight logic), else the altitude leaving the pad.
+    let [tLaunch] = derivedAcc ? [null] : firstSustained(ti, Array.from(az, (v) => v >= 3 * G), 0.05);
+    let launchFrom = "accel";
+    if (tLaunch == null) {
+      const ia = argmax(alt), pre = Array.from(alt.subarray(0, ia + 1));
+      const g0 = quantile(pre, 0.1);
+      let i = ia;
+      while (i > 0 && alt[i] > g0 + 1.5) i--;
+      if (ia > 0 && alt[ia] - g0 > 10) { tLaunch = tb[i]; launchFrom = "altitude"; }
+    }
+    if (tLaunch == null) {
+      const ev = cfg.events ? readEvents(cfg).find((e) => e.event === "launch") : null;
+      if (ev) { tLaunch = ev.t; launchFrom = "events"; }
+    }
+    if (tLaunch == null) throw new Error("No launch found: no 3 g push on the accelerometer and no climb of more than 10 m in the altitude.");
+    if (launchFrom === "altitude" && !derivedAcc) notes.push("Launch found from the altitude (the accelerometer never read 3 g for 50 ms).");
+
+    // Ground reference: mean altitude over the 5 s before launch.
+    let ground;
+    if (meta.ground_alt_m != null) ground = +meta.ground_alt_m;
+    else {
+      let s = 0, n = 0;
+      for (let i = 0; i < tb.length; i++) if (tb[i] >= tLaunch - 5 && tb[i] <= tLaunch - 0.2) { s += alt[i]; n++; }
+      if (n < 3) { ground = alt[0]; notes.push("Less than 0.2 s of altitude before launch: the first sample is taken as ground level."); }
+      else ground = s / n;
+    }
+    let agl = alt.map((v) => v - ground);
+    const vzWin = +(meta.vz_window_s ?? (medianRate(tb) < 40 ? 0.5 : 0.25));
+
+    // Trim long logs to the flight (20 s of pad before launch, 20 s after landing).
+    const iaFull = argmax(agl), finalFull = median(Array.from(agl.subarray(upperBound(tb, tb[tb.length - 1] - 5))));
+    let tLandGuess = null;
+    for (let i = iaFull; i < tb.length; i++) if (agl[i] <= finalFull + 3) { tLandGuess = tb[i]; break; }
+    const t0 = tLaunch - 20, t1 = (tLandGuess ?? tb[tb.length - 1]) + 20;
+    const cut = (t, arrs) => {
+      const a = lowerBound(t, t0), b = upperBound(t, t1);
+      return arrs.map((x) => (x ? x.slice(a, b) : x));
+    };
+    if (tb[0] < t0 - 1 || tb[tb.length - 1] > t1 + 1 || ti[0] < t0 - 1 || ti[ti.length - 1] > t1 + 1) notes.push("Trimmed to 20 s before launch through 20 s after landing.");
+    [tb, agl] = cut(tb, [tb, agl]);
+    [ti, ax, ay, az, gx, gy, gz] = cut(ti, [ti, ax, ay, az, gx, gy, gz]);
+    const magT = Float64Array.from(az, (_, i) => Math.hypot(ax[i], ay[i], az[i]));
+    const vz = localSlope(tb, agl, vzWin);
+
+    // Data-derived events.
+    let [tBurn] = derivedAcc ? [null] : firstSustained(ti, Array.from(az, (v) => v < 0), 0.05, tLaunch + 0.3);
+    const ia = argmax(agl), tApo = tb[ia], apo = agl[ia];
+    let ish = null;
+    if (!derivedAcc) { let m = Infinity; for (let i = 0; i < ti.length; i++) if (ti[i] >= tApo - 3 && ti[i] <= tApo + 15 && az[i] < m) { m = az[i]; ish = i; } }
+    const final = median(Array.from(agl.subarray(upperBound(tb, tb[tb.length - 1] - 5))));
+    let tLand = null;
+    for (let i = ia + 1; i < tb.length; i++) if (agl[i] <= final + 3) { tLand = tb[i]; break; }
+    const descT = [], descA = [];
+    for (let i = 0; i < tb.length; i++) if (tb[i] > tApo + 5 && tb[i] < (tLand ?? tb[tb.length - 1]) - 3) { descT.push(tb[i]); descA.push(agl[i]); }
+    const descentRate = descT.length > 10 ? linFit(descT, descA) : null;
+
+    const events = cfg.events ? readEvents(cfg) : [];
+    for (const e of events) e.source = "flight logic";
+    const derived = [{ t: tLaunch, event: "launch", source: "data" }];
+    if (tBurn != null) derived.push({ t: tBurn, event: "burnout", source: "data" });
+    derived.push({ t: tApo, event: "apogee", source: "data", value: apo });
+    if (ish != null) derived.push({ t: ti[ish], event: "shock", source: "data", value: az[ish] });
+    if (tLand != null) derived.push({ t: tLand, event: "landing", source: "data" });
+
+    // Attitude from the gyro, starting from gravity on the pad.
+    const att = {};
+    if (hasGyro) {
+      const pad = [];
+      for (let i = 0; i < ti.length; i++) if (ti[i] >= tLaunch - 2 && ti[i] <= tLaunch - 0.2) pad.push(i);
+      const gb = [0, 0, 0], bias = [0, 0, 0];
+      for (const i of pad) { gb[0] += ax[i]; gb[1] += ay[i]; gb[2] += az[i]; bias[0] += gx[i]; bias[1] += gy[i]; bias[2] += gz[i]; }
+      for (let c = 0; c < 3; c++) { gb[c] /= pad.length || 1; bias[c] /= pad.length || 1; }
+      if (pad.length < 10 || Math.hypot(...gb) < 0.5 * G) {
+        hasGyro = false;
+        notes.push(pad.length < 10 ? "Gyro ignored: less than 2 s of data on the pad to find the starting attitude and gyro bias." : "Gyro ignored: the accelerometer doesn't read gravity on the pad, so the starting attitude is unknown.");
+      } else {
+        const q0 = qFromTo(gb, [0, 0, 1]);
+        const bx = gx.map((v) => v - bias[0]), by = gy.map((v) => v - bias[1]), bz = gz.map((v) => v - bias[2]);
+        const q = integrateAttitude(ti, bx, by, bz, q0, pad[pad.length - 1]);
+        const D = 180 / Math.PI, n = ti.length;
+        att.q = q;
+        att.tilt = new Float32Array(n); att.spin = new Float32Array(n); att.rate = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          const x = q[4 * i + 1], y = q[4 * i + 2];
+          att.tilt[i] = Math.acos(Math.max(-1, Math.min(1, 1 - 2 * (x * x + y * y)))) * D;
+          att.spin[i] = bz[i] * D;
+          att.rate[i] = Math.hypot(bx[i], by[i], bz[i]) * D;
+        }
+        att.bias = bias.map((v) => +(v * D).toFixed(3));
+        att.padTilt = Math.acos(Math.max(-1, Math.min(1, gb[2] / Math.hypot(...gb)))) * D;
+      }
+    }
+
+    const clip = meta.accel_clip_mps2 ?? null;
+    const imuHz = medianRate(ti), baroHz = medianRate(tb);
+    let gaps = 0, boostN = 0, clipped = 0, maxAx = -Infinity, maxMag = -Infinity, maxSpin = 0;
+    for (let i = 0; i < ti.length; i++) {
+      if (i && ti[i] >= tLaunch && ti[i] - ti[i - 1] > 2 / imuHz) gaps++;
+      if (ti[i] >= tLaunch && ti[i] <= (tBurn ?? tLaunch + 2)) boostN++;
+      if (ti[i] >= tLaunch - 0.5) { maxAx = Math.max(maxAx, az[i]); maxMag = Math.max(maxMag, magT[i]); }
+      if (clip && Math.max(Math.abs(ax[i]), Math.abs(ay[i]), Math.abs(az[i])) >= clip - 0.05) clipped++;
+      if (hasGyro && ti[i] >= tLaunch) maxSpin = Math.max(maxSpin, Math.abs(att.spin[i]));
+    }
+    let maxVz = -Infinity;
+    for (const v of vz) if (v > maxVz) maxVz = v;
+    const stats = {
+      ground_alt_m: ground, apogee_agl_m: apo, t_apogee: tApo, max_axial_mps2: maxAx, max_mag_mps2: maxMag, max_vz_mps: maxVz,
+      descent_rate_mps: descentRate, boost_s: tBurn != null ? tBurn - tLaunch : null, boost_imu_samples: boostN,
+      imu_hz: imuHz, baro_hz: baroHz, imu_gaps: gaps, clipped_samples: clipped,
+      t_shock: ish != null ? ti[ish] : null, shock_mps2: ish != null ? az[ish] : null, t_landing: tLand,
+    };
+    if (hasGyro) { stats.max_spin_dps = maxSpin; stats.gyro_bias_dps = att.bias; stats.pad_tilt_deg = att.padTilt; }
+
+    const units = [];
+    if (cfg.acc) units.push(`accel in ${cfg.acc.unit}`);
+    if (cfg.gyro) units.push(`gyro in ${cfg.gyro.unit}`);
+    units.push(cfg.alt.kind === "pressure" ? `pressure in ${cfg.alt.unit} (ISA altitude)` : `altitude in ${cfg.alt.unit}`);
+    notes.unshift(`Loaded from ${cfg.tables.map((T) => T.name).join(", ")}: ${units.join(", ")}.`,
+      `Altitude: minus the mean of the 5 s before launch. Vertical speed: derived, a straight-line fit over ±${vzWin} s.`);
+    if (!hasGyro) notes.push("No gyro: attitude unknown, rocket drawn upright.");
+
+    const rel = (t) => Float64Array.from(t, (v) => v - tLaunch), f32 = (a) => Float32Array.from(a);
+    const bundle = {
+      id: "upload", title: cfg.title || meta.title || "Your flight",
+      subtitle: meta.subtitle || `${Math.round(imuHz)} Hz ${derivedAcc ? "altitude-derived accel" : "IMU"}, ${Math.round(baroHz)} Hz altitude`,
+      notes: (meta.notes || []).concat(notes), rocket: meta.rocket || DEFAULT_ROCKET, rocket_note: meta.rocket_note || "Rocket drawn with Cosmic Cargo proportions.",
+      t_launch_abs: tLaunch, clip_mps2: clip, vz_window_s: vzWin, has_gyro: hasGyro, stats,
+      validation: validate(meta.expected || {}, stats, tLaunch, tBurn, events),
+      imu: { t: rel(ti), ax: f32(ax), ay: f32(ay), az: f32(az), mag: f32(magT) },
+      baro: { t: rel(tb), agl: f32(agl), vz: f32(vz) },
+      status: null,
+      events: events.concat(derived).map((e) => Object.assign({}, e, { t: e.t - tLaunch })),
+    };
+    if (hasGyro) {
+      const D = 180 / Math.PI;
+      Object.assign(bundle.imu, { gx: f32(gx.map((v) => v * D)), gy: f32(gy.map((v) => v * D)), gz: f32(gz.map((v) => v * D)), q: att.q, tilt: att.tilt, spin: att.spin, rate: att.rate });
+    }
+    if (cfg.state) {
+      const S = stream(cfg, cfg.state.file, [cfg.state.col], null, [tLaunch - 30, tLaunch + 600]);
+      const T = cfg.tables[cfg.state.file], aglCol = T.head.findIndex((h) => role(h)?.r === "alt");
+      bundle.status = { t: rel(S.t), state: f32(S.col(cfg.state.col)), agl: aglCol >= 0 ? f32(S.rows.map((i) => T.cols[aglCol][i])) : new Float32Array(S.t.length).fill(NaN) };
+      for (const k of ["batt_v", "cont"]) { const j = T.head.indexOf(k); if (j >= 0) bundle.status[k] = f32(S.rows.map((i) => T.cols[j][i])); }
+    }
+    return bundle;
+  }
+
+  const DEFAULT_ROCKET = { name: "Estes Cosmic Cargo (proportions)", diameter_mm: 24.8, length_mm: 424, nose_mm: 73, payload_mm: 81,
+    coupler_mm: 10, fins: 3, fin_root_mm: 70, fin_tip_mm: 35, fin_span_mm: 45, fin_sweep_mm: 35 };
+
+  function readEvents(cfg) {
+    const T = cfg.tables[cfg.events.file], tc = cfg.time[cfg.events.file], s = TIME_UNITS[tc.unit];
+    const names = T.str[cfg.events.col] || [], vj = T.head.indexOf("value"), gj = T.head.indexOf("gate_driven");
+    const out = [];
+    for (let i = 0; i < T.n; i++) {
+      const t = T.cols[tc.col][i], e = (names[i] || "").trim();
+      if (!Number.isFinite(t) || !e) continue;
+      out.push({ t: t * s, event: e, value: vj >= 0 && Number.isFinite(T.cols[vj][i]) ? T.cols[vj][i] : null,
+        gate_driven: gj >= 0 && Number.isFinite(T.cols[gj][i]) ? T.cols[gj][i] : null });
+    }
+    return out;
+  }
+  function validate(expected, s, tLaunch, tBurn, events) {
+    const fl = {};
+    for (const e of events) if (!fl[e.event]) fl[e.event] = e;
+    const got = { launch_t: tLaunch, burnout_t: tBurn, apogee_t: s.t_apogee, apogee_agl_m: s.apogee_agl_m, shock_t: s.t_shock,
+      shock_mps2: s.shock_mps2, landing_t: s.t_landing, ground_alt_m: s.ground_alt_m, descent_rate_mps: s.descent_rate_mps,
+      fl_launch_t: fl.launch?.t, fl_burnout_t: fl.burnout?.t, fl_apogee_t: fl.apogee?.t, fl_pyro_t: fl.pyro?.t, fl_landed_t: fl.landed?.t };
+    return Object.entries(expected).map(([k, [lo, hi]]) => ({ check: k, value: got[k] ?? null, lo, hi, ok: got[k] != null && lo <= got[k] && got[k] <= hi }));
+  }
+  function argmax(a) { let b = 0; for (let i = 1; i < a.length; i++) if (a[i] > a[b]) b = i; return b; }
+  function argmaxWindow(t, v, w) {
+    const P = new Float64Array(v.length + 1);
+    for (let i = 0; i < v.length; i++) P[i + 1] = P[i] + v[i];
+    let best = 0, bv = -Infinity;
+    for (let i = 0; i < v.length; i++) {
+      const lo = lowerBound(t, t[i] - w / 2), hi = upperBound(t, t[i] + w / 2), m = (P[hi] - P[lo]) / Math.max(1, hi - lo);
+      if (m > bv) { bv = m; best = i; }
+    }
+    return best;
+  }
+  function linFit(x, y) {
+    const n = x.length; let sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (let i = 0; i < n; i++) { sx += x[i]; sy += y[i]; sxx += x[i] * x[i]; sxy += x[i] * y[i]; }
+    return (n * sxy - sx * sy) / (n * sxx - sx * sx);
+  }
+  function resample(t, v, tt) { return Float64Array.from(tt, (x) => FV.interp(t, v, x)); }
+
+  // ------------------------------------------------------------------ reading dropped files
+  // FileList / File[] -> { tables, meta }. Folders dropped from Explorer arrive as files with paths.
+  async function readFiles(files) {
+    const tables = [];
+    let meta = null;
+    for (const f of files) {
+      if (/\.json$/i.test(f.name)) { try { meta = JSON.parse(await f.text()); } catch (e) { throw new Error(`${f.name}: not valid JSON (${e.message})`); } continue; }
+      if (!/\.(csv|txt|tsv|log|dat)$/i.test(f.name)) continue;
+      if (f.size > 300e6) throw new Error(`${f.name} is ${(f.size / 1e6).toFixed(0)} MB; the limit is 300 MB.`);
+      tables.push(parseCSV(await f.text(), f.name));
+    }
+    if (!tables.length) throw new Error("No CSV files found (.csv, .txt, .tsv, .log or .dat).");
+    // Known file roles first, so imu.csv / baro.csv / status.csv / events.csv stay in their roles.
+    const order = ["imu", "baro", "status", "events"];
+    tables.sort((a, b) => rank(a) - rank(b));
+    function rank(T) { const i = order.indexOf(T.name.replace(/\.[^.]+$/, "").toLowerCase()); return i < 0 ? 9 : i; }
+    return { tables, meta };
+  }
+
+  return { parseCSV, guess, build, readFiles, role, TIME_UNITS, ACC_UNITS, GYRO_UNITS, ALT_UNITS, P_UNITS };
+})();

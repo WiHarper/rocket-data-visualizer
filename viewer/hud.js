@@ -70,11 +70,11 @@ FV.Hud = class {
       c.fillText(value, x, yy + 26);
       if (sub) { c.font = font(400, 10.5); c.fillStyle = "#9a9a9a"; c.fillText(sub, x, yy + 41); }
     };
-    col("ALTITUDE AGL", r.agl.toFixed(1) + " m", "max " + r.maxAgl.toFixed(1) + " m", P.x + 16, P.y + 6);
+    col("ALTITUDE AGL", r.agl.toFixed(1) + " m", "max " + r.maxAgl.toFixed(1) + " m", P.x + 16, P.y + 26);
     const arrow = r.vz > 0.5 ? "▲" : r.vz < -0.5 ? "▼" : " ";
-    col("VERTICAL SPEED", (r.vz >= 0 ? "+" : "") + r.vz.toFixed(1) + " m/s " + arrow, "max " + F.stats.max_vz_mps.toFixed(1) + " m/s", P.x + 16, P.y + 66);
+    col("VERTICAL SPEED", (r.vz >= 0 ? "+" : "") + r.vz.toFixed(1) + " m/s " + arrow, "max " + F.stats.max_vz_mps.toFixed(1) + " m/s", P.x + 16, P.y + 86);
     if (F.has_gyro) {
-      col("TILT", r.tilt.toFixed(1) + "°", null, P.x + 182, P.y + 66);
+      col("TILT", r.tilt.toFixed(1) + "°", null, P.x + 182, P.y + 86);
     }
 
     // g-meter.

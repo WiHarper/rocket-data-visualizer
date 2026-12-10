@@ -29,3 +29,56 @@ input[type=checkbox] { accent-color: #2698ba; }
 #modal .box { background: #212529; border: 1px solid #424246; border-radius: 8px; padding: 20px 24px; width: 420px; }
 #modal .bar { height: 8px; background: #2c3237; border-radius: 4px; margin: 12px 0; overflow: hidden; }
 #mbar { height: 100%; width: 0; background: #2698ba; }
+
+/* Main bar */
+.spacer { flex: 1; }
+.jumps { color: #8f8f8f; }
+a { color: #2698ba; }
+code { font: 12px "Geist Mono", ui-monospace, monospace; background: #2c3237; padding: 1px 4px; border-radius: 3px; }
+
+/* Panels (Settings, Export, About): open above the bar, closed by clicking elsewhere or Esc */
+.panel { position: fixed; inset: auto 16px 96px auto; margin: 0; width: 330px; max-height: calc(100vh - 140px); overflow: auto;
+  background: #212529; color: #e8e8e8; border: 1px solid #424246; border-radius: 8px; padding: 14px 18px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }
+.panel.wide { width: 520px; }
+.panel h2, dialog h2 { font: 600 16px "Geist Mono", ui-monospace, monospace; letter-spacing: -0.03em; margin: 0 0 10px; }
+.panel h3 { font: 600 13px "Geist Mono", ui-monospace, monospace; letter-spacing: -0.02em; margin: 14px 0 6px; color: #bdbdbd; }
+#pset > label { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+#pset > label select { margin-left: auto; }
+#pset #qinfo { margin-left: 0; }
+.prow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0; }
+.panel p, .panel li { line-height: 1.45; }
+#fnotes { padding-left: 18px; margin: 0; color: #bdbdbd; }
+
+/* Load data dialog */
+dialog { background: #212529; color: #e8e8e8; border: 1px solid #424246; border-radius: 10px; padding: 16px 22px 18px; width: min(760px, 92vw); max-height: 88vh; overflow: auto; }
+dialog::backdrop { background: rgba(12, 12, 13, 0.75); }
+.dhead { display: flex; align-items: center; }
+.dhead button { margin-left: auto; font-size: 18px; line-height: 1; padding: 2px 9px; }
+#drop { border: 2px dashed #424246; border-radius: 8px; padding: 10px; text-align: center; margin: 10px 0; }
+#drop.over, body.dragging #drop { border-color: #2698ba; background: rgba(38, 152, 186, 0.08); }
+details { margin: 8px 0; color: #bdbdbd; }
+summary { cursor: pointer; color: #e8e8e8; }
+.fmt { border-collapse: collapse; font-size: 12px; }
+.fmt td { padding: 3px 8px 3px 0; vertical-align: top; }
+#map { margin-top: 12px; }
+#map table { border-collapse: collapse; width: 100%; }
+#map td { padding: 4px 6px 4px 0; vertical-align: middle; }
+#map td:first-child { color: #bdbdbd; white-space: nowrap; width: 1%; }
+#map select, #map input[type=text] { max-width: 210px; }
+#map input[type=text] { background: #2c3237; color: #e8e8e8; border: 1px solid #424246; border-radius: 4px; padding: 4px 8px; font: inherit; width: 300px; max-width: 100%; }
+#map .files { color: #8f8f8f; font-size: 12px; margin: 0 0 6px; }
+.errtxt { color: #ff6b78; white-space: pre-wrap; min-height: 1em; }
+.dfoot { display: flex; justify-content: flex-end; }
+#lbuild { background: #2698ba; border-color: #2698ba; color: #fff; padding: 6px 16px; }
+#lbuild:disabled { background: #2c3237; border-color: #424246; }
+
+/* Loading screen and phone notice */
+#loading, #gate { position: fixed; inset: 0; z-index: 20; background: #1c1c1d; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 24px; }
+#loading.done { opacity: 0; pointer-events: none; transition: opacity 0.4s; }
+#ltext { font: 600 16px "Geist Mono", ui-monospace, monospace; letter-spacing: -0.03em; }
+#loading .sub { color: #8f8f8f; }
+.spin { width: 28px; height: 28px; border: 3px solid #2c3237; border-top-color: #2698ba; border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#gate[hidden] { display: none; }
+#gate h1 { font: 600 22px "Geist Mono", ui-monospace, monospace; letter-spacing: -0.04em; margin: 0; }
+#gate p { max-width: 420px; line-height: 1.5; color: #bdbdbd; margin: 0; }

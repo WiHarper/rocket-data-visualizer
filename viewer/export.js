@@ -47,9 +47,10 @@ FV.Exporter = class {
   // resolution. A full-frame view sizes the 3D canvas to the whole output and switches its camera.
   async atSize(W, H, fn, cine, view = FV.EXPORT_VIEWS.dash) {
     const app = this.app, sc = app.scene, dpr = devicePixelRatio;
-    const old = app.cssW, oldMode = sc.mode, oldRest = sc.REST;
+    const old = app.cssW, oldMode = sc.mode, oldRest = sc.REST, oldQ = sc.qi;
     await sc.env.ready; // photo textures decoded
     app.exporting = true;
+    sc.setQuality(FV.QUALITY.length - 1); // exports always at the top quality, whatever the live level
     sc.cinematic = !!cine;
     if (view.cam && view.cam !== oldMode) sc.setMode(view.cam, true);
     app.layout(W / dpr);
@@ -60,6 +61,7 @@ FV.Exporter = class {
     try { return await fn(); }
     finally {
       app.exporting = false; sc.cinematic = false; sc.REST = oldRest;
+      sc.setQuality(oldQ);
       if (sc.mode !== oldMode) sc.setMode(oldMode, true);
       app.layout(old); app.render();
     }
