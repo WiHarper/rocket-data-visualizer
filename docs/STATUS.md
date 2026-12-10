@@ -5,8 +5,10 @@ Nothing in the repo is committed yet (only the initial commit exists).
 
 ## Ground rules (from the start of the project)
 
-- **No horizontal position.** There is no GPS. The rocket only ever moves vertically, at the
-  measured (baro) altitude. Cameras may move; the rocket may not be moved sideways by data.
+- **Horizontal position is an estimate.** There is no GPS. Since 2026-12-09 the rocket moves
+  sideways along an IMU dead-reckoning estimate (launch to ejection, then held), at the user's
+  request and without an on-screen label; the README says it is an estimate and how good it is.
+  Vertical position is always the measured baro altitude. Without a gyro (L1), vertical only.
 - Flame, smoke, nose separation, chute, wind and shimmer are **decoration timed from measured
   events** (burnout, ejection shock, landing). The README says so.
 - Offline single page: classic `<script>` tags, works from `file://`, no build step.
@@ -17,7 +19,7 @@ Nothing in the repo is committed yet (only the initial commit exists).
 
 | File | What it does |
 |---|---|
-| `viewer/core.js` | Data prep. `baro.aglView` is the altitude used only for 3D placement: 0 on the pad, a Gaussian-weighted local quadratic fit in flight (σ 0.12 s around the boost, 0.45 s elsewhere), pinned to the ground after landing. Chase-camera offsets (`computeChase`, log-compressed). |
+| `viewer/core.js` | Data prep. `computeTrack` / `trackAt`: sideways estimate (IMU dead reckoning to the ejection shock, then held). `baro.aglView` is the altitude used only for 3D placement: 0 on the pad, a Gaussian-weighted local quadratic fit in flight (σ 0.12 s around the boost, 0.45 s elsewhere), pinned to the ground after landing. Chase-camera offsets (`computeChase`, log-compressed). |
 | `viewer/env.js` | Scenery: height field, photo-textured ground (`patch()` injects GLSL into `MeshStandardMaterial`), rocks, creosote (leaf cards), grass, Joshua trees, launch site props, sky photo and image-based lighting, `PRESETS` (Midday, Golden hour). Instances are split into cells (`chunked`) so camera and shadow passes cull them. |
 | `viewer/scene.js` | Renderer (logarithmic depth buffer), sun light and shadows, post chain (`buildPost`: RenderPass → GTAO → bloom → heat shimmer → grade → OutputPass), rocket, flame, smoke and sparks particles, chute, cameras (chase, follow, ground tripod, wide, free). |
 | `viewer/cinematic.js` | Accumulated rendering: jitter, shutter and lens samples summed in linear HDR; shadows once per frame; post once on the average. Used for cinematic export and for the paused view refining itself. |
@@ -40,10 +42,17 @@ Nothing in the repo is committed yet (only the initial commit exists).
 
 ## Performance notes
 
-- Pane (AMD Radeon 860M iGPU, small preview): about 10 ms per live frame with everything on; cinematic
+- Pane (AMD Radeon 860M iGPU, small preview, 816x979 px): about 16 ms per live frame in chase view (denser plants since the first measurement of 10 ms), 6 ms in the tripod view; cinematic
   64 samples took 0.33 s (1.5 s before the rewrite, with a lighter scene).
 - RTX 5070 laptop (user's Chrome): whole synthetic flight as a 4K cinematic dashboard at 64 samples took
   about 2 minutes at 1×, about 8 minutes with auto slow-mo.
+
+## Telephoto pitfalls (ground camera zooms to 1-3 degrees)
+
+Anything that repeats or is low resolution shows up through the long lens: the 8-bit sky JPEG (now a
+smoothed half-float map plus procedural clouds), tiling photo textures (now faded to average colour past
+~150 m), projection seams on slopes (now blended triplanar), and sparse instancing (now procedural scrub).
+Test with a forced long lens: override `app.scene.groundCamAt` to return a fixed position, aim and fov.
 
 ## Known issues and loose ends
 
@@ -53,6 +62,12 @@ Nothing in the repo is committed yet (only the initial commit exists).
 - Heat shimmer has only been checked at the pane's small size.
 - The landed nose cone and rocket lie at fixed offsets beside the pad; the crumpled chute too.
 - Chrome may ask once to allow multiple downloads when exporting several views.
+
+## Sideways estimate validation
+
+`python tools/synthetic_truth.py` writes `data/synthetic/truth_track.csv` (the simulator's true path).
+In the page console, compare it with `FV.trackAt(app.F, t)` after a best-fit rotation (the bearing is
+unknown). Result on 2026-12-09: 67.0 m estimated against 70.6 m true at ejection, path within 3.7 m.
 
 ## Ideas not done yet
 

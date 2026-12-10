@@ -1,7 +1,8 @@
 // 3D view: the rocket on a vertical altitude axis, oriented by the gyro-integrated attitude.
-// World: three.js y = up (altitude AGL). No horizontal position is measured, so the rocket stays on
-// the axis. Flame, smoke, nose separation and the chute are decoration timed from measured events
-// (burnout, ejection shock, landing); they never move the rocket.
+// World: three.js y = up (altitude AGL, measured). Horizontal position is not measured: with a gyro
+// it follows the IMU dead-reckoning estimate (FV.computeTrack), otherwise the rocket stays on the
+// vertical axis. Flame, smoke, nose separation and the chute are decoration timed from measured
+// events (burnout, ejection shock, landing); they never move the rocket.
 "use strict";
 
 // GLSL helpers for custom shaders (logarithmic depth, see the renderer setup).
@@ -108,6 +109,20 @@ FV.Scene = class {
     });
     C.addPass(this.grade);
     C.addPass(new THREE.OutputPass());
+    // Dither: about one 8-bit step of triangular noise on the final (sRGB) image, so smooth gradients
+    // like the sky don't band on the 8-bit canvas or in the video.
+    this.dither = new THREE.ShaderPass({
+      uniforms: { tDiffuse: { value: null }, uSeed: { value: 0 } },
+      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: `uniform sampler2D tDiffuse; uniform float uSeed; varying vec2 vUv;
+        float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed * 7.13) * 43758.5453); }
+        void main(){
+          vec4 c = texture2D(tDiffuse, vUv);
+          float n = h(gl_FragCoord.xy) + h(gl_FragCoord.xy + 31.7) - 1.0;
+          gl_FragColor = vec4(c.rgb + n / 255.0, 1.0);
+        }`,
+    });
+    C.addPass(this.dither);
   }
 
   // Render through the post chain. skipScene: the colour is already in the composer's read buffer
@@ -117,6 +132,7 @@ FV.Scene = class {
     this.aoPass.gtaoMaterial.uniforms.tDepth.value = depth;
     this.aoPass.pdMaterial.uniforms.tDepth.value = depth;
     this.grade.uniforms.uSeed.value = seed;
+    this.dither.uniforms.uSeed.value = seed % 97;
     this.renderPass.enabled = !skipScene;
     C.render();
     this.renderPass.enabled = true;
@@ -145,6 +161,13 @@ FV.Scene = class {
     // Ejection: the shock near apogee if there is one, else a second after apogee.
     this.tEj = e.shock != null && e.shock > e.apogee - 3 ? e.shock : e.apogee + 1;
     this.tBurn = e.burnout ?? 1.6;
+    // Sideways estimate (see FV.computeTrack): the rocket weathercocks into the wind, so the
+    // decorative wind blows back along the track; ground height where it lands.
+    const end = F.track ? F.track.end : [0, 0];
+    this.landXZ = [end[0], -end[1]];
+    this.landY = this.env.H(this.landXZ[0], this.landXZ[1]);
+    if (Math.hypot(end[0], end[1]) > 1) this.env.wind.set(-end[0], 0, end[1]).normalize();
+    else this.env.wind.set(0.8, 0, -0.6).normalize();
     this.buildRuler();
     this.buildRocket(F.rocket);
     this.buildChute();
@@ -432,7 +455,9 @@ FV.Scene = class {
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
     const side = Math.sqrt(Math.max(0, 1 - up.y * up.y));
     const lift = (up.y >= 0 ? this.tailToCg * up.y : this.noseToCg * -up.y) + this.R * side;
-    return { q, axis: up, pos: new THREE.Vector3(0, s.aglView + lift * k, 0) };
+    const sd = s.side || [0, 0], land = this.F.ev.landing ?? Infinity;
+    const u = Math.min(1, Math.max(0, (s.t - (land - 3)) / 3)), gy = this.landY * u * u * (3 - 2 * u);
+    return { q, axis: up, pos: new THREE.Vector3(sd[0], s.aglView + gy + lift * k, -sd[1]) };
   }
 
   buildTrail() {
@@ -440,7 +465,8 @@ FV.Scene = class {
     const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
     const c = new THREE.Color();
     for (let i = 0; i < n; i++) {
-      pos[3 * i + 1] = b.aglView[i];
+      const sd = FV.trackAt(this.F, b.t[i]);
+      pos[3 * i] = sd[0]; pos[3 * i + 1] = b.aglView[i]; pos[3 * i + 2] = -sd[1];
       const st = this.F.status ? FV.step(this.F.status.t, this.F.status.state, b.t[i]) : 3;
       c.set(FV.STATES[st]?.color || "#8a93a6");
       col.set([c.r, c.g, c.b], 3 * i);
@@ -481,9 +507,9 @@ FV.Scene = class {
         isDust ? 0.06 : 0.08, isDust ? 0.25 : 0.4, isDust ? 0.25 : 0.32, 0.45, isDust ? dust : white);
     }
     // Delay-charge smoke: thin and grey, from burnout to ejection.
-    for (let t = this.tBurn; t < this.tEj; t += 1 / 220) {
+    for (let t = this.tBurn; t < this.tEj; t += 1 / 650) {
       const T = tail(t);
-      emit(T.p, T.a.clone().multiplyScalar(-1.5).add(sph(0.3)), t, 12 + rnd() * 6, 0.025, 0.11, 0.5, 0.2, grey);
+      emit(T.p, T.a.clone().multiplyScalar(-1.5).add(sph(0.3)), t, 12 + rnd() * 6, 0.05, 0.17, 0.3, 0.2, grey);
     }
     // Ejection puff from the top of the body tube.
     {
@@ -535,7 +561,8 @@ FV.Scene = class {
           vec3 N = vec3(c, sqrt(1.0 - r2));
           float lit = clamp(dot(N, uSunV) * 0.6 + 0.45, 0.0, 1.0);
           vec3 col = vTint * (vec3(0.45, 0.48, 0.55) + uSunCol * lit * 0.75);
-          float a = vA * (1.0 - r2) * smoothstep(0.15, 0.75, n + 0.3 * (1.0 - r2));
+          // Soft, ragged puffs that merge into a continuous trail (no hard rims).
+          float a = vA * pow(1.0 - r2, 1.6) * mix(0.45, 1.0, smoothstep(0.2, 0.8, n));
           gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
           #include <colorspace_fragment>
         }`,
@@ -594,41 +621,49 @@ FV.Scene = class {
     const C = new THREE.Vector3(Math.cos(az) * D, 0, Math.sin(az) * D);
     C.y = env.H(C.x, C.z) + 1.6;
     const t0 = F.tMin, n = Math.ceil((F.tMax - t0) / dt) + 1;
-    const aim = new Float32Array(n), fov = new Float32Array(n);
+    const aim = [new Float32Array(n), new Float32Array(n), new Float32Array(n)], fov = new Float32Array(n);
     const land = F.ev.landing ?? Infinity, coast = this.tBurn + 0.3;
-    let h = 0.4, hv = 0, f = Math.log(14), fv = 0;
+    const L = this.landXZ;
+    const P = [0, 0.4, 0], V = [0, 0, 0];
+    let f = Math.log(14), fv = 0;
     for (let i = 0; i < n; i++) {
       const t = t0 + i * dt, wa = t < coast ? 9 : 5;
       // The operator anticipates: aim where the rocket will be one follower lag ahead (a critically
-      // damped follower trails a steady climb by 2/w), so only changes in speed show as lag.
-      const alt = FV.interp(F.baro.t, F.baro.aglView, Math.min(F.tMax, t + 1.7 / wa));
+      // damped follower trails a steady motion by 2/w), so only changes in speed show as lag.
+      const tl = Math.min(F.tMax, t + 1.7 / wa);
+      const alt = FV.interp(F.baro.t, F.baro.aglView, tl), sd = FV.trackAt(F, tl);
       // Where the operator wants the rocket, and how much height the frame should show.
-      let want = alt + 0.3, frameH;
+      const want = [sd[0], alt + 0.3, -sd[1]];
+      const dist = Math.hypot(want[0] - C.x, want[1] - C.y, want[2] - C.z);
+      let frameH;
       if (t < 0) frameH = 4.5;
       else if (t < coast) frameH = 4.5 + 0.45 * alt;
-      else if (t < land + 1) frameH = Math.max(4, 0.05 * Math.hypot(D, alt));
-      else { want = 0.3; frameH = 5; }
-      if (t > this.tEj && t < land + 1) want += 0.35; // rocket and chute together
-      const d = Math.hypot(D, want - C.y);
+      else if (t < land + 1) frameH = Math.max(4, 0.05 * dist);
+      else { want[0] = L[0]; want[1] = this.landY + 0.3; want[2] = L[1]; frameH = 5; }
+      if (t > this.tEj && t < land + 1) want[1] += 0.35; // rocket and chute together
+      const d = Math.hypot(want[0] - C.x, want[1] - C.y, want[2] - C.z);
       const wantF = Math.log(Math.min(40, Math.max(0.9, (2 * Math.atan(frameH / 2 / d) * 180) / Math.PI)));
       // Critically damped followers: pan/tilt quick, zoom slower.
       const wf = 3.2;
-      hv += (wa * wa * (want - h) - 2 * wa * hv) * dt; h += hv * dt;
+      for (let j = 0; j < 3; j++) {
+        V[j] += (wa * wa * (want[j] - P[j]) - 2 * wa * V[j]) * dt; P[j] += V[j] * dt;
+        aim[j][i] = P[j];
+      }
       fv += (wf * wf * (wantF - f) - 2 * wf * fv) * dt; f += fv * dt;
-      aim[i] = h; fov[i] = Math.exp(f);
+      fov[i] = Math.exp(f);
     }
     this.gcam = { C, t0, dt, aim, fov };
   }
 
   groundCamAt(t) {
-    const g = this.gcam, x = Math.max(0, Math.min(g.aim.length - 1.001, (t - g.t0) / g.dt)), i = Math.floor(x), u = x - i;
-    const aim = g.aim[i] + (g.aim[i + 1] - g.aim[i]) * u, fov = g.fov[i] + (g.fov[i + 1] - g.fov[i]) * u;
+    const g = this.gcam, x = Math.max(0, Math.min(g.fov.length - 1.001, (t - g.t0) / g.dt)), i = Math.floor(x), u = x - i;
+    const at = (a) => a[i] + (a[i + 1] - a[i]) * u;
+    const aim = new THREE.Vector3(at(g.aim[0]), at(g.aim[1]), at(g.aim[2])), fov = at(g.fov);
     // Hand-held wobble, a fraction of the field of view (deterministic in t).
     const w = (a, b, c) => Math.sin(t * a + b) * 0.6 + Math.sin(t * c + 2 * b) * 0.4;
     const k = (fov * Math.PI) / 180 * 0.012;
     return { pos: g.C, aim, fov, dx: w(1.3, 0.4, 3.7) * k, dy: w(1.1, 1.9, 2.9) * k };
   }
-
   // ------------------------------------------------------------ views
   setMode(mode, reset) {
     this.mode = mode;
@@ -697,7 +732,7 @@ FV.Scene = class {
     if (this.mode === "ground") {
       const g = this.groundCamAt(t), cam = this.camera;
       cam.position.copy(g.pos);
-      this.controls.target.set(0, g.aim, 0);
+      this.controls.target.copy(g.aim);
       cam.lookAt(this.controls.target);
       cam.rotateY(g.dx); cam.rotateX(g.dy);
       if (cam.fov !== g.fov) { cam.fov = g.fov; cam.updateProjectionMatrix(); }
@@ -784,7 +819,8 @@ FV.Scene = class {
     const tipDown = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
     const noseQ = P.q.clone().slerp(tipDown, hang);
     // On the ground: lie beside the rocket.
-    const groundNose = new THREE.Vector3(0.25 * k, R0(this, k), -0.18 * k);
+    const L = this.landXZ, ly = this.landY;
+    const groundNose = new THREE.Vector3(L[0] + 0.25 * k, ly + R0(this, k), L[1] - 0.18 * k);
     nosePos.lerp(groundNose, lying);
     noseQ.slerp(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2), lying);
     this.nose.position.copy(nosePos);
@@ -794,7 +830,7 @@ FV.Scene = class {
     const breathe = 1 + 0.04 * Math.sin(t * 2 * Math.PI * 1.1);
     const rad = Math.max(0.05, infl) * breathe, hgt = Math.max(0.15, infl);
     const canopyBase = conf.clone().addScaledVector(up, 0.2 * k * Math.max(0.3, infl));
-    const groundCanopy = new THREE.Vector3(0.55 * k, 0.01, 0.4 * k);
+    const groundCanopy = new THREE.Vector3(L[0] + 0.55 * k, ly + 0.01, L[1] + 0.4 * k);
     this.canopy.visible = true;
     this.canopy.position.copy(nosePos.clone().lerp(canopyBase, Math.min(1, infl * 1.4))).lerp(groundCanopy, lying);
     this.canopy.scale.set(rad * k * (1 - 0.25 * lying), hgt * k * (1 - 0.75 * lying), rad * k * (1 - 0.45 * lying));
@@ -802,7 +838,7 @@ FV.Scene = class {
     const flat = lying > 0.5;
     this.canopy.visible = !flat;
     this.canopyFlat.visible = flat;
-    this.canopyFlat.position.set(groundCanopy.x, 0, groundCanopy.z);
+    this.canopyFlat.position.set(groundCanopy.x, ly, groundCanopy.z);
     this.canopyFlat.scale.setScalar(k);
     // Shroud lines: rim to confluence.
     const sp = this.shrouds.geometry.attributes.position, cp = conf.clone().lerp(groundCanopy.clone().add(new THREE.Vector3(-0.25 * k, 0, -0.15 * k)), lying);
