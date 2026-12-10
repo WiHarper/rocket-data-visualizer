@@ -30,6 +30,7 @@ function b64ToBuf(s) {
 }
 FV.decode = function decode(o) {
   if (o === null || typeof o !== "object") return o;
+  if (ArrayBuffer.isView(o)) return o; // bundles built in the browser (FV.Import) hold typed arrays
   if (Array.isArray(o)) return o.map(decode);
   if (typeof o.f32 === "string") return new Float32Array(b64ToBuf(o.f32));
   if (typeof o.f64 === "string") return new Float64Array(b64ToBuf(o.f64));

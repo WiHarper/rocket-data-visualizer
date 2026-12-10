@@ -10,7 +10,24 @@ class App {
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"), valid: $("valid"),
       xcine: $("xcine"), xvdash: $("xvdash"), xvchase: $("xvchase"), xvground: $("xvground"), xread: $("xread"), xres: $("xres"), xspp: $("xspp"), xblur: $("xblur"), xdof: $("xdof"),
       modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mcancel: $("mcancel"),
+      quality: $("quality"), qinfo: $("qinfo"), blink: $("blink"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
+      xmp4: $("xmp4"),
     };
+    if (!$("gate").hidden) return; // phone notice (viewer/gate.js)
+    if (!document.createElement("canvas").getContext("webgl2")) {
+      return this.fail("This browser can't run the 3D view (WebGL 2 is off or unsupported). Try a current Chrome, Edge, Firefox or Safari, with hardware acceleration turned on.");
+    }
+    try { this.init(); } catch (e) { console.error(e); this.fail("The viewer failed to start: " + e.message); }
+  }
+
+  fail(msg) {
+    this.el.loading.classList.remove("done");
+    this.el.loading.innerHTML = `<div id="ltext"></div><div class="sub"></div>`;
+    this.el.loading.firstChild.textContent = "Can't show the viewer";
+    this.el.loading.lastChild.textContent = msg;
+  }
+
+  init() {
     this.tl = new FV.Timeline();
     this.tl.auto = this.el.auto.checked;
     this.tl.speed = +this.el.speed.value;
@@ -24,12 +41,19 @@ class App {
 
     const list = window.FLIGHT_LIST || [];
     if (!list.length) {
-      document.body.insertAdjacentHTML("afterbegin", '<p class="err">No flights found. Run <code>build_all.bat</code> (see README).</p>');
-      return;
+      return this.fail("No flights found. Run build_all.bat (see README).");
     }
-    for (const id of list) this.el.flight.add(new Option(id, id));
+    const names = { synthetic: "Synthetic TinyFC flight", l1: "L1 flight, March 2026" };
+    for (const id of list) this.el.flight.add(new Option(names[id] || id, id));
     const want = new URLSearchParams(location.search).get("flight");
-    if (want && list.includes(want)) this.el.flight.value = want;
+    this.el.flight.value = want && list.includes(want) ? want : list.includes("synthetic") ? "synthetic" : list[0];
+    this.loader = new FV.LoadUI(this);
+    if (!("VideoEncoder" in window)) { this.el.xmp4.disabled = true; this.el.xmp4.title = "MP4 export needs WebCodecs (a current Chrome or Edge)"; }
+    this.qPref = localStorage.getItem("fv.quality") || "auto";
+    this.el.quality.value = this.qPref;
+    this.qSamples = [];
+    this.qCeil = FV.QUALITY.length - 1;
+    this.setQ(this.qPref === "auto" ? FV.QUALITY_PRESETS.medium : FV.QUALITY_PRESETS[this.qPref]);
     this.bind();
     // Canvas text (HUD, charts) only uses a web font once it is loaded, so wait for both faces.
     const faces = ["600 12px 'Geist Mono'", "400 12px Roboto"].map((f) => document.fonts.load(f));
@@ -42,13 +66,108 @@ class App {
       this.cache[id] = this.cache[id] || FV.prepare(window.FLIGHTS[id]);
       this.setFlight(this.cache[id]);
       if (!this.urlDone) { this.urlDone = true; this.applyUrl(); }
+      this.firstShown();
     };
-    if (window.FLIGHTS && window.FLIGHTS[id]) return go();
+    if (this.cache[id] || (window.FLIGHTS && window.FLIGHTS[id])) return go();
+    this.el.ltext.textContent = "Loading the flight…";
     const s = document.createElement("script");
     s.src = "flights/" + id + ".js";
     s.onload = go;
-    s.onerror = () => alert("Could not load flights/" + id + ".js");
+    s.onerror = () => (this.F ? alert("Could not load flights/" + id + ".js") : this.fail("Could not load flights/" + id + ".js. Check your connection and reload."));
     document.head.appendChild(s);
+  }
+
+  // A flight built from the user's files (Load data).
+  showUpload(raw) {
+    const F = FV.prepare(raw);
+    this.cache.upload = F;
+    let o = [...this.el.flight.options].find((x) => x.value === "upload");
+    if (!o) { o = new Option("", "upload"); this.el.flight.add(o, 0); }
+    o.textContent = "Your data: " + F.title;
+    this.el.flight.value = "upload";
+    this.setFlight(F);
+  }
+
+  // Once: when the first flight is up and the scenery photos are decoded, measure the GPU (Auto
+  // quality) and drop the loading screen.
+  firstShown() {
+    if (this.shown) return;
+    this.shown = true;
+    this.el.ltext.textContent = "Preparing the scenery…";
+    this.scene.env.ready.then(() => {
+      if (this.qPref === "auto") this.bench();
+      this.el.loading.classList.add("done");
+      setTimeout(() => (this.el.loading.hidden = true), 500);
+    });
+  }
+
+  // ------------------------------------------------------------ quality
+  setQ(i) {
+    this.scene.setQuality(i);
+    const q = FV.QUALITY[this.scene.qi];
+    this.el.qinfo.textContent = this.qPref === "auto" ? "now " + q.label : "";
+    this.refine = null;
+    this.refineKey = null;
+  }
+  // Time a few Medium frames (readPixels waits for the GPU) and start Auto from what they say.
+  bench() {
+    const sc = this.scene, gl = sc.renderer.getContext(), px = new Uint8Array(4), ms = [];
+    this.setQ(FV.QUALITY_PRESETS.medium);
+    for (let i = 0; i < 11; i++) {
+      const t0 = performance.now();
+      sc.version++;
+      this.render();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      if (i >= 3) ms.push(performance.now() - t0);
+    }
+    ms.sort((a, b) => a - b);
+    const m = ms[ms.length >> 1];
+    this.setQ(m < 7 ? 4 : m < 12 ? 3 : m < 22 ? 2 : m < 40 ? 1 : 0);
+    this.benchMs = m;
+  }
+  // Auto quality while playing: step down below 40 fps, step up while frames keep pace with the
+  // display; after a step down, never climb past that level again (no flip-flopping).
+  adapt(dt) {
+    if (this.qPref !== "auto" || !this.playing || this.exporting || !dt) { this.qSamples.length = 0; return; }
+    // Judge every 90 frames or 1.5 s, whichever comes first (a slow GPU can't wait 90 frames).
+    this.qSamples.push(dt);
+    const sum = this.qSamples.reduce((x, y) => x + y, 0);
+    if (this.qSamples.length < 90 && !(sum > 1.5 && this.qSamples.length >= 4)) return;
+    const m = this.qSamples.sort((a, b) => a - b)[this.qSamples.length >> 1];
+    this.qSamples.length = 0;
+    this.refresh = Math.min(this.refresh || 1, m);
+    const qi = this.scene.qi, last = this.qLast;
+    this.qLast = null;
+    // A step down that didn't speed things up: the limit is elsewhere (CPU, display). Undo it and stop.
+    if (last && m > 0.88 * last.m) { this.qCeil = last.from; this.qLocked = true; this.setQ(last.from); return; }
+    if (this.qLocked) return;
+    if (m > 1 / 40 && qi > 0) { // below 40 fps
+      const to = Math.max(0, qi - (m > 1 / 12 ? 2 : 1)); // very slow: two steps at once
+      this.qLast = { from: qi, m };
+      this.qCeil = to;
+      this.setQ(to);
+    } else if (m < 1.15 * this.refresh && m < 1 / 50 && qi < this.qCeil) this.setQ(qi + 1); // keeping pace with the display
+  }
+
+  // ------------------------------------------------------------ links
+  linkUrl() {
+    const el = this.el, p = new URLSearchParams();
+    p.set("flight", el.flight.value);
+    p.set("t", this.tl.t.toFixed(3));
+    if (el.cam.value !== "chase") p.set("cam", el.cam.value);
+    if (el.light.value !== "midday") p.set("light", el.light.value);
+    if (el.speed.value !== "1") p.set("speed", el.speed.value);
+    if (!el.auto.checked) p.set("auto", "0");
+    if (el.chase.value !== "1") p.set("chase", el.chase.value);
+    const w = this.charts.win;
+    if (w !== "full") p.set("win", Array.isArray(w) ? w.map((x) => x.toFixed(3)).join(",") : el.win.value);
+    return location.origin + location.pathname + "?" + p.toString();
+  }
+  async copyLink() {
+    const b = this.el.blink, url = this.linkUrl();
+    try { await navigator.clipboard.writeText(url); b.textContent = "Copied"; }
+    catch { prompt("Link to this moment:", url); }
+    setTimeout(() => (b.textContent = "Copy link"), 1500);
   }
 
   setFlight(F) {
@@ -68,6 +187,10 @@ class App {
     this.el.valid.className = ok === v.length ? "ok" : "bad";
     this.el.valid.title = v.map((r) => `${r.ok ? "PASS" : "FAIL"}  ${r.check} = ${r.value == null ? "-" : r.value.toFixed(3)}  in [${r.lo}, ${r.hi}]`).join("\n");
     document.title = F.title + " | TinyFC flight viewer";
+    this.el.fnotes.replaceChildren(...[F.subtitle, ...(F.notes || []), F.rocket_note].filter(Boolean).map((n) => Object.assign(document.createElement("li"), { textContent: n })));
+    const up = this.el.flight.value === "upload";
+    this.el.blink.disabled = up;
+    this.el.blink.title = up ? "Your own data stays in this browser, so it can't be linked" : "Copy a link to this flight, moment and camera";
     for (const b of document.querySelectorAll("[data-ev]")) b.disabled = this.jumpTime(b.dataset.ev) == null;
     this.layout();
     this.updateExportInfo();
@@ -128,8 +251,9 @@ class App {
   }
 
   loop(ts) {
-    const dt = this.last ? Math.min(0.1, (ts - this.last) / 1000) : 0;
+    const raw = this.last ? (ts - this.last) / 1000 : 0, dt = Math.min(0.1, raw);
     this.last = ts;
+    this.adapt(raw);
     if (this.F && !this.exporting) {
       if (this.playing) {
         this.tl.advance(this.F, dt);
@@ -152,7 +276,7 @@ class App {
       this.still = 0;
       return;
     }
-    const R = (this.refine = this.refine || new FV.Cinematic(sc)), N = 48;
+    const R = (this.refine = this.refine || new FV.Cinematic(sc)), N = sc.q.refine;
     if (++this.still < 3 || this.still > N + 3) return;
     const t = Math.max(this.F.tMin, Math.min(this.F.tMax, this.tl.t));
     if (this.still === 3) R.begin();
@@ -250,9 +374,25 @@ class App {
     document.getElementById("xmp4").onclick = () => this.runExport("mp4");
     document.getElementById("xgif").onclick = () => this.runExport("gif");
     el.mcancel.onclick = () => (this.exporter.cancel = true);
-    window.addEventListener("resize", () => !this.exporting && this.layout());
+    el.blink.onclick = () => this.copyLink();
+    el.quality.onchange = () => {
+      this.qPref = el.quality.value;
+      localStorage.setItem("fv.quality", this.qPref);
+      this.qCeil = FV.QUALITY.length - 1;
+      this.qLocked = false;
+      if (this.qPref === "auto") this.bench();
+      else this.setQ(FV.QUALITY_PRESETS[this.qPref]);
+    };
+    // Export runs from its panel: close the panel first so it isn't in the way.
+    for (const id of ["xpng", "xmp4", "xgif"]) document.getElementById(id).addEventListener("click", () => document.getElementById("pexp").hidePopover(), true);
+    window.addEventListener("resize", () => {
+      if (this.exporting) return;
+      this.layout();
+      clearTimeout(this.rebench);
+      if (this.qPref === "auto" && this.shown) this.rebench = setTimeout(() => { this.qCeil = FV.QUALITY.length - 1; this.qLocked = false; this.bench(); }, 600);
+    });
     window.addEventListener("keydown", (e) => {
-      if (e.target.tagName === "SELECT" || this.exporting) return;
+      if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT" && e.target.type !== "range" || this.exporting || document.querySelector("dialog[open]")) return;
       if (e.code === "Space") { e.preventDefault(); this.playing ? this.pause() : this.play(); }
       else if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
         e.preventDefault();

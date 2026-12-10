@@ -1,0 +1,164 @@
+// The Load data dialog: pick or drop files, check the guessed columns and units, build the flight.
+"use strict";
+
+FV.LoadUI = class {
+  constructor(app) {
+    const $ = (id) => document.getElementById(id);
+    this.app = app;
+    this.dlg = $("dload");
+    this.map = $("map");
+    this.err = $("lerr");
+    this.btn = $("lbuild");
+    $("bload").onclick = () => this.open();
+    $("pickf").onclick = () => $("ffile").click();
+    $("pickd").onclick = () => $("fdir").click();
+    $("ffile").onchange = (e) => this.take([...e.target.files]);
+    $("fdir").onchange = (e) => this.take([...e.target.files]);
+    this.btn.onclick = () => this.build();
+    // Drop anywhere on the page.
+    let depth = 0;
+    window.addEventListener("dragenter", (e) => { if (hasFiles(e)) { e.preventDefault(); depth++; document.body.classList.add("dragging"); if (!this.dlg.open) this.open(); } });
+    window.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; document.body.classList.remove("dragging"); } });
+    window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+    window.addEventListener("drop", async (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      depth = 0;
+      document.body.classList.remove("dragging");
+      if (!this.dlg.open) this.open();
+      this.take(await droppedFiles(e.dataTransfer));
+    });
+    function hasFiles(e) { return [...(e.dataTransfer?.types || [])].includes("Files"); }
+  }
+
+  open() {
+    if (this.app.exporting) return;
+    this.app.pause();
+    if (!this.dlg.open) this.dlg.showModal();
+  }
+
+  async take(files) {
+    this.err.textContent = "";
+    if (!files.length) return;
+    try {
+      this.err.textContent = "Reading…";
+      const { tables, meta } = await FV.Import.readFiles(files);
+      this.cfg = FV.Import.guess(tables, meta);
+      this.err.textContent = "";
+      this.render();
+    } catch (e) {
+      this.err.textContent = e.message;
+      this.map.hidden = true;
+      this.btn.disabled = true;
+    }
+  }
+
+  // The mapping form, filled with the guesses.
+  render() {
+    const c = this.cfg, I = FV.Import, tables = c.tables;
+    const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
+    const colOpts = (sel, f0) => {
+      let h = `<option value="">—</option>`;
+      tables.forEach((T, f) => {
+        if (f0 != null && f !== f0) return;
+        T.head.forEach((name, j) => {
+          const v = f + ":" + j;
+          h += `<option value="${v}"${sel === v ? " selected" : ""}>${tables.length > 1 && f0 == null ? esc(T.name) + " › " : ""}${esc(name)}</option>`;
+        });
+      });
+      return h;
+    };
+    const opts = (obj, sel) => Object.keys(obj).map((k) => `<option${k === sel ? " selected" : ""}>${esc(k)}</option>`).join("");
+    const fc = (o, j) => (o && o.cols ? (o.cols[j] == null ? "" : o.file + ":" + o.cols[j]) : "");
+    let h = `<p class="files">${tables.map((T) => `${esc(T.name)}: ${T.n.toLocaleString()} rows`).join(" · ")}</p><table>`;
+    h += `<tr><td>Title</td><td><input type="text" id="m_title" value="${esc(c.title)}"></td></tr>`;
+    tables.forEach((T, f) => {
+      h += `<tr><td>Time${tables.length > 1 ? " (" + esc(T.name) + ")" : ""}</td><td><select id="m_t${f}">${colOpts(f + ":" + c.time[f].col, f).replace('<option value="">—</option>', "")}</select>
+        <select id="m_tu${f}">${opts(I.TIME_UNITS, c.time[f].unit)}</select></td></tr>`;
+    });
+    h += `<tr><td>Altitude or pressure</td><td><select id="m_alt">${colOpts(c.alt ? c.alt.file + ":" + c.alt.col : "")}</select>
+      <select id="m_altk"><option value="alt"${c.alt?.kind !== "pressure" ? " selected" : ""}>altitude</option><option value="pressure"${c.alt?.kind === "pressure" ? " selected" : ""}>pressure</option></select>
+      <select id="m_altu"></select></td></tr>`;
+    h += `<tr><td>Accelerometer</td><td>x <select id="m_a0">${colOpts(fc(c.acc, 0))}</select> y <select id="m_a1">${colOpts(fc(c.acc, 1))}</select> z <select id="m_a2">${colOpts(fc(c.acc, 2))}</select>
+      <select id="m_au">${opts(I.ACC_UNITS, c.acc?.unit || "m/s²")}</select></td></tr>`;
+    h += `<tr><td>Rocket axis</td><td><select id="m_axis">${["auto", "+x", "-x", "+y", "-y", "+z", "-z"].map((v) => `<option value="${v}">${v === "auto" ? "Auto" : v.replace("-", "−")}</option>`).join("")}</select>
+      <span class="hint">Auto picks the axis that carried the boost. With one accelerometer column, put it under z.</span></td></tr>`;
+    h += `<tr><td>Gyro</td><td>x <select id="m_g0">${colOpts(fc(c.gyro, 0))}</select> y <select id="m_g1">${colOpts(fc(c.gyro, 1))}</select> z <select id="m_g2">${colOpts(fc(c.gyro, 2))}</select>
+      <select id="m_gu">${opts(I.GYRO_UNITS, c.gyro?.unit || "deg/s")}</select></td></tr>`;
+    h += `<tr><td>Flight state</td><td><select id="m_state">${colOpts(c.state ? c.state.file + ":" + c.state.col : "")}</select> <span class="hint">optional</span></td></tr>`;
+    h += `<tr><td>Events</td><td><select id="m_ev">${colOpts(c.events ? c.events.file + ":" + c.events.col : "")}</select> <span class="hint">optional, a column of names</span></td></tr>`;
+    h += `</table>`;
+    this.map.innerHTML = h;
+    this.map.hidden = false;
+    const $ = (id) => document.getElementById(id);
+    const altUnits = () => {
+      const p = $("m_altk").value === "pressure", cur = c.alt?.unit;
+      $("m_altu").innerHTML = opts(p ? I.P_UNITS : I.ALT_UNITS, cur in (p ? I.P_UNITS : I.ALT_UNITS) ? cur : p ? "Pa" : "m");
+    };
+    $("m_altk").onchange = altUnits;
+    altUnits();
+    this.btn.disabled = false;
+  }
+
+  // Read the form back into the configuration.
+  readForm() {
+    const c = this.cfg, $ = (id) => document.getElementById(id);
+    const fj = (id) => { const v = $(id).value; return v ? v.split(":").map(Number) : null; };
+    c.title = $("m_title").value.trim() || "Your flight";
+    c.tables.forEach((T, f) => { c.time[f] = { col: fj("m_t" + f)[1], unit: $("m_tu" + f).value }; });
+    const a = fj("m_alt");
+    c.alt = a ? { file: a[0], col: a[1], kind: $("m_altk").value, unit: $("m_altu").value } : null;
+    const triple = (p, unitId, name) => {
+      const v = [0, 1, 2].map((k) => fj(p + k));
+      if (v.every((x) => !x)) return null;
+      const files = new Set(v.filter(Boolean).map((x) => x[0]));
+      if (files.size > 1) throw new Error(`${name}: pick all axes from the same file.`);
+      const file = [...files][0];
+      if (name === "Gyro" && v.some((x) => !x)) throw new Error("Gyro: pick all three axes, or none.");
+      if (name === "Accelerometer" && !v[2]) throw new Error("Accelerometer: z is required (for one column, put it under z).");
+      if (name === "Accelerometer" && (!v[0] !== !v[1])) throw new Error("Accelerometer: pick both x and y, or neither.");
+      return { file, cols: v.map((x) => (x ? x[1] : null)), unit: $(unitId).value };
+    };
+    c.acc = triple("m_a", "m_au", "Accelerometer");
+    c.gyro = triple("m_g", "m_gu", "Gyro");
+    if (c.gyro && !c.acc) throw new Error("Gyro needs an accelerometer too (for the starting attitude).");
+    c.axis = $("m_axis").value;
+    const s = fj("m_state"), e = fj("m_ev");
+    c.state = s ? { file: s[0], col: s[1] } : null;
+    c.events = e ? { file: e[0], col: e[1] } : null;
+    if (c.events && !c.tables[e[0]].str[e[1]]) throw new Error("Events: that column holds numbers; pick the column of event names.");
+  }
+
+  build() {
+    this.err.textContent = "";
+    try {
+      this.readForm();
+      const raw = FV.Import.build(this.cfg);
+      this.app.showUpload(raw);
+      this.dlg.close();
+    } catch (e) {
+      this.err.textContent = e.message;
+      console.error(e);
+    }
+  }
+};
+
+// Files from a drop, including the contents of dropped folders.
+async function droppedFiles(dt) {
+  const entries = [...dt.items].map((it) => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  if (!entries.length) return [...dt.files];
+  const out = [];
+  const walk = async (en) => {
+    if (en.isFile) out.push(await new Promise((ok, no) => en.file(ok, no)));
+    else if (en.isDirectory) {
+      const rd = en.createReader();
+      for (;;) {
+        const batch = await new Promise((ok, no) => rd.readEntries(ok, no));
+        if (!batch.length) break;
+        for (const b of batch) await walk(b);
+      }
+    }
+  };
+  for (const en of entries) await walk(en);
+  return out;
+}
