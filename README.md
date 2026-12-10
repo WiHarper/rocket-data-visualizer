@@ -1,5 +1,11 @@
 # TinyFC flight viewer
 
+## Disclaimer
+
+This repo is vibe-coded -- partially because I thought the final result would be interesting, and partially to see what Claude is capable of in making 3D scenes such as this one. The result is very cool, and I'm going to keep adding new features. I plan to eventually host it on a subdomain on my site for others to upload flight data.
+
+## Introduction
+
 An offline viewer for rocket flight logs from TinyFC (and the old L1 flight computer). It shows a 3D rocket on an altitude axis, oriented by the gyro-integrated attitude, with linked charts, dials, the flight-logic state and pyro decisions on one timeline. It exports MP4 (1080p, or 4K in cinematic mode), GIF or PNG for write-ups, as the full dashboard or as full-frame 3D from the chase or ground camera.
 
 - One HTML page and plain JavaScript; no build step, no framework, no server needed.
