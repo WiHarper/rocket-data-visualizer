@@ -38,7 +38,7 @@
   <canvas id="c3d"></canvas>
   <canvas id="hud"></canvas>
   <div id="hbar">
-    <span id="brand" title="Burnout, a rocket flight-log viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c3 3 4.5 6.5 4.5 10.5 0 1.6-.3 3-.8 4.2l2.3 2.8h-3.4c-.7.9-1.6 1.5-2.6 1.5s-1.9-.6-2.6-1.5H6l2.3-2.8c-.5-1.2-.8-2.6-.8-4.2C7.5 8.5 9 5 12 2z"/></svg>Burnout</span>
+    <span id="brand" title="Burnout, a rocket flight-log viewer"><img src="favicon.ico" alt="">Burnout</span>
     <span id="flight"></span>
     <button id="bload" class="primary" title="Show your own flight log (CSV). Files stay on your computer.">Load data</button>
   </div>
@@ -59,10 +59,8 @@
   </div>
   <div class="tools">
     <button id="bsound" class="quiet ico" title="Mute (M)" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
-    <button class="quiet" popovertarget="proll" id="broll">Roll</button>
     <button class="quiet" popovertarget="pev">Events</button>
     <button class="quiet" popovertarget="pexp">Export</button>
-    <button id="blink" class="quiet" title="Copy a link to this moment">Copy link</button>
     <button class="quiet" popovertarget="pset">Settings</button>
     <button class="quiet" popovertarget="pabout">About</button>
     <button class="quiet key" popovertarget="phelp" title="Keys and mouse">?</button>
@@ -92,19 +90,13 @@
   <label title="How far the rocket moves in the frame under acceleration">Chase strength
     <select id="chase"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="3">3x</option></select>
   </label>
-  <label>Rocket <select id="rocket"><option value="classic">Trapezoid fins</option><option value="delta">Clipped delta fins</option><option value="tabs">Elliptical fins with roll tabs</option></select></label>
+  <label>Rocket <select id="rocket"><option value="classic">Trapezoid fins</option><option value="delta">Clipped delta fins</option><option value="tabs">Fins with roll tabs</option></select></label>
   <label>Time of day <select id="light"><option value="golden" selected>Golden hour</option><option value="midday">Midday</option></select></label>
   <label title="T switches">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
   <label title="Exports always render at High">3D quality
     <select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
   </label>
   <p id="qinfo" class="hint"></p>
-</div>
-
-<div id="proll" class="panel" popover="manual">
-  <h2>Roll</h2>
-  <table class="rstats" id="rstats"></table>
-  <p class="hint" id="rhint"></p>
 </div>
 
 <div id="pev" class="panel" popover="manual">

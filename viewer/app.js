@@ -58,8 +58,8 @@ class App {
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
       xview: $("xview"), xq: $("xq"), xres: $("xres"), xspp: $("xspp"), xspprow: $("xspprow"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
       modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mcancel: $("mcancel"),
-      quality: $("quality"), qinfo: $("qinfo"), blink: $("blink"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
-      xmp4: $("xmp4"), rocket: $("rocket"), evtab: $("evtab"), rstats: $("rstats"), rhint: $("rhint"), broll: $("broll"),
+      quality: $("quality"), qinfo: $("qinfo"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
+      xmp4: $("xmp4"), rocket: $("rocket"), evtab: $("evtab"),
     };
     this.el.speed = new FV.Seg(this.el.speed);
     for (const k of ["xq", "xres", "xfps", "xspp"]) this.el[k] = new FV.Seg(this.el[k]);
@@ -83,7 +83,6 @@ class App {
     this.tl = new FV.Timeline();
     this.tl.auto = this.el.auto.checked;
     this.tl.reel = this.el.cam.value === "highlights"; // the default camera
-    this.el.auto.disabled = this.tl.reel;
     this.tl.speed = +this.el.speed.value;
     this.scene = new FV.Scene(this.el.c3d);
     this.scene.applyPreset(this.el.light.value); // Golden hour by default
@@ -201,35 +200,6 @@ class App {
     }
   }
 
-  // The Roll panel: how the roll went, from the gyro (and the commanded fin tab angle, if logged).
-  buildRoll() {
-    const F = this.F, el = this.el;
-    el.broll.hidden = !F.has_gyro;
-    if (!F.has_gyro) return;
-    const imu = F.imu, e = F.ev, burn = e.burnout ?? 1.6, apo = e.apogee;
-    const span = (a, b, fn) => { let n = 0, s = 0, m = 0; for (let i = 0; i < imu.t.length; i++) if (imu.t[i] >= a && imu.t[i] <= b) { const v = fn(i); s += Math.abs(v); m = Math.max(m, Math.abs(v)); n++; } return { mean: n ? s / n : NaN, max: m }; };
-    const rate = (i) => imu.spin[i];
-    const boost = span(0, burn, rate), coast = span(burn, apo, rate), fl = span(0, e.sep ?? apo, rate);
-    const roll = (t) => FV.interp(imu.t, imu.roll, t);
-    const f = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d) : "–");
-    const rows = [
-      ["Peak roll rate, launch to ejection", f(fl.max) + " °/s"],
-      ["Mean |roll rate|, boost", f(boost.mean) + " °/s"],
-      ["Mean |roll rate|, coast", f(coast.mean) + " °/s"],
-      ["Roll angle at burnout", f(roll(burn)) + "°"],
-      ["Roll angle at apogee", f(roll(apo)) + "°"],
-      ["Turns, launch to apogee", f(roll(apo) / 360, 2)],
-    ];
-    if (F.tab) {
-      let m = 0, s = 0, n = 0;
-      for (let i = 0; i < F.tab.t.length; i++) if (F.tab.t[i] >= 0 && F.tab.t[i] <= apo) { m = Math.max(m, Math.abs(F.tab.deg[i])); s += Math.abs(F.tab.deg[i]); n++; }
-      rows.push(["Peak tab command, to apogee", f(m, 1) + "°"], ["Mean |tab command|, to apogee", f(n ? s / n : NaN, 1) + "°"]);
-    }
-    el.rstats.innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
-    el.rhint.textContent = (F.tab ? "The roll chart shows roll rate and the commanded tab angle. " : "The roll chart shows roll rate and roll angle. A log with a fin tab angle column (degrees) adds the commanded angle. ")
-      + "Roll angle is integrated from the gyro, zero at launch.";
-  }
-
   // Once: when the first flight is up and the scenery photos are decoded, measure the GPU (Auto
   // quality) and drop the loading screen.
   firstShown() {
@@ -292,28 +262,6 @@ class App {
     } else if (m < 1.15 * this.refresh && m < 1 / 50 && qi < this.qCeil) this.setQ(qi + 1); // keeping pace with the display
   }
 
-  // ------------------------------------------------------------ links
-  linkUrl() {
-    const el = this.el, p = new URLSearchParams();
-    if (this.curId !== "synthetic") p.set("flight", this.curId);
-    p.set("t", this.tl.t.toFixed(3));
-    if (el.cam.value !== "highlights") p.set("cam", el.cam.value);
-    if (this.rocketPick !== FV.defaultRocket(this.F)) p.set("rocket", this.rocketPick);
-    if (el.light.value !== "golden") p.set("light", el.light.value);
-    if (el.speed.value !== "1") p.set("speed", el.speed.value);
-    if (el.auto.checked) p.set("auto", "1");
-    if (el.chase.value !== "1") p.set("chase", el.chase.value);
-    const w = this.charts.win;
-    if (w !== "full") p.set("win", Array.isArray(w) ? w.map((x) => x.toFixed(3)).join(",") : String(w));
-    return location.origin + location.pathname + "?" + p.toString();
-  }
-  async copyLink() {
-    const b = this.el.blink, url = this.linkUrl();
-    try { await navigator.clipboard.writeText(url); b.textContent = "Copied"; }
-    catch { prompt("Link", url); }
-    setTimeout(() => (b.textContent = "Copy link"), 1500);
-  }
-
   setFlight(F, keep) {
     this.F = F;
     this.pause();
@@ -332,10 +280,7 @@ class App {
     document.title = this.curId === "synthetic" ? "Burnout" : F.title + " | Burnout";
     this.el.fnotes.replaceChildren(...[F.subtitle, ...(F.notes || []), F.rocket_note].filter(Boolean).map((n) => Object.assign(document.createElement("li"), { textContent: n })));
     this.el.flight.textContent = this.flightName;
-    this.el.blink.disabled = up;
-    this.el.blink.title = up ? "Your own data isn't uploaded, so it can't be linked" : "Copy a link to this moment";
     this.buildEvents();
-    this.buildRoll();
     this.layout();
     this.updateExportInfo();
   }
@@ -399,7 +344,7 @@ class App {
     const t = Math.max(F.tMin, Math.min(F.tMax, this.tl.t));
     const r = FV.sample(F, t);
     // Highlights: the camera this moment of the flight cuts to.
-    if (this.tl.reel && !this.exporting) { const c = FV.reelAt(F, t)[2]; if (c !== this.scene.mode) this.scene.setMode(c, true); }
+    if (this.tl.reel && !this.exporting) { const c = FV.liveCamAt(F, t); if (c !== this.scene.mode) this.scene.setMode(c, true); }
     if (this.scene.mode === "chase") r.chase = FV.chaseAt(F, t, +this.el.chase.value);
     this.scene.update(r, t);
     this.charts.applyWindow(t);
@@ -607,7 +552,6 @@ class App {
     el.auto.onchange = () => { this.tl.auto = el.auto.checked; this.updateExportInfo(); };
     el.cam.onchange = () => {
       this.tl.reel = el.cam.value === "highlights";
-      el.auto.disabled = this.tl.reel; // Highlights paces itself
       if (!this.tl.reel) this.scene.setMode(el.cam.value, true);
       el.chase.disabled = !["chase", "highlights"].includes(el.cam.value);
       if (this.F) { this.tl.reset(this.F); this.updateExportInfo(); this.render(); }
@@ -645,7 +589,6 @@ class App {
     document.getElementById("xmp4").onclick = () => this.runExport("mp4");
     document.getElementById("xreel").onclick = () => this.runExport("reel");
     el.mcancel.onclick = () => (this.exporter.cancel = true);
-    el.blink.onclick = () => this.copyLink();
     el.quality.onchange = () => {
       this.qPref = el.quality.value;
       localStorage.setItem("fv.quality", this.qPref);

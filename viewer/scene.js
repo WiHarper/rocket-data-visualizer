@@ -53,13 +53,19 @@ FV.CINE_FOG = 0.6;
 // The three airframes (Settings, Rocket). Fin sizes in mm: root chord, tip chord, span, leading-edge
 // sweep; te lifts the trailing edge above the tail (room for the tabs behind it).
 FV.ROCKETS = {
-  classic: { label: "Trapezoid fins", base: "#f3f4f6", stripe: "#1f5cc4", accent: 0x1f5cc4, fin: { kind: "trap", root: 56, tip: 26, span: 28, sweep: 26 } },
+  // Sizes (mm): about 2 ft for the trapezoid-fin rocket, about 4 ft for the other two.
+  classic: { label: "Trapezoid fins", base: "#f3f4f6", stripe: "#1f5cc4", accent: 0x1f5cc4,
+    dims: { diameter_mm: 33, length_mm: 610, nose_mm: 115, payload_mm: 150, coupler_mm: 5 },
+    fin: { kind: "trap", root: 80, tip: 36, span: 40, sweep: 38 } },
   delta: { label: "Clipped delta fins", base: "#1b2a4a", stripe: "#c9ced6", accent: 0xc5cad2, accentMetal: 0.75, accentRough: 0.3,
-    fin: { kind: "trap", root: 74, tip: 12, span: 32, sweep: 62 } },
+    dims: { diameter_mm: 54, length_mm: 1220, nose_mm: 230, payload_mm: 280, coupler_mm: 8 },
+    fin: { kind: "trap", root: 160, tip: 26, span: 70, sweep: 134 } },
   // Tabs: set into a notch in each fin's trailing edge (flush, the fin's thickness), hinged at the
   // notch's forward edge; s0-s1 of the span, chord mm deep.
-  tabs: { label: "Elliptical fins with roll tabs", base: "#f3f4f6", stripe: "#c8202a", accent: 0xc8202a, tabs: true, tabCol: 0xf2b630,
-    fin: { kind: "ellipse", root: 64, span: 32, te: 0, notch: { s0: 0.313, s1: 0.687, chord: 12 } } },
+  // Fins: a rectangle with a triangular leading edge (straight trailing edge and tip).
+  tabs: { label: "Fins with roll tabs", base: "#f3f4f6", stripe: "#1f5cc4", accent: 0x1f5cc4, tabs: true, tabCol: 0xf3f4f6,
+    dims: { diameter_mm: 54, length_mm: 1220, nose_mm: 230, payload_mm: 280, coupler_mm: 8 },
+    fin: { kind: "trap", root: 140, tip: 88, span: 70, sweep: 52, te: 0, notch: { s0: 0.313, s1: 0.687, chord: 26 } } },
 };
 // Fin planform in the fin's plane: x out from the body (span), y along the axis; b = edge rounding.
 FV.finShape = function (f, mm, b, y0) {
@@ -68,8 +74,8 @@ FV.finShape = function (f, mm, b, y0) {
     // Straight trailing edge, elliptical leading edge out to a rounded tip.
     sh.moveTo(b, y0 + b);
     sh.lineTo(b, y0 + root - b);
-    for (let i = 1; i <= 24; i++) {
-      const th = (i / 24) * (Math.PI / 2);
+    for (let i = 1; i <= 64; i++) {
+      const th = (i / 64) * (Math.PI / 2);
       sh.lineTo(b + (span - 2 * b) * Math.sin(th), y0 + b + (root - 2 * b) * Math.cos(th));
     }
     if (f.notch) {
@@ -81,7 +87,12 @@ FV.finShape = function (f, mm, b, y0) {
     return sh;
   }
   const tip = f.tip * mm, sweep = f.sweep * mm;
-  sh.moveTo(b, y0 + b); sh.lineTo(b, y0 + root - b); sh.lineTo(span - b, y0 + root - sweep - b * 0.5); sh.lineTo(span - b, y0 + Math.max(b, root - sweep - tip + b)); sh.closePath();
+  sh.moveTo(b, y0 + b); sh.lineTo(b, y0 + root - b); sh.lineTo(span - b, y0 + root - sweep - b * 0.5); sh.lineTo(span - b, y0 + Math.max(b, root - sweep - tip + b));
+  if (f.notch) {
+    const n = f.notch, x0 = n.s0 * span, x1 = n.s1 * span, top = y0 + n.chord * mm;
+    sh.lineTo(x1, y0 + b); sh.lineTo(x1, top); sh.lineTo(x0, top); sh.lineTo(x0, y0 + b);
+  }
+  sh.closePath();
   return sh;
 };
 
@@ -275,7 +286,10 @@ FV.Scene = class {
   setFlight(F) {
     this.F = F;
     this.world.clear();
-    this.PAD = 0.3; // launch pad height (m): the blast plate the rocket sits on
+    // Launch pad: the 2 ft rocket on a rod pad, the 4 ft ones on a pad half as big again with a rail.
+    const dims = (FV.ROCKETS[this.model] || FV.ROCKETS.classic).dims;
+    this.padK = dims && dims.length_mm > 900 ? 1.5 : 1;
+    this.PAD = 0.3 * this.padK; // launch pad height (m): the blast plate the rocket sits on
     this.rocketDims = F.rocket;
     this.apo = Math.max(30, F.stats.apogee_agl_m);
     const e = F.ev;
@@ -289,6 +303,7 @@ FV.Scene = class {
     const end = F.track ? F.track.end : [0, 0];
     this.landXZ = [end[0], -end[1]];
     this.landY = this.env.H(this.landXZ[0], this.landXZ[1]);
+    this.env.keepClear(this.landXZ[0], this.landXZ[1], 6); // nothing standing where it lands
     if (Math.hypot(end[0], end[1]) > 1) this.env.wind.set(-end[0], 0, end[1]).normalize();
     else this.env.wind.set(0.8, 0, -0.6).normalize();
     this.buildRuler();
@@ -390,8 +405,8 @@ FV.Scene = class {
   // differ. "tabs" has a hinged roll-control tab on each fin's trailing edge, driven by the logged
   // command angle. The avionics (the IMU the data comes from) ride in the upper section, under the nose:
   // after separation that section follows the data, and the booster hangs below it on the shock cord.
-  buildRocket(rk) {
-    const mm = 0.001, M = FV.ROCKETS[this.model] || FV.ROCKETS.classic;
+  buildRocket(rk0) {
+    const mm = 0.001, M = FV.ROCKETS[this.model] || FV.ROCKETS.classic, rk = { ...rk0, ...M.dims };
     const R = (rk.diameter_mm / 2) * mm, L = rk.length_mm * mm;
     const nose = rk.nose_mm * mm, pay = rk.payload_mm * mm, cpl = rk.coupler_mm * mm;
     const body = L - nose - pay - cpl;
@@ -408,7 +423,9 @@ FV.Scene = class {
       parent.add(m);
       return m;
     };
-    cyl(R, body, tubeMat, body / 2, lo).rotation.y = -Math.PI / 2; // texture u = 0 faces +x
+    // Body tubes are finely divided: seen along the body from the onboard camera, 64 flat facets showed
+    // as a zigzag in the painted stripes.
+    cyl(R, body, tubeMat, body / 2, lo, 384).rotation.y = -Math.PI / 2; // texture u = 0 faces +x
     cyl(R * 1.012, cpl, accent, body + cpl / 2, lo);
     // Upper section (avionics bay): body colour, a band under the nose.
     const band = Math.min(pay * 0.3, R * 1.8);
@@ -416,26 +433,31 @@ FV.Scene = class {
     // Relief from the paint: stickers, pinstripes and seams stand a hair proud of the tube.
     for (const m of [tubeMat, plain]) { m.bumpMap = m.map; m.bumpScale = 0.5; }
     this.bumpMats = [tubeMat, plain];
-    cyl(R, pay - band, plain, body + cpl + (pay - band) / 2, hi).rotation.y = -Math.PI / 2;
+    cyl(R, pay - band, plain, body + cpl + (pay - band) / 2, hi, 256).rotation.y = -Math.PI / 2;
     cyl(R, band, accent, body + cpl + pay - band / 2, hi);
-    // Fins: rounded edges (bevelled extrusion), in the model's planform.
-    const b = 0.5 * mm, fy = (M.fin.te || 0) * mm, sh = FV.finShape(M.fin, mm, b, fy);
-    const fg = new THREE.ExtrudeGeometry(sh, { depth: 0.6 * mm, bevelEnabled: true, bevelThickness: 0.5 * mm, bevelSize: b, bevelSegments: 3, curveSegments: 4 });
+    // Fins: rounded edges (bevelled extrusion), in the model's planform, thicker on a bigger rocket
+    // (1.6 mm on the 2 ft one, about 3 mm on the 4 ft ones).
+    const ft = Math.max(1.6 * mm, R * 0.11), b = ft * 0.3, fy = (M.fin.te || 0) * mm, sh = FV.finShape(M.fin, mm, b, fy);
+    const fg = new THREE.ExtrudeGeometry(sh, { depth: ft * 0.4, bevelEnabled: true, bevelThickness: ft * 0.3, bevelSize: b, bevelSegments: 6, curveSegments: 4 });
     fg.computeVertexNormals();
-    fg.translate(R * 0.96, 0, -0.3 * mm);
+    fg.translate(R * 0.96, 0, -ft * 0.2);
+    // Fillets: a smooth bead of epoxy along each root, either side of the fin.
+    const rootLen = M.fin.root * mm, fr = ft * 0.5 + R * 0.06;
+    const filletG = new THREE.CapsuleGeometry(fr, Math.max(0.001, rootLen - 2 * fr), 6, 12).scale(0.55, 1, 1).translate(R * 0.99, fy + rootLen / 2, 0);
+    const filletMat = new THREE.MeshPhysicalMaterial({ color: M.finCol ?? M.accent, roughness: 0.45, metalness: M.accentMetal ?? 0, clearcoat: 0.6 });
     const nf = rk.fins || 3;
     this.tabs = [];
     for (let i = 0; i < nf; i++) {
       const fin = new THREE.Group();
       fin.rotation.y = (i / nf) * Math.PI * 2;
-      fin.add(new THREE.Mesh(fg, finMat));
+      fin.add(new THREE.Mesh(fg, finMat), new THREE.Mesh(filletG, filletMat));
       if (M.tabs) {
         // Tab: fills the notch in the fin (a hair smaller), turning about a pin at its forward edge.
         const span = M.fin.span * mm, n = M.fin.notch, gap = 0.5 * mm;
         const tw = (n.s1 - n.s0) * span - 2 * gap, tc = n.chord * mm - gap;
         const pivot = new THREE.Group();
         pivot.position.set(R * 0.96 + ((n.s0 + n.s1) / 2) * span, fy + n.chord * mm, 0);
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(tw, tc, 1.6 * mm), new THREE.MeshPhysicalMaterial({ color: M.tabCol, roughness: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.2 }));
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(tw, tc, ft), new THREE.MeshPhysicalMaterial({ color: M.tabCol, roughness: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.2 }));
         plate.position.y = -tc / 2 - gap;
         const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.6 * mm, 0.6 * mm, tw + 2 * gap, 12).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xb8bec6, metalness: 0.8, roughness: 0.3 }));
         pin.position.y = -0.6 * mm;
@@ -445,10 +467,23 @@ FV.Scene = class {
       }
       lo.add(fin);
     }
-    const lugA = Math.PI / nf;
-    const lug = cyl(1.8 * mm, 40 * mm, tubeMat, body * 0.45, lo, 16);
-    lug.position.set(R + 1.8 * mm, lug.position.y, 0);
-    lug.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), lugA);
+    const lugA = Math.PI / nf, lugDir = new THREE.Vector3(Math.cos(lugA), 0, -Math.sin(lugA));
+    this.lugDir = lugDir;
+    if (this.padK > 1) {
+      // Rail buttons (delrin, on screws) for the 1515 rail, one above the fins, one at mid-body.
+      const btn = new THREE.LatheGeometry([new THREE.Vector2(0.001, 0), new THREE.Vector2(5 * mm, 0), new THREE.Vector2(5 * mm, 2 * mm), new THREE.Vector2(3.5 * mm, 2.6 * mm), new THREE.Vector2(3.5 * mm, 5 * mm), new THREE.Vector2(8 * mm, 5.2 * mm), new THREE.Vector2(8 * mm, 7.5 * mm), new THREE.Vector2(0.001, 7.6 * mm)], 24).rotateZ(-Math.PI / 2);
+      const bm = new THREE.MeshPhysicalMaterial({ color: 0x1b1c1e, roughness: 0.35, clearcoat: 0.4 });
+      for (const y of [M.fin.root * mm + 30 * mm, body * 0.55]) {
+        const m = new THREE.Mesh(btn, bm); m.position.copy(lugDir).multiplyScalar(R - 0.5 * mm).setY(y); m.rotation.y = lugA; lo.add(m);
+      }
+      // A vent hole on the avionics bay, and an aluminium nose tip.
+      const vent = new THREE.Mesh(new THREE.CircleGeometry(1.6 * mm, 16), new THREE.MeshBasicMaterial({ color: 0x0b0b0c }));
+      vent.position.set(R + 0.1 * mm, body + cpl + pay * 0.4, 0); vent.rotation.y = Math.PI / 2; hi.add(vent);
+    } else {
+      const lug = cyl(1.8 * mm, 40 * mm, tubeMat, body * 0.45, lo, 16);
+      lug.position.set(R + 1.8 * mm, lug.position.y, 0);
+      lug.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), lugA);
+    }
     // Onboard camera pod: between two fins (not the lug's), halfway up, lens looking aft.
     const camA = 3 * Math.PI / nf, out = new THREE.Vector3(Math.cos(camA), 0, -Math.sin(camA));
     const pod = new THREE.Mesh(new THREE.CapsuleGeometry(3.2 * mm, 14 * mm, 4, 16), new THREE.MeshPhysicalMaterial({ color: 0x1d2024, roughness: 0.35, clearcoat: 0.6 }));
@@ -457,14 +492,22 @@ FV.Scene = class {
     const lens = new THREE.Mesh(new THREE.CylinderGeometry(1.8 * mm, 1.8 * mm, 1 * mm, 20), new THREE.MeshPhysicalMaterial({ color: 0x0a0c10, roughness: 0.05, metalness: 0.2, clearcoat: 1 }));
     lens.position.copy(out).multiplyScalar(R + 2.6 * mm).setY(body * 0.5 - 10.2 * mm);
     lo.add(lens);
-    // Motor: 18 mm casing poking out of the tail, clay nozzle, engine hook.
-    cyl(9 * mm, 8 * mm, new THREE.MeshStandardMaterial({ color: 0xc8a676, roughness: 0.85 }), -2 * mm, lo, 32);
+    // Motor: casing poking out of the tail, nozzle, retainer hook; sized to the airframe (18 mm in a
+    // 25 mm tube, scaled up for larger ones).
     cyl(R * 0.98, 2 * mm, dark, 1 * mm, lo, 48);
+    if (this.padK > 1) {
+      // Screw-on motor retainer: a black anodised cap with a knurled ring, proud of the tail.
+      const ret = new THREE.MeshPhysicalMaterial({ color: 0x18191b, metalness: 0.6, roughness: 0.35, clearcoat: 0.5 });
+      cyl(R * 0.62, 12 * mm, ret, -5 * mm, lo, 48);
+      cyl(R * 0.66, 5 * mm, ret, -8 * mm, lo, 24);
+    }
+    const motor = new THREE.Group(); motor.scale.setScalar(Math.max(1, R / (12.4 * mm))); lo.add(motor);
+    cyl(9 * mm, 8 * mm, new THREE.MeshStandardMaterial({ color: 0xc8a676, roughness: 0.85 }), -2 * mm, motor, 32);
     this.nozzleMat = new THREE.MeshStandardMaterial({ color: 0x6b5a4a, roughness: 0.95, emissive: 0xff5a10, emissiveIntensity: 0 });
-    lo.add(new THREE.Mesh(new THREE.LatheGeometry([new THREE.Vector2(3 * mm, -6.2 * mm), new THREE.Vector2(8.8 * mm, -6.2 * mm), new THREE.Vector2(8.8 * mm, -5.6 * mm), new THREE.Vector2(2.2 * mm, -3 * mm)], 32), this.nozzleMat));
+    motor.add(new THREE.Mesh(new THREE.LatheGeometry([new THREE.Vector2(3 * mm, -6.2 * mm), new THREE.Vector2(8.8 * mm, -6.2 * mm), new THREE.Vector2(8.8 * mm, -5.6 * mm), new THREE.Vector2(2.2 * mm, -3 * mm)], 32), this.nozzleMat));
     const hook = new THREE.Mesh(new THREE.BoxGeometry(1.2 * mm, 14 * mm, 0.6 * mm), new THREE.MeshStandardMaterial({ color: 0xb8bec6, metalness: 0.8, roughness: 0.3 }));
     hook.position.set(0, 1 * mm, 9.3 * mm);
-    lo.add(hook);
+    motor.add(hook);
     this.buildFlame(lo, R);
 
     // Nose cone, on the upper section. Origin at its base; shoulder below. Tangent ogive.
@@ -474,9 +517,16 @@ FV.Scene = class {
       const y = (i / 40) * nose, sTip = nose - y;
       prof.push(new THREE.Vector2(Math.max(0, Math.sqrt(Math.max(0, rho * rho - (nose - sTip) ** 2)) + R - rho), y));
     }
-    const nc = new THREE.Mesh(new THREE.LatheGeometry(prof, 64), M.noseMetal ? accent : accent);
+    const nc = new THREE.Mesh(new THREE.LatheGeometry(prof, 64), accent);
     nc.position.y = body + cpl + pay;
     hi.add(nc);
+    if (this.padK > 1) {
+      // Machined aluminium tip on the bigger noses.
+      const tl = nose * 0.07, tip = [];
+      for (let i = 0; i <= 12; i++) { const y = nose - tl + (i / 12) * tl, sT = nose - y; tip.push(new THREE.Vector2(Math.max(0, Math.sqrt(Math.max(0, rho * rho - (nose - sT) ** 2)) + R - rho) * 1.01 + 0.0001, y)); }
+      const tm = new THREE.Mesh(new THREE.LatheGeometry(tip, 48), new THREE.MeshStandardMaterial({ color: 0xd4d8dc, metalness: 0.9, roughness: 0.25 }));
+      tm.position.y = body + cpl + pay; hi.add(tm);
+    }
 
     // Whole-rocket frame: origin at the CG (mid-length), y along the axis.
     const cgFromTail = L * 0.5;
@@ -490,6 +540,8 @@ FV.Scene = class {
     this.upC = (body + cpl + L) / 2 - cgFromTail; // middle of the upper section
     this.upHalf = (L - body - cpl) / 2;
     this.lowC = (body + cpl) / 2 - cgFromTail;
+    // The chute and its cords grow with the rocket (sized for a 2 ft rocket at 1).
+    this.chuteK = Math.min(2.4, Math.max(1, L / 0.61));
     this.camMount = { p: out.clone().multiplyScalar(R + 2.6 * mm).setY(body * 0.5 - 11 * mm - cgFromTail), out };
     this.buildPad(R);
   }
@@ -498,8 +550,10 @@ FV.Scene = class {
   // meet; a 3 mm launch rod along the rocket axis at T-0 in a clamp on the plate; igniter leads from
   // two clips by the nozzle, across the plate, over its edge and along the ground to the controller.
   // The rocket sits on the plate (see pose: drawn PAD higher until it is 2 m up).
-  buildPad(R) {
-    const mm = 0.001, pad = new THREE.Group(), up = new THREE.Vector3(0, 1, 0), PH = this.PAD, PR = 0.13, PT = 0.005;
+  buildPad(Rreal) {
+    // Built at the rod pad's size, then scaled up for the big pad (padK); the rail goes in separately.
+    const K = this.padK || 1, R = Rreal / K;
+    const mm = 0.001, pad = new THREE.Group(), up = new THREE.Vector3(0, 1, 0), PH = this.PAD / K, PR = 0.13, PT = 0.005;
     const ax = this.bodyAxis(FV.sample(this.F, -0.05).q);
     const aniso = this.renderer.capabilities.getMaxAnisotropy();
     const steel = new THREE.MeshStandardMaterial({ color: 0xa3abb5, metalness: 0.7, roughness: 0.58 });
@@ -564,11 +618,13 @@ FV.Scene = class {
       along(top, end, 6 * mm, black, 12);
       mesh(new THREE.CylinderGeometry(10 * mm, 12 * mm, 12 * mm, 12), rubber, end.clone().setY(0.006));
     }
-    // Rod, offset from the body by the launch lug, standing in a clamp on the plate.
-    const foot = new THREE.Vector3(R + 3.5 * mm, PH, 0);
-    along(foot, foot.clone().addScaledVector(ax, 0.9), 1.5 * mm, steel, 8);
-    along(foot.clone().addScaledVector(ax, -0.002), foot.clone().addScaledVector(ax, 0.035), 7 * mm, black, 16);
-    mesh(new THREE.BoxGeometry(0.03, 0.012, 0.02), black, foot.clone().setY(PH + 0.006));
+    // Rod, offset from the body by the launch lug, standing in a clamp on the plate (rod pad only).
+    if (K === 1) {
+      const foot = new THREE.Vector3(R + 3.5 * mm, PH, 0);
+      along(foot, foot.clone().addScaledVector(ax, 0.9), 1.5 * mm, steel, 8);
+      along(foot.clone().addScaledVector(ax, -0.002), foot.clone().addScaledVector(ax, 0.035), 7 * mm, black, 16);
+      mesh(new THREE.BoxGeometry(0.03, 0.012, 0.02), black, foot.clone().setY(PH + 0.006));
+    }
     // Igniter leads (a twisted pair): clips just outside the motor, across the plate top, over the
     // rim, down to the ground between two legs, then along the ground in a lazy curve to the box.
     const wa = (legA(1) + legA(2)) / 2; // midway between two legs
@@ -605,7 +661,29 @@ FV.Scene = class {
     mesh(new THREE.BoxGeometry(0.16, 0.07, 0.11), new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.55 }), box.clone().setY(box.y + 0.035), bq);
     mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.01, 16), new THREE.MeshStandardMaterial({ color: 0xc81e24, roughness: 0.4 }), box.clone().setY(box.y + 0.074));
     pad.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+    pad.scale.setScalar(K);
     this.world.add(pad);
+    if (K > 1) {
+      // 1515 rail, 2.4 m: an aluminium extrusion with a T-slot in each face, standing in a base clamp on
+      // the plate along the rocket's axis, on the side of its rail buttons; a stop collar near the top.
+      const q = this.F.has_gyro ? this.toThreeQuat(FV.sample(this.F, -0.05).q) : new THREE.Quaternion();
+      const side = this.lugDir.clone().applyQuaternion(q), rq = q.clone();
+      const rail = new THREE.Group();
+      const alu = new THREE.MeshStandardMaterial({ color: 0xc7ccd2, metalness: 0.85, roughness: 0.32 });
+      const slot = new THREE.MeshStandardMaterial({ color: 0x3a3d42, metalness: 0.6, roughness: 0.5 });
+      const RL = 2.4, W = 0.0381;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(W, RL, W), alu); body.position.y = RL / 2; rail.add(body);
+      for (const [x, z, w, d] of [[W / 2, 0, 0.002, 0.0082], [-W / 2, 0, 0.002, 0.0082], [0, W / 2, 0.0082, 0.002], [0, -W / 2, 0.0082, 0.002]]) {
+        const s = new THREE.Mesh(new THREE.BoxGeometry(w, RL, d), slot); s.position.set(x, RL / 2, z); rail.add(s);
+      }
+      const clamp = new THREE.Mesh(new THREE.BoxGeometry(W * 2.2, 0.08, W * 2.2), black); clamp.position.y = 0.04; rail.add(clamp);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(W * 1.1, 0.01, W * 1.1), black); cap.position.y = RL + 0.005; rail.add(cap);
+      const stop = new THREE.Mesh(new THREE.BoxGeometry(W * 1.4, 0.03, W * 1.4), black); stop.position.y = RL - 0.25; rail.add(stop);
+      rail.quaternion.copy(rq);
+      rail.position.copy(side).multiplyScalar(Rreal + 0.0075 + W / 2).setY(this.PAD - 0.01);
+      rail.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+      this.world.add(rail);
+    }
   }
 
   // Flame: two shader cones (hot core, outer plume) with flicker and shock diamonds, plus a glow sprite.
@@ -661,7 +739,7 @@ FV.Scene = class {
   // attachments (scalloped); the fabric ripples a little in flight (updateCanopy). Shroud lines and the
   // shock cord are thin tubes, so they hold up in close and 4K shots.
   buildChute() {
-    const Rc = 0.15, Hc = 0.09, prof = [];
+    const ck = this.chuteK || 1, Rc = 0.15 * ck, Hc = 0.09 * ck, prof = [];
     for (let i = 0; i <= 20; i++) { const a = 0.08 + (i / 20) * (Math.PI / 2 - 0.08); prof.push(new THREE.Vector2(Rc * Math.sin(a), Hc * Math.cos(a))); }
     const c = document.createElement("canvas"); c.width = 1024; c.height = 128;
     const x = c.getContext("2d");
@@ -1063,7 +1141,9 @@ FV.Scene = class {
     const p = this.rocket.position.clone();
     // Aim a little below the rocket so it rests above the readout panel at the bottom of the view.
     this.controls.target.copy(p).y -= this.REST;
-    this.camera.position.copy(p).add(new THREE.Vector3(1.2, 0.28 - this.REST, 1.45));
+    // Further back for a longer rocket (the 2 ft one at 1).
+    const back = Math.min(2, Math.max(0.8, (this.L || 0.61) / 0.61));
+    this.camera.position.copy(p).add(new THREE.Vector3(1.2 * back, 0.28 - this.REST, 1.45 * back));
     this.anchor = p.clone();
     this.zoom = 1;
     this.controls.update();
@@ -1240,14 +1320,14 @@ FV.Scene = class {
     const infl = late ? 0.12 * sm(0.3, gap, dt) + 0.88 * sm(gap - 0.05, gap + 0.45, dt) : sm(0.35, 1.0, dt);
     const lineOut = late ? sm(0.2, gap * 0.85, dt) : 0;
     const lying = sm(land + 0.2, land + 1.6, t);
-    const cordLen = 0.5 * k;
+    const ck = this.chuteK || 1, cordLen = 0.5 * k * ck;
     const conf = P.pos.clone().addScaledVector(up, cordLen);
     // Where the booster would be still joined, pushed off aft along the axis.
     const joined = rk.position.clone().addScaledVector(P.axis, -0.45 * k * sep);
     // Hanging: its top 0.4 m below the upper section, swinging a little.
     const sw = 0.12 * Math.sin(t * 2.1 + 0.6) * (1 - lying), sw2 = 0.08 * Math.sin(t * 1.7 + 2.1) * (1 - lying);
     const qh = new THREE.Quaternion().setFromEuler(new THREE.Euler(sw, 0.4 + 0.15 * Math.sin(t * 0.5), sw2));
-    const hangTop = P.pos.clone().addScaledVector(up, -(this.upHalf + 0.4) * k).add(new THREE.Vector3(0.04 * k, 0, 0.03 * k));
+    const hangTop = P.pos.clone().addScaledVector(up, -(this.upHalf + 0.4 * ck) * k).add(new THREE.Vector3(0.04 * k, 0, 0.03 * k));
     const hangPos = hangTop.clone().sub(new THREE.Vector3(0, this.sepY * k, 0).applyQuaternion(qh));
     const lq = rk.quaternion.clone().slerp(qh, hang);
     const lp = joined.clone().lerp(hangPos, hang);
@@ -1265,7 +1345,7 @@ FV.Scene = class {
     // Canopy above the confluence point, breathing a little; flattened on the ground after landing.
     const breathe = 1 + 0.04 * Math.sin(t * 2 * Math.PI * 1.1);
     const rad = Math.max(0.05, infl) * breathe, hgt = Math.max(0.15, infl);
-    const canopyBase = conf.clone().addScaledVector(up, 0.2 * k * Math.max(0.3, infl));
+    const canopyBase = conf.clone().addScaledVector(up, 0.2 * k * ck * Math.max(0.3, infl));
     // The chute comes out of the joint and is pulled up past the line junction as it opens, so the lines
     // always run down from the canopy.
     const nosePos = upBot.clone().lerp(conf, sm(0, 0.25, dt));
@@ -1289,12 +1369,13 @@ FV.Scene = class {
         : new THREE.Vector3(Math.cos(a) * this.Rc * 0.9 * this.canopy.scale.x, 0, Math.sin(a) * this.Rc * 0.9 * this.canopy.scale.z).add(this.canopy.position);
       this.strand(this.shrouds.children[i], cp, rim, 0.0005 * k);
     }
-    this.shrouds.visible = infl > 0.05;
-    this.swivel.visible = infl > 0.05;
+    // Lines and swivel from the moment the chute is out (it is never loose).
+    this.shrouds.visible = true;
+    this.swivel.visible = true;
     this.swivel.position.copy(cp);
     this.swivel.scale.setScalar(k);
     // Shock cord: booster top -> upper section's base -> swivel, sagging between.
-    const pts = [lowTop, upBot, infl > 0.05 ? cp : upBot], cps = [];
+    const pts = [lowTop, upBot, cp], cps = [];
     for (let i = 0; i <= 16; i++) {
       const f = (i / 16) * 2, j = Math.min(1, Math.floor(f)), u = f - j;
       const p = pts[j].clone().lerp(pts[j + 1], u);

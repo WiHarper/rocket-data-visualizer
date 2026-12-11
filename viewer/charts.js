@@ -9,6 +9,9 @@ FV.Charts = class {
     this.app = app;
     this.plots = [];
     this.win = "full"; // "full" | number (follow window, s) | [a, b]
+    // Where the mouse was let go (the range box opens there), before uPlot's own handler runs.
+    window.addEventListener("mouseup", (e) => (this.lastUp = [e.clientX, e.clientY]), true);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.getElementById("rangebox")) this.closeRange(); });
   }
 
   setFlight(F) { this.F = F; this.specs = this.makeSpecs(F); }
@@ -189,13 +192,14 @@ FV.Charts = class {
     box.innerHTML = `<h4>${FV.fmtT(a)} to ${FV.fmtT(b)} · ${(b - a).toFixed(3)} s<button class="zoom">Zoom to this</button><button class="x" aria-label="Close">&times;</button></h4>
       <table><tr><th></th><th>min</th><th>max</th><th>mean</th></tr>${rows}</table>`;
     this.host.appendChild(box);
-    // Beside the selection, inside the chart column.
+    // Where the mouse was let go (just below and right of it), kept inside the stage.
     const st = this.host.getBoundingClientRect(), o = u.over.getBoundingClientRect();
-    const selR = o.left - st.left + u.select.left + u.select.width, selL = o.left - st.left + u.select.left;
-    let left = selR + 10;
-    if (left + box.offsetWidth > st.width - 6) left = Math.max(6, selL - box.offsetWidth - 10);
-    box.style.left = left + "px";
-    box.style.top = Math.min(st.height - box.offsetHeight - 6, Math.max(6, o.top - st.top)) + "px";
+    const [mx, my] = this.lastUp || [o.left + u.select.left + u.select.width, o.top];
+    let left = mx - st.left + 12, top = my - st.top + 12;
+    if (left + box.offsetWidth > st.width - 6) left = mx - st.left - box.offsetWidth - 12;
+    if (top + box.offsetHeight > st.height - 6) top = my - st.top - box.offsetHeight - 12;
+    box.style.left = Math.max(6, left) + "px";
+    box.style.top = Math.max(6, top) + "px";
     // The same stretch stays highlighted on every chart.
     for (const p of this.plots) {
       if (p === u) continue;

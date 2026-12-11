@@ -47,7 +47,6 @@ FV.Exporter = class {
     const tl = new FV.Timeline();
     tl.speed = this.app.tl.speed;
     tl.auto = this.app.tl.auto;
-    tl.reel = this.app.tl.reel;
     tl.t = a;
     tl.reset(this.app.F);
     const ts = [];
@@ -181,7 +180,7 @@ FV.Exporter = class {
     const qOpt = cfg.bitrateMode === "quantizer" ? { avc: { quantizer: QP } } : {};
     const times = plan ? plan.times : this.frameTimes(...this.range(kind), fps);
     // The Highlights camera on a dashboard export: its cuts, frame by frame.
-    const cams = plan ? plan.cams : !view.cam && this.app.tl.reel ? times.map((t) => FV.reelAt(this.app.F, t)[2]) : null;
+    const cams = plan ? plan.cams : !view.cam && this.app.tl.reel ? times.map((t) => FV.liveCamAt(this.app.F, t)) : null;
     // Soundtrack: rendered from the same frame times before the video (it takes a second or two).
     if (this.app.el.xsound.checked) progress(0, "sound");
     const audio = this.app.el.xsound.checked ? await this.soundtrack(times, fps, view, cams) : null;

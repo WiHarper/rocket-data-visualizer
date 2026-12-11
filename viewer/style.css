@@ -160,10 +160,10 @@ summary { cursor: pointer; color: var(--text); }
 .seg button:disabled { opacity: 0.45; cursor: default; }
 
 /* Program name: a fixed wordmark, set apart from the flight's name */
-#brand { display: inline-flex; align-items: center; gap: calc(5px * var(--s)); flex: none; color: #ffb066;
+#brand { display: inline-flex; align-items: center; gap: calc(6px * var(--s)); flex: none; color: #4cb6d6;
   font: 700 calc(13px * var(--s)) "Geist Mono", ui-monospace, monospace; letter-spacing: 0.16em; text-transform: uppercase;
   padding-right: calc(10px * var(--s)); border-right: 1px solid rgba(255, 255, 255, 0.28); }
-#brand svg { width: calc(15px * var(--s)); height: calc(15px * var(--s)); fill: currentColor; }
+#brand img { width: calc(18px * var(--s)); height: calc(18px * var(--s)); border-radius: calc(3px * var(--s)); }
 
 /* Mute button: the speaker with sound waves, or struck through */
 #bsound .off, #bsound.muted .on { display: none; }

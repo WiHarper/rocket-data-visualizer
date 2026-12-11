@@ -415,8 +415,8 @@ FV.sample = function (F, x) {
 };
 
 // ---------------------------------------------------------------- highlights
-// The Highlights camera (live, and the highlight reel export): the flight cut between the cameras at
-// its key moments, slow on the launch and the ejection, quick through the coast and the descent.
+// The highlight reel export: the flight cut between the cameras at its key moments, slow on the
+// launch and the ejection, quick through the coast and the descent.
 // [from, to, camera, speed (flight s per real s)], in order; cached per flight.
 FV.reelSegs = function (F) {
   if (F._reel) return F._reel;
@@ -450,6 +450,27 @@ FV.reelAt = function (F, t) {
   for (const g of s) if (t < g[1]) return g;
   return s[s.length - 1];
 };
+// The Highlights camera (live, at normal speed): the same cuts, with each shot long enough to watch
+// in real time. [from, to, camera]; cached per flight.
+FV.liveSegs = function (F) {
+  if (F._live) return F._live;
+  const e = F.ev, burn = e.burnout ?? 1.6, apo = e.apogee, sep = e.sep ?? apo + 1, open = e.shock ?? sep;
+  const land = e.landing ?? Math.min(F.tMax - 2, open + 20);
+  const raw = [
+    [-Infinity, -1.5, "chase"], [-1.5, 1.2, "ground"], [1.2, burn + 2.5, "onboard"], [burn + 2.5, apo - 2, "chase"],
+    [apo - 2, sep - 0.5, "ground"], [sep - 0.5, open + 3, "chase"], [open + 3, open + 8, "onboard"],
+    [open + 8, land - 4, "ground"], [land - 4, Infinity, "chase"],
+  ];
+  const out = [];
+  let prev = -Infinity;
+  for (const [a0, b, cam] of raw) { const a = Math.max(prev, a0); if (b - a < 0.3) continue; out.push([a, b, cam]); prev = b; }
+  return (F._live = out);
+};
+FV.liveCamAt = function (F, t) {
+  const s = FV.liveSegs(F);
+  for (const g of s) if (t < g[1]) return g[2];
+  return s[s.length - 1][2];
+};
 
 // ---------------------------------------------------------------- timeline
 // Auto slow-mo: speed factors by flight phase, multiplied by the user speed.
@@ -470,8 +491,7 @@ FV.autoFactor = function (F, x) {
 
 FV.Timeline = class {
   constructor() { this.t = 0; this.cur = 1; this.speed = 1; this.auto = false; this.reel = false; }
-  // reel: the Highlights camera's pacing (it replaces auto slow-mo).
-  target(F) { return this.speed * (this.reel ? FV.reelAt(F, this.t)[3] : this.auto ? FV.autoFactor(F, this.t) : 1); }
+  target(F) { return this.speed * (this.auto ? FV.autoFactor(F, this.t) : 1); }
   reset(F) { this.cur = this.target(F); }
   // Advance by dtReal seconds of wall (or video) time; speed changes ease over ~0.2 s.
   advance(F, dtReal) {
