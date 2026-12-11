@@ -415,6 +415,7 @@ FV.Scene = class {
     plain.map = this.payloadTexture((pay - band) / mm, R, M);
     // Relief from the paint: stickers, pinstripes and seams stand a hair proud of the tube.
     for (const m of [tubeMat, plain]) { m.bumpMap = m.map; m.bumpScale = 0.5; }
+    this.bumpMats = [tubeMat, plain];
     cyl(R, pay - band, plain, body + cpl + (pay - band) / 2, hi).rotation.y = -Math.PI / 2;
     cyl(R, band, accent, body + cpl + pay - band / 2, hi);
     // Fins: rounded edges (bevelled extrusion), in the model's planform.
@@ -1038,6 +1039,8 @@ FV.Scene = class {
     this.camera.up.set(0, 1, 0);
     this.camera.updateProjectionMatrix();
     for (const m of [this.aoPass.gtaoMaterial, this.aoPass.pdMaterial]) m.uniforms.fvNear.value = this.camera.near;
+    // Paint relief breaks up into wobbly lines at the grazing angle the onboard camera sees the body at.
+    for (const m of this.bumpMats || []) m.bumpScale = mode === "onboard" ? 0 : 0.5;
     this.k = 1;
     this.decor.scale.set(1, 1, 1);
     for (const s of this.labels) {
@@ -1263,7 +1266,9 @@ FV.Scene = class {
     const breathe = 1 + 0.04 * Math.sin(t * 2 * Math.PI * 1.1);
     const rad = Math.max(0.05, infl) * breathe, hgt = Math.max(0.15, infl);
     const canopyBase = conf.clone().addScaledVector(up, 0.2 * k * Math.max(0.3, infl));
-    const nosePos = upBot;
+    // The chute comes out of the joint and is pulled up past the line junction as it opens, so the lines
+    // always run down from the canopy.
+    const nosePos = upBot.clone().lerp(conf, sm(0, 0.25, dt));
     const groundCanopy = new THREE.Vector3(L[0] + 0.55 * k, ly + 0.01, L[1] + 0.4 * k);
     this.canopy.visible = true;
     this.canopy.position.copy(nosePos.clone().lerp(canopyBase, Math.min(1, Math.max(infl * 1.4, lineOut)))).lerp(groundCanopy, lying);

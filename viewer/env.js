@@ -15,15 +15,19 @@ FV.PRESETS = {
 
 const WHITE = new THREE.Color(1, 1, 1);
 
-// Desert dust on a vehicle material: sand colour and matte finish that fade up from the ground
-// (object-space height, so it follows the model), broken up by noise. `amount` 0..1.
-function dusty(mat, amount) {
+// Weathering for props and vehicles, in object space (no UVs needed), so it follows the model:
+//   dust: sand colour and a matte finish fading up from the ground, broken up by noise;
+//   grime: darker streaks running down and blotches, and a mottled colour;
+//   scratch: thin bright scratches (bare metal or worn paint);
+// and the roughness varies with all of it, so highlights break up like on a real, used surface.
+// scale: features per metre (larger for small objects).
+function weathered(mat, { dust = 0.4, grime = 0.4, scratch = 0.2, scale = 1 } = {}) {
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uDust = { value: amount };
+    Object.assign(sh.uniforms, { uDust: { value: dust }, uGrime: { value: grime }, uScratch: { value: scratch }, uWScale: { value: scale } });
     sh.vertexShader = "varying vec3 vDustP;\n" + sh.vertexShader.replace("#include <begin_vertex>",
       "#include <begin_vertex>\n  vDustP = (modelMatrix * vec4(transformed, 1.0)).xyz - modelMatrix[3].xyz;");
     sh.fragmentShader = `varying vec3 vDustP;
-uniform float uDust;
+uniform float uDust, uGrime, uScratch, uWScale;
 float dHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float dNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -31,15 +35,30 @@ float dNoise(vec2 p) {
 }
 ` + sh.fragmentShader
       .replace("#include <map_fragment>", `#include <map_fragment>
-  vec2 dq = vec2(vDustP.x + vDustP.z, vDustP.y);
+  vec2 dq = vec2(vDustP.x + vDustP.z * 0.83, vDustP.y);
+  vec2 wq = dq * uWScale;
+  float n1 = dNoise(wq * vec2(2.1, 2.7)), n2 = dNoise(wq * vec2(13.0, 11.0)), n4 = dNoise(wq * vec2(47.0, 41.0));
+  // Grime: streaks washing down (stretched along y) and blotches; a mottled base.
+  float streak = dNoise(vec2(wq.x * 23.0, wq.y * 1.3)) * dNoise(vec2(wq.x * 7.0 + 3.1, wq.y * 0.6));
+  float grime = uGrime * clamp(0.75 * n1 * n1 + 1.1 * streak - 0.18, 0.0, 1.0);
+  diffuseColor.rgb *= (1.0 - 0.5 * grime) * (1.0 + uGrime * (0.22 * (n2 - 0.5) + 0.12 * (n4 - 0.5)));
+  // Scratches: short thin lines at random angles.
+  float sa = dNoise(wq * 3.0) * 6.283, scr = 0.0;
+  vec2 sd = vec2(cos(sa), sin(sa));
+  scr = smoothstep(0.93, 0.99, dNoise(vec2(dot(wq, sd) * 260.0, dot(wq, vec2(-sd.y, sd.x)) * 6.0))) * smoothstep(0.45, 0.75, n2);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.78, 0.76), uScratch * scr);
   float dn = dNoise(dq * vec2(3.0, 5.0)) * 0.6 + dNoise(dq * vec2(9.0, 40.0)) * 0.4;
   float dust = uDust * clamp(smoothstep(1.05, 0.3, vDustP.y + (dn - 0.5) * 0.35) + 0.12 * dn, 0.0, 1.0);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.46, 0.37, 0.27), dust);`)
-      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.95, dust);");
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.46, 0.37, 0.27), dust);
+  float fvWRough = (n2 - 0.5) * 0.22 * (0.5 + uGrime) + grime * 0.25 - uScratch * scr * 0.3 + dust * 0.6;`)
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n  roughnessFactor = clamp(roughnessFactor + fvWRough, 0.04, 1.0);")
+      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\n  metalnessFactor *= 1.0 - 0.8 * dust;");
   };
-  mat.customProgramCacheKey = () => "dust";
+  mat.customProgramCacheKey = () => "weathered";
   return mat;
 }
+// Desert dust on a vehicle (light grime, few scratches).
+function dusty(mat, amount) { return weathered(mat, { dust: amount, grime: 0.2, scratch: 0.08 }); }
 
 // Site plan, loosely after a high-desert rocket range (FAR in the Mojave): a large graded square of
 // bare dirt around the pads, dirt roads, a row of buildings along the main road and a walled
@@ -966,7 +985,9 @@ FV.Env = class {
 
   // ------------------------------------------------------------ launch site
   buildSite() {
-    const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o });
+    // Every prop weathered: dust from the ground, grime, and scratches on metal.
+    const std = (color, o = {}) => weathered(new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o }),
+      { dust: 0.35, grime: 0.45, scratch: (o.metalness || 0) > 0.3 ? 0.45 : 0.12, scale: o.wscale || 1 });
     const add = (geo, mat, x, y, z, ry = 0, parent = this.group) => {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z); m.rotation.y = ry;
@@ -975,14 +996,53 @@ FV.Env = class {
       return m;
     };
     const box = (w, h, d, mat, x, z, ry = 0, y = 0, parent) => add(new THREE.BoxGeometry(w, h, d), mat, x, y + h / 2, z, ry, parent);
-    const concrete = this.rockMaterial("fv-concrete", 0.9), steel = std(0x8c96a3, { roughness: 0.45, metalness: 0.6 }), dark = std(0x2a2d33, { roughness: 0.6 });
+    const concrete = this.rockMaterial("fv-concrete", 0.9), steel = std(0x737b86, { roughness: 0.55, metalness: 0.6 }), dark = std(0x2a2d33, { roughness: 0.6 });
     concrete.color.set(0xd8d4cc);
 
-    // Range cones.
-    const cone = std(0xff6a1a, { roughness: 0.6 });
-    for (const [x, z] of [[-3, 4], [3, 3], [-14, 3], [9, -4], [-22, 3], [12, -14]]) {
-      add(new THREE.ConeGeometry(0.15, 0.45, 16), cone, x, 0.225, z);
-      add(new THREE.BoxGeometry(0.36, 0.03, 0.36), cone, x, 0.015, z);
+    // Range cones: moulded orange PVC with two reflective collars, scuffed, sun-faded at the top and
+    // dirty at the bottom, on a black rubber base.
+    {
+      const c = document.createElement("canvas"); c.width = 256; c.height = 512;
+      const x = c.getContext("2d");
+      const g = x.createLinearGradient(0, 0, 0, 512);
+      g.addColorStop(0, "#f08a4a"); g.addColorStop(0.5, "#ff6a1a"); g.addColorStop(1, "#d9541a");
+      x.fillStyle = g; x.fillRect(0, 0, 256, 512);
+      // Collars (v = 1 at the base: canvas top is the tip).
+      for (const [y0, h] of [[150, 58], [262, 46]]) {
+        x.fillStyle = "#e9ecef"; x.fillRect(0, y0, 256, h);
+        for (let i = 0; i < 900; i++) { x.fillStyle = `rgba(255,255,255,${0.2 + this.rnd() * 0.3})`; x.fillRect(this.rnd() * 256, y0 + this.rnd() * h, 2, 2); } // glass beads
+      }
+      for (let i = 0; i < 160; i++) { // scuffs and dirt
+        x.fillStyle = `rgba(${60 + this.rnd() * 40},${45 + this.rnd() * 30},30,${0.05 + this.rnd() * 0.12})`;
+        x.fillRect(this.rnd() * 256, 300 + this.rnd() * 212, 2 + this.rnd() * 14, 1 + this.rnd() * 3);
+      }
+      const dirt = x.createLinearGradient(0, 380, 0, 512); dirt.addColorStop(0, "rgba(110,85,60,0)"); dirt.addColorStop(1, "rgba(110,85,60,0.5)");
+      x.fillStyle = dirt; x.fillRect(0, 380, 256, 132);
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = this.aniso;
+      const coneMat = weathered(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }), { dust: 0.3, grime: 0.25, scratch: 0.05, scale: 4 });
+      const rubber = std(0x1a1b1d, { roughness: 0.92, wscale: 4 });
+      // Body: a lathe, points evenly up the height (so the texture's v is height); a flared foot,
+      // straight sides, a rounded truncated top.
+      const prof = [], H = 0.44;
+      for (let i = 0; i <= 40; i++) {
+        const y = (i / 40) * H, f = y / H;
+        let r = 0.148 - 0.122 * f + 0.012 * Math.exp(-y / 0.008);
+        if (y > H - 0.022) { const u = (y - (H - 0.022)) / 0.022; r = 0.0292 * Math.sqrt(Math.max(0, 1 - u * u)); }
+        prof.push(new THREE.Vector2(Math.max(r, 0.0005), y));
+      }
+      const cg = new THREE.LatheGeometry(prof, 48);
+      // Base: a moulded square with rounded corners and a soft edge, a raised collar round the cone.
+      const sq = new THREE.Shape(), s = 0.17, rr = 0.035;
+      sq.moveTo(-s + rr, -s); sq.lineTo(s - rr, -s); sq.quadraticCurveTo(s, -s, s, -s + rr); sq.lineTo(s, s - rr); sq.quadraticCurveTo(s, s, s - rr, s);
+      sq.lineTo(-s + rr, s); sq.quadraticCurveTo(-s, s, -s, s - rr); sq.lineTo(-s, -s + rr); sq.quadraticCurveTo(-s, -s, -s + rr, -s);
+      const bg = new THREE.ExtrudeGeometry(sq, { depth: 0.018, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.006, bevelSegments: 3, curveSegments: 6 }).rotateX(-Math.PI / 2).translate(0, 0.006, 0);
+      const collar = new THREE.CylinderGeometry(0.158, 0.172, 0.02, 48);
+      for (const [px, pz] of [[-3, 4], [3, 3], [-14, 3], [9, -4], [-22, 3], [12, -14]]) {
+        const ry = this.rnd() * 6.28;
+        add(cg, coneMat, px, 0.028, pz, ry);
+        add(bg, rubber, px, 0, pz, ry);
+        add(collar, rubber, px, 0.034, pz, ry);
+      }
     }
 
     // Bunker with a blast wall facing the pads.
@@ -1011,13 +1071,26 @@ FV.Env = class {
     // Windsock: striped, pointing downwind.
     {
       add(new THREE.CylinderGeometry(0.03, 0.04, 5, 8), steel, 9, 2.5, -16);
-      const c = document.createElement("canvas"); c.width = 128; c.height = 16;
+      // Nylon: faded stripes with stitched seams, a woven texture, grime and a frayed tail.
+      const c = document.createElement("canvas"); c.width = 1024; c.height = 256;
       const x = c.getContext("2d");
-      for (let i = 0; i < 5; i++) { x.fillStyle = i % 2 ? "#f4f1ea" : "#ff5a1a"; x.fillRect((i * 128) / 5, 0, 128 / 5 + 1, 16); }
-      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+      for (let i = 0; i < 5; i++) {
+        const g = x.createLinearGradient(0, 0, 0, 256);
+        const [a, b] = i % 2 ? ["#efeae0", "#e2dccf"] : ["#f2662a", "#d95420"];
+        g.addColorStop(0, a); g.addColorStop(0.5, b); g.addColorStop(1, a);
+        x.fillStyle = g; x.fillRect((i * 1024) / 5, 0, 1024 / 5 + 1, 256);
+      }
+      for (let y = 0; y < 256; y += 2) { x.fillStyle = "rgba(0,0,0,0.05)"; x.fillRect(0, y, 1024, 1); }
+      for (let xx = 0; xx < 1024; xx += 2) { x.fillStyle = "rgba(255,255,255,0.04)"; x.fillRect(xx, 0, 1, 256); }
+      for (let i = 1; i < 5; i++) for (let y = 0; y < 256; y += 6) { x.fillStyle = "rgba(60,40,30,0.4)"; x.fillRect((i * 1024) / 5 - 4, y, 2, 3); x.fillRect((i * 1024) / 5 + 3, y + 3, 2, 3); }
+      for (let i = 0; i < 70; i++) { x.fillStyle = `rgba(90,70,50,${0.04 + this.rnd() * 0.08})`; x.beginPath(); x.ellipse(this.rnd() * 1024, this.rnd() * 256, 10 + this.rnd() * 50, 4 + this.rnd() * 20, 0, 0, 7); x.fill(); }
+      x.fillStyle = "rgba(40,30,25,0.5)"; x.fillRect(0, 0, 14, 256); // hoop band
+      for (let y = 0; y < 256; y += 3) { x.clearRect(1024 - 4 - this.rnd() * 10, y, 16, 3); } // frayed tail
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = this.aniso;
       const sockGeo = new THREE.CylinderGeometry(0.22, 0.09, 1.3, 20, 6, true).rotateZ(Math.PI / 2).translate(0.65, 0, 0);
       const uv = sockGeo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, 1 - uv.getY(i), uv.getX(i));
-      this.sock = add(sockGeo, std(0xffffff, { map: tex, side: THREE.DoubleSide, roughness: 0.8 }), 9, 4.95, -16);
+      this.sock = add(sockGeo, std(0xffffff, { map: tex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.85, wscale: 3 }), 9, 4.95, -16);
+      add(new THREE.TorusGeometry(0.22, 0.012, 8, 32).rotateY(Math.PI / 2), steel, 9, 4.95, -16).rotation.y = this.sock.rotation.y;
       this.sock.rotation.y = Math.atan2(-this.wind.z, this.wind.x);
     }
 
@@ -1168,13 +1241,20 @@ FV.Env = class {
     // Other launchers on the graded square, none near the camera's line to the pad.
     // A rail on a tripod stand: 3 m of 1515 aluminium extrusion, tilted a few degrees.
     const alu = std(0xc4c9cf, { metalness: 0.8, roughness: 0.35 });
+    // A strut from a to b (local points) in group g.
+    const strut = (g, a, b, r, mat) => {
+      const d = new THREE.Vector3().subVectors(b, a), m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 8), mat);
+      m.position.copy(a).add(b).multiplyScalar(0.5);
+      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+      m.castShadow = m.receiveShadow = true;
+      g.add(m);
+    };
     const stand = (x, z, ry, railLen, tilt) => {
       const g = new THREE.Group();
       for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2, leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.6, 8), steel);
-        leg.position.set(Math.cos(a) * 0.55, 0.62, Math.sin(a) * 0.55);
-        leg.rotation.set(Math.sin(a) * 0.62, 0, -Math.cos(a) * 0.62);
-        leg.castShadow = true; g.add(leg);
+        const a = (i / 3) * Math.PI * 2, foot = new THREE.Vector3(Math.cos(a) * 0.95, 0.02, Math.sin(a) * 0.95);
+        strut(g, foot, new THREE.Vector3(Math.cos(a) * 0.06, 1.22, Math.sin(a) * 0.06), 0.022, steel);
+        add(new THREE.CylinderGeometry(0.04, 0.05, 0.03, 12), dark, foot.x, 0.015, foot.z, 0, g);
       }
       add(new THREE.CylinderGeometry(0.1, 0.1, 0.25, 16), dark, 0, 1.3, 0, 0, g);
       const rail = new THREE.Group();
@@ -1191,9 +1271,8 @@ FV.Env = class {
     for (const [x, z] of [[20, -10], [23, -6], [26, -2]]) {
       const g = new THREE.Group();
       for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2 + 0.3, leg = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.42, 6), dark);
-        leg.position.set(Math.cos(a) * 0.12, 0.17, Math.sin(a) * 0.12); leg.rotation.set(Math.sin(a) * 0.6, 0, -Math.cos(a) * 0.6);
-        leg.castShadow = true; g.add(leg);
+        const a = (i / 3) * Math.PI * 2 + 0.3;
+        strut(g, new THREE.Vector3(Math.cos(a) * 0.24, 0, Math.sin(a) * 0.24), new THREE.Vector3(Math.cos(a) * 0.02, 0.33, Math.sin(a) * 0.02), 0.008, dark);
       }
       add(new THREE.CylinderGeometry(0.1, 0.1, 0.004, 32), steel, 0, 0.34, 0, 0, g);
       add(new THREE.CylinderGeometry(0.0025, 0.0025, 1.0, 6), steel, 0.03, 0.84, 0, 0, g);
@@ -1229,9 +1308,38 @@ FV.Env = class {
       this.group.add(g);
     }
     // Round concrete blast pads.
-    for (const [x, z, r] of [[-42, -4, 2.6], [46, -6, 3.2]]) {
-      const m = add(new THREE.CylinderGeometry(r, r, 0.12, 48), concrete, x, this.H(x, z) + 0.06, z);
-      m.castShadow = false;
+    // Round concrete blast pads, scorched black in the middle with streaks out from it, cracked,
+    // with a steel plate and expansion joints.
+    {
+      const N = 1024, c = document.createElement("canvas"); c.width = c.height = N;
+      const x = c.getContext("2d"), C0 = N / 2;
+      const soot = x.createRadialGradient(C0, C0, 10, C0, C0, C0 * 0.8);
+      soot.addColorStop(0, "rgba(14,12,10,0.95)"); soot.addColorStop(0.35, "rgba(25,20,16,0.75)"); soot.addColorStop(0.7, "rgba(60,48,36,0.25)"); soot.addColorStop(1, "rgba(60,48,36,0)");
+      x.fillStyle = soot; x.fillRect(0, 0, N, N);
+      for (let i = 0; i < 220; i++) {
+        const a = this.rnd() * 6.283, l = C0 * (0.3 + this.rnd() * 0.6);
+        x.strokeStyle = `rgba(20,16,12,${0.04 + this.rnd() * 0.12})`; x.lineWidth = 2 + this.rnd() * 10;
+        x.beginPath(); x.moveTo(C0, C0); x.lineTo(C0 + Math.cos(a) * l, C0 + Math.sin(a) * l); x.stroke();
+      }
+      x.strokeStyle = "rgba(30,26,22,0.55)"; x.lineWidth = 2;
+      for (let i = 0; i < 9; i++) { // cracks
+        let px = C0 + (this.rnd() - 0.5) * N * 0.7, py = C0 + (this.rnd() - 0.5) * N * 0.7, a = this.rnd() * 6.28;
+        x.beginPath(); x.moveTo(px, py);
+        for (let k = 0; k < 14; k++) { a += (this.rnd() - 0.5) * 1.2; px += Math.cos(a) * 18; py += Math.sin(a) * 18; x.lineTo(px, py); }
+        x.stroke();
+      }
+      x.strokeStyle = "rgba(40,36,32,0.6)"; x.lineWidth = 5; // expansion joints
+      x.beginPath(); x.moveTo(C0, 0); x.lineTo(C0, N); x.moveTo(0, C0); x.lineTo(N, C0); x.stroke();
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = this.aniso;
+      const decal = new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.95, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+      for (const [px, pz, r] of [[-42, -4, 2.6], [46, -6, 3.2]]) {
+        const y = this.H(px, pz);
+        const m = add(new THREE.CylinderGeometry(r, r * 1.03, 0.12, 64), concrete, px, y + 0.06, pz);
+        m.castShadow = false;
+        const d = add(new THREE.CircleGeometry(r * 0.98, 64).rotateX(-Math.PI / 2), decal, px, y + 0.121, pz, this.rnd() * 6.28);
+        d.castShadow = false;
+        add(new THREE.BoxGeometry(0.9, 0.012, 0.9), std(0x3a3c40, { metalness: 0.35, roughness: 0.8, wscale: 3 }), px, y + 0.126, pz, 0.4).castShadow = false;
+      }
     }
     // More vehicles by the buildings.
     this.truck(140, -82, 0.02, 0xd8d8d4);

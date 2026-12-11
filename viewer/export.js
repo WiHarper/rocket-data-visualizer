@@ -34,28 +34,10 @@ FV.Exporter = class {
   // slow on the launch and the ejection, quick through the coast and the descent. Returns each frame's
   // flight time and camera.
   reelPlan(fps) {
-    const F = this.app.F, e = F.ev, burn = e.burnout ?? 1.6, apo = e.apogee, sep = e.sep ?? apo + 1, open = e.shock ?? sep;
-    const land = e.landing ?? Math.min(F.tMax - 2, open + 20);
-    // [from, to, camera, speed]; speed null: fit the stretch into `fit` seconds of video (at least 1x).
-    const segs = [
-      [-2.2, -0.35, "chase", 1],
-      [-0.35, 0.7, "ground", 0.2],
-      [0.7, burn + 0.6, "onboard", 0.3],
-      [burn + 0.6, apo - 1.6, "chase", null, 2.5],
-      [apo - 1.6, sep - 0.4, "ground", 0.6],
-      [sep - 0.4, open + 0.8, "chase", 0.3],
-      [open + 0.8, open + 4.5, "onboard", 1],
-      [open + 4.5, land - 2, "ground", null, 4],
-      [land - 2, land + 2, "chase", 0.6],
-    ];
-    const times = [], cams = [];
-    let prev = Math.max(F.tMin, -2.2);
-    for (const [a0, b0, cam, sp, fit] of segs) {
-      const a = Math.max(prev, a0, F.tMin), b = Math.min(b0, F.tMax);
-      if (b - a < 0.05) continue;
-      const speed = sp ?? Math.max(1, (b - a) / fit);
+    const F = this.app.F, times = [], cams = [];
+    for (const [a0, b0, cam, speed] of FV.reelSegs(F)) {
+      const a = Math.max(a0, F.tMin, -2.2), b = Math.min(b0, F.tMax);
       for (let t = a; t < b; t += speed / fps) { times.push(t); cams.push(cam); }
-      prev = b;
     }
     return { times, cams };
   }
@@ -65,6 +47,7 @@ FV.Exporter = class {
     const tl = new FV.Timeline();
     tl.speed = this.app.tl.speed;
     tl.auto = this.app.tl.auto;
+    tl.reel = this.app.tl.reel;
     tl.t = a;
     tl.reset(this.app.F);
     const ts = [];
@@ -197,7 +180,8 @@ FV.Exporter = class {
     const cto = (ts) => (depth ? ts - Math.round(((nOut++ - depth) * 1e6) / fps) : undefined);
     const qOpt = cfg.bitrateMode === "quantizer" ? { avc: { quantizer: QP } } : {};
     const times = plan ? plan.times : this.frameTimes(...this.range(kind), fps);
-    const cams = plan ? plan.cams : null;
+    // The Highlights camera on a dashboard export: its cuts, frame by frame.
+    const cams = plan ? plan.cams : !view.cam && this.app.tl.reel ? times.map((t) => FV.reelAt(this.app.F, t)[2]) : null;
     // Soundtrack: rendered from the same frame times before the video (it takes a second or two).
     if (this.app.el.xsound.checked) progress(0, "sound");
     const audio = this.app.el.xsound.checked ? await this.soundtrack(times, fps, view, cams) : null;

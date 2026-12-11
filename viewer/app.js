@@ -82,6 +82,8 @@ class App {
   init() {
     this.tl = new FV.Timeline();
     this.tl.auto = this.el.auto.checked;
+    this.tl.reel = this.el.cam.value === "highlights"; // the default camera
+    this.el.auto.disabled = this.tl.reel;
     this.tl.speed = +this.el.speed.value;
     this.scene = new FV.Scene(this.el.c3d);
     this.scene.applyPreset(this.el.light.value); // Golden hour by default
@@ -295,7 +297,7 @@ class App {
     const el = this.el, p = new URLSearchParams();
     if (this.curId !== "synthetic") p.set("flight", this.curId);
     p.set("t", this.tl.t.toFixed(3));
-    if (el.cam.value !== "chase") p.set("cam", el.cam.value);
+    if (el.cam.value !== "highlights") p.set("cam", el.cam.value);
     if (this.rocketPick !== FV.defaultRocket(this.F)) p.set("rocket", this.rocketPick);
     if (el.light.value !== "golden") p.set("light", el.light.value);
     if (el.speed.value !== "1") p.set("speed", el.speed.value);
@@ -347,7 +349,7 @@ class App {
     if (p.has("auto")) { el.auto.checked = p.get("auto") !== "0"; this.tl.auto = el.auto.checked; }
     if (p.has("chase")) el.chase.value = p.get("chase");
     if (p.has("light")) { el.light.value = p.get("light"); el.light.onchange(); }
-    if (p.has("cam")) { el.cam.value = ["ground", "onboard"].includes(p.get("cam")) ? p.get("cam") : "chase"; el.cam.onchange(); }
+    if (p.has("cam")) { el.cam.value = ["chase", "ground", "onboard"].includes(p.get("cam")) ? p.get("cam") : "highlights"; el.cam.onchange(); }
     const w = p.get("win");
     if (w) {
       if (w.includes(",")) this.setChartWindow(w.split(",").map(Number));
@@ -396,6 +398,8 @@ class App {
     if (!F) return;
     const t = Math.max(F.tMin, Math.min(F.tMax, this.tl.t));
     const r = FV.sample(F, t);
+    // Highlights: the camera this moment of the flight cuts to.
+    if (this.tl.reel && !this.exporting) { const c = FV.reelAt(F, t)[2]; if (c !== this.scene.mode) this.scene.setMode(c, true); }
     if (this.scene.mode === "chase") r.chase = FV.chaseAt(F, t, +this.el.chase.value);
     this.scene.update(r, t);
     this.charts.applyWindow(t);
@@ -601,7 +605,13 @@ class App {
     window.addEventListener("mousemove", () => this.poke());
     el.speed.onchange = () => { this.tl.speed = +el.speed.value; this.updateExportInfo(); };
     el.auto.onchange = () => { this.tl.auto = el.auto.checked; this.updateExportInfo(); };
-    el.cam.onchange = () => { this.scene.setMode(el.cam.value, true); el.chase.disabled = el.cam.value !== "chase"; };
+    el.cam.onchange = () => {
+      this.tl.reel = el.cam.value === "highlights";
+      el.auto.disabled = this.tl.reel; // Highlights paces itself
+      if (!this.tl.reel) this.scene.setMode(el.cam.value, true);
+      el.chase.disabled = !["chase", "highlights"].includes(el.cam.value);
+      if (this.F) { this.tl.reset(this.F); this.updateExportInfo(); this.render(); }
+    };
     el.light.onchange = () => this.scene.applyPreset(el.light.value);
     el.rocket.onchange = () => { this.rocketPick = el.rocket.value; this.scene.model = this.rocketPick; this.scene.setFlight(this.F); this.layout(); };
     document.getElementById("evreset").onclick = () => this.resetOverrides();
@@ -665,7 +675,7 @@ class App {
       else if (e.key === "f" || e.key === "F") this.toggleFullscreen();
       else if (e.key === "m" || e.key === "M") el.bsound.click();
       else if (e.key === "t" || e.key === "T") this.setThemePref(FV.T.name === "dark" ? "light" : "dark");
-      else if (e.key === "c" || e.key === "C") { el.cam.value = { chase: "ground", ground: "onboard", onboard: "chase" }[el.cam.value]; el.cam.onchange(); }
+      else if (e.key === "c" || e.key === "C") { el.cam.value = { highlights: "chase", chase: "ground", ground: "onboard", onboard: "highlights" }[el.cam.value]; el.cam.onchange(); }
       else if (e.key === "?") document.getElementById("phelp").togglePopover();
     });
   }
