@@ -110,7 +110,7 @@ FV.Scene = class {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap; // soft edges from shadow.radius
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.01, 14000);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.01, 30000);
     this.controls = new THREE.OrbitControls(this.camera, canvas);
     this.controls.enableDamping = false;
     this.controls.zoomSpeed = 1.2;
@@ -663,7 +663,9 @@ FV.Scene = class {
     }
     // Rod, offset from the body by the launch lug, standing in a clamp on the plate (rod pad only).
     if (K === 1) {
-      const foot = new THREE.Vector3(R + 3.5 * mm, PH, 0);
+      // Through the launch lug, which sits between two fins.
+      const q0 = this.F.has_gyro ? this.toThreeQuat(FV.sample(this.F, -0.05).q) : new THREE.Quaternion();
+      const foot = this.lugDir.clone().applyQuaternion(q0).setY(0).normalize().multiplyScalar(R + 1.8 * mm).setY(PH);
       along(foot, foot.clone().addScaledVector(ax, 0.9), 1.5 * mm, steel, 8);
       along(foot.clone().addScaledVector(ax, -0.002), foot.clone().addScaledVector(ax, 0.035), 7 * mm, black, 16);
       mesh(new THREE.BoxGeometry(0.03, 0.012, 0.02), black, foot.clone().setY(PH + 0.006));
@@ -1471,7 +1473,7 @@ FV.Scene = class {
         m.needsUpdate = true;
       }
     });
-    this.camera.far = on ? 40000 : 14000;
+    this.camera.far = on ? 40000 : 30000;
     this.camera.updateProjectionMatrix();
     for (const m of [this.aoPass.gtaoMaterial, this.aoPass.pdMaterial]) m.uniforms.fvFar.value = this.camera.far;
     this.aoPass.updateGtaoMaterial({ samples: on ? 32 : 16 });

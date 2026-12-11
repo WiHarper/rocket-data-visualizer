@@ -585,7 +585,7 @@ FV.Env = class {
 
   buildTerrain() {
     const map = this.paintMap();
-    const geo = this.terrainGeometry(340, 900, 9500);
+    const geo = this.terrainGeometry(440, 900, 25000); // to 25 km: with lighter haze a closer edge showed
     const L = this.lake, T = this.tex;
     const u = {
       tSandD: { value: T.sand_diff }, tSandN: { value: T.sand_nor }, tSandA: { value: T.sand_arm },
@@ -1024,10 +1024,14 @@ FV.Env = class {
     };
     // Detailed bushes out to 450 m; cheap ones (9 leaf cards, no stems, no shadows) out to 3.5 km at
     // a density that thins gently with range, so distant ground isn't bare through a long lens.
-    const nearItems = this.scatter(10000, 22, 450).map(([x, y, z]) => mk(x, y, z)).filter((it) => !this.inTripodView(it.p.x, it.p.z));
-    const farItems = [...this.scatter(22000, 450, 1400), ...this.scatter(26000, 1400, 3500)].map(([x, y, z]) => mk(x, y, z));
+    const nearItems = this.scatter(12000, 22, 600).map(([x, y, z]) => mk(x, y, z)).filter((it) => !this.inTripodView(it.p.x, it.p.z));
+    const farItems = [...this.scatter(45000, 600, 1600), ...this.scatter(55000, 1600, 3800), ...this.scatter(45000, 3800, 7000)].map(([x, y, z]) => mk(x, y, z));
     this.chunked(near, mat, nearItems, 120);
-    this.chunked(far, mat, farItems, 800, false);
+    // Far bushes: solid cards, no alpha test. Alpha-tested leaf cards thin out into nothing in their
+    // smaller mipmaps, which is why the scrub seemed to stop a few hundred metres out.
+    const farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide, color: 0x8a8a70 });
+    this.sway(farMat, 0.07);
+    this.chunked(far, farMat, farItems, 800, false);
     // Contact shade: a soft dark patch under each bush near the pad.
     const c2 = document.createElement("canvas"); c2.width = c2.height = 64;
     const x2 = c2.getContext("2d"), gr = x2.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -1064,7 +1068,7 @@ FV.Env = class {
     this.sway(mat, 0.9);
     this.grass = { geo, mat };
     const o = new THREE.Object3D();
-    const items = this.scatter(16000, 6, 260).map(([X, Y, Z]) => {
+    const items = this.scatter(24000, 6, 420).map(([X, Y, Z]) => {
       const s = 0.6 + this.rnd() * 0.9;
       o.position.set(X, Y - 0.01, Z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(s, s * (0.7 + this.rnd() * 0.6), s); o.updateMatrix();
       return { p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(0.11 + this.rnd() * 0.03, 0.3, 0.5).multiplyScalar(1.5 + this.rnd() * 0.4) };
