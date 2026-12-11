@@ -71,17 +71,19 @@ FV.SITE = {
     { cx: 330, cz: -82, hx: 50, hz: 30, rot: -0.005 }, // walled compound
     { cx: -150, cz: 120, hx: 16, hz: 14, rot: 0.4 }, // bunker on the north track
   ],
+  // Every end either meets another road (on its centre line), runs into the graded yard (where it
+  // spreads out and blends in), or carries on past the 3 km the strips are drawn to.
   roads: [
     [[[-4100, -120], [4100, -160]], 7],
-    [[[-4, -92], [0, -125]], 5],
-    [[[-96, -128], [-99, -20], [-93, 70], [-60, 190], [-20, 420], [10, 900]], 5],
-    [[[72, 40], [160, 150], [260, 330], [420, 560], [700, 1100]], 5],
-    [[[72, -10], [180, 40], [300, 60], [480, 40], [900, 70]], 4.5],
-    [[[160, 150], [232, 118], [270, 40], [266, -50]], 4],
-    [[[-30, 52], [-90, 90], [-150, 120], [-320, 160], [-700, 260]], 4],
-    [[[-700, -125], [-1500, -1400], [-1900, -2000]], 4],
-    [[[900, -150], [1300, 900], [1500, 4100]], 4],
-    [[[-2600, -110], [-2800, 1800], [-3300, 4100]], 3],
+    [[[-11, -66], [-6, -92], [0, -118], [2, -140]], 5],
+    [[[-97, -139.5], [-99, -100], [-99, -20], [-93, 70], [-60, 190], [-20, 420], [10, 900], [90, 1700], [60, 3400]], 5],
+    [[[44, 50], [74, 58], [160, 150], [260, 330], [420, 560], [700, 1100], [1150, 1750], [1800, 3400]], 5],
+    [[[52, -10], [80, -7], [180, 40], [300, 60], [480, 40], [900, 70], [1700, 190], [4000, 420]], 4.5],
+    [[[160, 150], [232, 118], [272, 40], [275, -50], [274, -100], [273, -141.3]], 4],
+    [[[-40, 34], [-49, 55], [-90, 82], [-145, 95], [-205, 120], [-320, 160], [-700, 260], [-1700, 540], [-4000, 900]], 4],
+    [[[-700, -136.6], [-760, -260], [-1500, -1400], [-1900, -2000]], 4],
+    [[[900, -144.4], [960, 60], [1300, 900], [1500, 4100]], 4],
+    [[[-2600, -127.3], [-2800, 1800], [-3300, 4100]], 3],
   ],
 };
 // Road centre lines, smoothed (a centripetal Catmull-Rom spline through the plan's points, sampled
@@ -170,6 +172,7 @@ FV.Env = class {
     this.group.add(this.props);
     this.buildSite();
     this.buildRoads();
+    this.buildMeadow(); // after the site, so it can keep off everything standing there
     this.setPreset("midday");
   }
 
@@ -257,10 +260,11 @@ FV.Env = class {
     for (let o = 0; o < oct; o++) { s += a * FV.Env.vnoise(x, z); t += a; x = x * 2.03 + 17.1; z = z * 2.03 - 9.7; a *= 0.5; }
     return s / t;
   }
-  static ridged(x, z, oct) {
+  // round: rounds the crests off (0: sharp).
+  static ridged(x, z, oct, round = 0) {
     let s = 0, a = 1, t = 0, w = 1;
     for (let o = 0; o < oct; o++) {
-      let n = 1 - Math.abs(2 * FV.Env.vnoise(x, z) - 1);
+      let n = 1 - Math.hypot(2 * FV.Env.vnoise(x, z) - 1, round);
       n = n * n * w;
       w = Math.min(1, n * 2);
       s += a * n; t += a; x = x * 2.1 + 5.3; z = z * 2.1 - 3.1; a *= 0.5;
@@ -314,14 +318,14 @@ FV.Env = class {
       const ang = Math.atan2(z, x);
       const mask = Math.max(0, Math.min(1, 0.45 + 0.6 * Math.sin(ang * 2 + 0.3) + (E.fbm(Math.cos(ang) * 1.5 + 5, Math.sin(ang) * 1.5 + 5, 3) - 0.5) * 1.8));
       const ramp = Math.min(1, (r - 2300) / 2000), rr = ramp * ramp * (3 - 2 * ramp);
-      // Beyond 9.5 km (cinematic terrain only) the ranges stop growing and lose their finest
-      // octaves, which the coarser mesh out there would turn into spikes.
-      const far = Math.min(1, Math.max(0, (r - 9500) / 4000));
+      // Beyond 9.5 km the ranges stop growing, and from 6.5 km they ease into broad, rounded forms:
+      // the coarser mesh out there would turn sharp crests into needles.
+      const far = Math.min(1, Math.max(0, (r - 6500) / 3000));
       let peaks = E.ridged(x / 1400, z / 1400, 6);
-      if (far > 0) peaks += (E.ridged(x / 1400, z / 1400, 3) - peaks) * far;
+      if (far > 0) peaks += (E.ridged(x / 1400, z / 1400, 3, 0.22) - peaks) * far;
       h += rr * mask * peaks * (260 + 0.14 * (Math.min(r, 9500) - 2300));
       if (r > 6000) { const f = Math.min(1, (r - 6000) / 3000); let rg = E.ridged(x / 2600 + 3, z / 2600 - 2, 5);
-        if (far > 0) rg += (E.ridged(x / 2600 + 3, z / 2600 - 2, 3) - rg) * far;
+        if (far > 0) rg += (E.ridged(x / 2600 + 3, z / 2600 - 2, 3, 0.18) - rg) * far;
         h += f * f * 420 * rg; }
     }
     return h;
@@ -386,24 +390,24 @@ FV.Env = class {
     // (Winding, not straight: long straight pale lines read as artefacts from the air.)
     for (let i = 0; i < 12; i++) meander((this.rnd() - 0.5) * 7000, (this.rnd() - 0.5) * 7000, this.rnd() * 6.28, 1200 + this.rnd() * 2000, 8 + this.rnd() * 10, "rgba(214,196,160,0.22)", 1.0);
     for (let i = 0; i < 60; i++) meander((this.rnd() - 0.5) * 7000, (this.rnd() - 0.5) * 7000, this.rnd() * 6.28, 200 + this.rnd() * 600, 3 + this.rnd() * 3, "rgba(212,194,158,0.18)", 1.2);
-    // Scrub: dense dark specks (bushes and their shade, as in an aerial photo), in patches of
-    // thicker and thinner growth; none on graded ground or roads.
+    // Straw tint where the tall grass stands (buildMeadow), so it still reads from the air and past
+    // where the grass itself is drawn. Painted small (16 m) and smoothed up: it only needs broad patches.
     {
-      const img = x.getImageData(0, 0, N, N), d = img.data, Ev = FV.Env;
-      for (let i = 0; i < 520000; i++) {
-        const u = this.rnd() * N, v = this.rnd() * N, mx = ((u - N / 2) / N) * EXT, mz = ((v - N / 2) / N) * EXT;
-        const dens = Ev.fbm(mx / 700 + 3, mz / 700 - 1, 3);
-        if (this.rnd() > dens * dens * 2.2) continue;
-        if (Math.hypot(mx, mz) < 600 && this.cleared(mx, mz)) continue;
-        const k = ((v | 0) * N + (u | 0)) * 4, s = 0.62 + this.rnd() * 0.15;
-        d[k] *= s; d[k + 1] *= s; d[k + 2] *= s * 0.97;
+      const M = 512, t = document.createElement("canvas"); t.width = t.height = M;
+      const tx = t.getContext("2d"), img = tx.createImageData(M, M);
+      for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
+        const mx = ((i + 0.5) / M - 0.5) * EXT, mz = ((j + 0.5) / M - 0.5) * EXT, r = Math.hypot(mx, mz);
+        const g = this.meadow(mx, mz), u = Math.min(1, Math.max(0, (g.patch - 0.34) / 0.2)) * g.near * (1 - Math.min(1, Math.max(0, (r - 1500) / 2000)));
+        img.data.set([214, 184, 120, Math.round(95 * u)], (j * M + i) * 4);
       }
-      x.putImageData(img, 0, 0);
+      tx.putImageData(img, 0, 0);
+      x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high";
+      x.drawImage(t, 0, 0, N, N);
     }
-    // Painted only beyond 1.5 km: closer, the strips in buildRoads draw them sharp (painted ones
+    // Painted only beyond 3 km: closer, the strips in buildRoads draw them sharp (painted ones
     // showed as a soft halo around the strips).
     x.strokeStyle = "rgba(222,206,174,0.6)"; x.lineCap = "round"; x.lineJoin = "round";
-    x.save(); x.beginPath(); x.rect(0, 0, N, N); x.arc(X(0), X(0), px(1450), 0, 7, true); x.clip("evenodd");
+    x.save(); x.beginPath(); x.rect(0, 0, N, N); x.arc(X(0), X(0), px(3050), 0, 7, true); x.clip("evenodd");
     const road = (pts, w) => { x.lineWidth = Math.max(1, px(w)); x.beginPath(); pts.forEach(([a, b], i) => (i ? x.lineTo(X(a), X(b)) : x.moveTo(X(a), X(b)))); x.stroke(); };
     for (const [pts, w] of FV.SITE.roads) road(pts, w);
     x.restore();
@@ -414,6 +418,7 @@ FV.Env = class {
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = this.aniso;
+    t.flipY = false; // canvas down = +z (south): flipped, the map lay mirrored on the ground
     return { tex: t, EXT };
   }
 
@@ -584,9 +589,34 @@ FV.Env = class {
     return geo;
   }
 
+  // Height of the ground as drawn: the live terrain mesh's own triangles, not H. They differ on slopes
+  // further out, where things laid flat on H (roads, baked shadows) sank into the mesh.
+  meshY(x, z) {
+    const { NR, NA, RMAX } = this.grid, r = Math.hypot(x, z), V = (i, j) => {
+      if (i < 1) return [0, 0, 0];
+      const R = RMAX * Math.pow(i / NR, 2.4), a = (j / NA) * Math.PI * 2;
+      const X = Math.cos(a) * R, Z = Math.sin(a) * R;
+      return [X, this.H(X, Z), Z];
+    };
+    const fj = ((((Math.atan2(z, x) / (Math.PI * 2)) % 1) + 1) % 1) * NA, j = Math.floor(fj);
+    // Rings are straight between spokes, so a point can lie just inside the next one: try both.
+    const i0 = Math.min(NR - 1, Math.floor(NR * Math.pow(r / RMAX, 1 / 2.4)));
+    for (const i of [i0, i0 + 1, i0 - 1]) {
+      if (i < 1 || i >= NR) continue;
+      const a = V(i, j), b = V(i, j + 1), c = V(i + 1, j), d = V(i + 1, j + 1);
+      for (const [p, q, s] of [[a, b, c], [b, d, c]]) {
+        const D = (q[2] - s[2]) * (p[0] - s[0]) + (s[0] - q[0]) * (p[2] - s[2]);
+        const u = ((q[2] - s[2]) * (x - s[0]) + (s[0] - q[0]) * (z - s[2])) / D, v = ((s[2] - p[2]) * (x - s[0]) + (p[0] - s[0]) * (z - s[2])) / D;
+        if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) return u * p[1] + v * q[1] + (1 - u - v) * s[1];
+      }
+    }
+    return this.H(x, z);
+  }
+
   buildTerrain() {
+    this.grid = { NR: 440, NA: 900, RMAX: 25000 };
     const map = this.paintMap();
-    const geo = this.terrainGeometry(440, 900, 25000); // to 25 km: with lighter haze a closer edge showed
+    const geo = this.terrainGeometry(this.grid.NR, this.grid.NA, this.grid.RMAX); // to 25 km: with lighter haze a closer edge showed
     const L = this.lake, T = this.tex;
     const u = {
       tSandD: { value: T.sand_diff }, tSandN: { value: T.sand_nor }, tSandA: { value: T.sand_arm },
@@ -859,7 +889,7 @@ FV.Env = class {
       for (const p of corners) { const h = Math.max(0, p.y - g0); P.push([p.x + dx * h, p.z + dz * h]); P.push([p.x, p.z]); }
       const H = hull(P); if (H.length < 3) return;
       let cx = 0, cz = 0; for (const [x, z] of H) { cx += x; cz += z; } cx /= H.length; cz /= H.length;
-      const y = (x, z) => this.H(x, z) + 0.06;
+      const y = (x, z) => this.meshY(x, z) + 0.06 + 0.0003 * Math.hypot(x, z);
       for (let i = 0; i < H.length; i++) { const [ax, az] = H[i], [bx, bz] = H[(i + 1) % H.length]; pos.push(cx, y(cx, cz), cz, bx, y(bx, bz), bz, ax, y(ax, az), az); }
     };
     const boxCorners = (bb) => { const o = []; for (const X of [bb.min.x, bb.max.x]) for (const Y of [bb.min.y, bb.max.y]) for (const Z of [bb.min.z, bb.max.z]) o.push(new THREE.Vector3(X, Y, Z)); return o; };
@@ -891,12 +921,16 @@ FV.Env = class {
     this.group.add(this.shadowMesh);
   }
 
-  // Plant detail for the quality level: "full", "light" (plants cast no shadows, no grass) or "min"
-  // (also no scrub beyond the near ring).
+  // Plant detail for the quality level: "full" (High), "mid" (Medium: a share of the grass), "light" (plants cast no shadows, no grass) or "min" (also no scrub beyond the near ring).
   setDetail(level) {
     const k = this.kinds;
-    for (const m of [...(k.bushNear || []), ...(k.grass || []), ...(k.rockSmall || [])]) m.castShadow = level === "full" && m.userData.castShadow0;
-    for (const m of k.grass || []) m.visible = level === "full";
+    const full = level === "full", mid = level === "mid";
+    for (const m of [...(k.bushNear || []), ...(k.rockSmall || [])]) m.castShadow = (full || mid) && m.userData.castShadow0;
+    // Each cell's instances are in random order, so drawing only the first few thins it evenly.
+    for (const [kind, share] of [["grass", 0.6], ["grassLow", 0.4], ["grassTall", 0.3]]) for (const m of k[kind] || []) {
+      m.visible = full || mid;
+      m.count = full ? m.userData.items.length : Math.ceil(m.userData.items.length * share);
+    }
     for (const m of k.bushFar || []) m.visible = level !== "min";
   }
 
@@ -969,7 +1003,9 @@ FV.Env = class {
   // Plants sway in the decorative wind (the windsock's): bending more towards the top, in slow
   // gusts that roll across the ground, plus a quicker flutter. amp: metres of lean per metre^2 of
   // height. Driven by flight time, so scrubbing and export match.
-  sway(mat, amp) {
+  // upright: light both faces of each card from above (a two-sided material turns the normal round on
+  // its back faces, which left half the grass dark).
+  sway(mat, amp, upright = false) {
     const u = { uSwayT: this.swayT, uSwayW: { value: this.wind }, uSwayAmp: { value: amp } };
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u);
@@ -988,7 +1024,14 @@ FV.Env = class {
           transformed.xz += vec2(0.6, -0.4) * uSwayAmp * 0.12 * hgt * sin(uSwayT * 11.0 + transformed.y * 17.0 + ph * 5.0);
         }`);
     };
-    mat.customProgramCacheKey = () => "sway" + amp;
+    if (upright) {
+      const prev = mat.onBeforeCompile;
+      mat.onBeforeCompile = (sh, r) => {
+        prev(sh, r);
+        sh.fragmentShader = sh.fragmentShader.replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n  normal = normalize(vNormal);\n  nonPerturbedNormal = normal;");
+      };
+    }
+    mat.customProgramCacheKey = () => "sway" + amp + upright;
     return mat;
   }
 
@@ -1077,15 +1120,160 @@ FV.Env = class {
     }
     const geo = this.merge(parts, true);
     const mat = new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.9 });
-    this.sway(mat, 0.9);
+    this.sway(mat, 0.9, true);
     this.grass = { geo, mat };
     const o = new THREE.Object3D();
     const items = this.scatter(24000, 6, 420).map(([X, Y, Z]) => {
       const s = 0.6 + this.rnd() * 0.9;
       o.position.set(X, Y - 0.01, Z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(s, s * (0.7 + this.rnd() * 0.6), s); o.updateMatrix();
-      return { p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(0.11 + this.rnd() * 0.03, 0.3, 0.5).multiplyScalar(1.5 + this.rnd() * 0.4) };
+      return { p: o.position.clone(), m: o.matrix.clone(), c: this.straw(this.rnd(), this.rnd(), 1) };
     }).filter((it) => !this.inTripodView(it.p.x, it.p.z));
-    this.chunked(geo, mat, items, 120, true, this.group, "grass");
+    this.chunked(geo, mat, items, 120, false, this.group, "grass");
+  }
+
+  // Pale straw, as dry grass in the sun: a near-neutral warm tint (the texture carries the colour).
+  // u, v: random 0..1 for hue and brightness.
+  straw(u, v, light = 1) { return new THREE.Color(1.0, 0.9 + 0.06 * u, 0.72 + 0.12 * u).multiplyScalar(light * (1.25 + 0.55 * v)); }
+
+  // Straw texture for a card of grass: a tuft of `blades` rooted in the middle `base` of the width,
+  // fanning out to ragged tips. thick: blade width in texels. Built with its own mipmaps that keep the same share of solid pixels at every size: ordinary
+  // ones thin alpha-tested grass out to nothing a short way off.
+  strawTexture(W, H, blades, base, thick) {
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.lineCap = "round";
+    for (let i = 0; i < blades; i++) {
+      const f = this.rnd() - 0.5, bx = W * (0.5 + f * base), side = f * 1.2 + (this.rnd() - 0.5) * 0.7;
+      const tip = Math.min(W * 0.98, Math.max(W * 0.02, bx + side * W * 0.55)), l = H * (0.97 - 0.45 * Math.abs(side)) * (0.5 + 0.5 * Math.pow(this.rnd(), 0.6));
+      const g = 165 + this.rnd() * 75, green = this.rnd() < 0.12 ? 0.93 : 0.86;
+      x.strokeStyle = x.fillStyle = `rgb(${Math.round(g)},${Math.round(g * green)},${Math.round(g * 0.62)})`;
+      x.lineWidth = thick * (0.7 + this.rnd() * 0.7);
+      x.beginPath(); x.moveTo(bx, H); x.quadraticCurveTo(bx, H - l * 0.6, tip, H - l); x.stroke();
+      if (this.rnd() < 0.35) { x.beginPath(); x.ellipse(tip, H - l + 2 * thick, thick * 0.95, thick * 3.2, (tip - bx) / l, 0, 7); x.fill(); } // seed head
+    }
+    const levels = [];
+    let share = 0;
+    for (let w = W, h = H, cur = c; ; w = Math.max(1, w >> 1), h = Math.max(1, h >> 1)) {
+      if (levels.length) {
+        const n = document.createElement("canvas"); n.width = w; n.height = h;
+        const nx = n.getContext("2d", { willReadFrequently: true }); nx.imageSmoothingQuality = "high"; nx.drawImage(cur, 0, 0, w, h); cur = n;
+      }
+      const d = cur.getContext("2d").getImageData(0, 0, w, h).data, out = new Uint8Array(w * h * 4), a = [];
+      for (let i = 3; i < d.length; i += 4) a.push(d[i]);
+      let k = 1;
+      if (!levels.length) share = a.filter((v) => v > 127).length / a.length;
+      else { const s = [...a].sort((p, q) => q - p), t = s[Math.min(s.length - 1, Math.floor(share * s.length))]; k = 128 / Math.max(8, t); }
+      for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) { // bottom row first; faint pixels get the straw colour, no dark fringe
+        const i = (py * w + px) * 4, j = ((h - 1 - py) * w + px) * 4, solid = d[i + 3] > 40;
+        out[j] = solid ? d[i] : 202; out[j + 1] = solid ? d[i + 1] : 174; out[j + 2] = solid ? d[i + 2] : 126; out[j + 3] = Math.min(255, d[i + 3] * k);
+      }
+      levels.push({ data: out, width: w, height: h });
+      if (w === 1 && h === 1) break;
+    }
+    const t = new THREE.DataTexture(levels[0].data, W, H);
+    t.mipmaps = levels; t.generateMipmaps = false;
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = this.aniso; t.needsUpdate = true;
+    return t;
+  }
+
+  // Is (x, z) under something standing on the ground (a slab, a truck, a container)? Tested in each
+  // part's own axes, so turned slabs are exact. Built on first use, once the site exists.
+  onProp(x, z) {
+    const C = 10;
+    if (!this._feet) {
+      this._feet = new Map();
+      const add = (geo, m) => {
+        if (!geo.boundingBox) geo.computeBoundingBox();
+        const w = geo.boundingBox.clone().applyMatrix4(m);
+        if (w.min.y > this.H((w.min.x + w.max.x) / 2, (w.min.z + w.max.z) / 2) + 0.45) return; // well clear of the ground
+        const f = { inv: m.clone().invert(), b: geo.boundingBox, y: w.min.y + 0.05 };
+        for (let i = Math.floor((w.min.x - 1) / C); i <= Math.floor((w.max.x + 1) / C); i++) for (let j = Math.floor((w.min.z - 1) / C); j <= Math.floor((w.max.z + 1) / C); j++) {
+          const k = i + "," + j;
+          if (!this._feet.has(k)) this._feet.set(k, []);
+          this._feet.get(k).push(f);
+        }
+      };
+      this.props.updateMatrixWorld(true);
+      this.props.traverse((o) => {
+        if (!o.isMesh || o.material.transparent) return;
+        if (o.isInstancedMesh) for (const it of o.userData.items || []) add(o.geometry, it.m);
+        else add(o.geometry, o.matrixWorld);
+      });
+    }
+    const v = new THREE.Vector3(), g = 0.15;
+    return (this._feet.get(Math.floor(x / C) + "," + Math.floor(z / C)) || []).some((f) => {
+      v.set(x, f.y, z).applyMatrix4(f.inv);
+      return v.x > f.b.min.x - g && v.x < f.b.max.x + g && v.y > f.b.min.y - g && v.y < f.b.max.y + g && v.z > f.b.min.z - g && v.z < f.b.max.z + g;
+    });
+  }
+
+  // Where the tall grass grows: near, 0 at the edge of the levelled ground to 1 some 100 m beyond it;
+  // patch, noise that breaks it into stands.
+  meadow(x, z) {
+    let d = Infinity;
+    for (const L of [FV.SITE.graded, ...FV.SITE.lots]) {
+      const lc = Math.cos(L.rot), ls = Math.sin(L.rot), dx = x - L.cx, dz = z - L.cz;
+      d = Math.min(d, Math.hypot(Math.max(0, Math.abs(dx * lc + dz * ls) - L.hx), Math.max(0, Math.abs(-dx * ls + dz * lc) - L.hz)));
+    }
+    return { near: Math.min(1, Math.max(0, (d - 12) / 85)), patch: FV.Env.fbm(x / 95 + 31, z / 95 + 12, 3) };
+  }
+
+  // Two kinds of dry grass, as at FAR: short and sparse over the graded ground and the desert around
+  // it, and tall, dense stands further out, in patches, starting past the edge of the site. High shows
+  // all of it, Medium a thinned share (setDetail).
+  buildMeadow() {
+    const o = new THREE.Object3D(), G = FV.SITE.graded;
+    // A stand of tufts: cards w x h at all angles, tipped a little (every third splayed well over, so the
+    // stand shows from above too), scattered over a disc, taller in its middle.
+    const clump = (cards, w, h, spread) => {
+      const parts = [];
+      for (let k = 0; k < cards; k++) {
+        const b = k * 2.39996, q = Math.sqrt((k + 0.3) / cards), s = (1.12 - 0.5 * q) * (0.8 + this.rnd() * 0.45), sw = s * (0.85 + this.rnd() * 0.4);
+        const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(k % 3 === 2 ? 0.95 + this.rnd() * 0.35 : (this.rnd() - 0.5) * 0.4, k * 1.9 + this.rnd(), 0, "YXZ"));
+        m.setPosition(Math.cos(b) * q * spread + (this.rnd() - 0.5) * 0.2 * spread, 0, Math.sin(b) * q * spread + (this.rnd() - 0.5) * 0.2 * spread);
+        const shade = 0.85 + this.rnd() * 0.25;
+        parts.push({ geo: new THREE.PlaneGeometry(w * sw, h * s).translate(0, (h * s) / 2, 0), m,
+          c: (X, Y) => new THREE.Color().setScalar(shade * (0.55 + 0.45 * Math.min(1, Y / (h * 0.6)))), n: () => [0, 1, 0] });
+      }
+      return this.merge(parts, true);
+    };
+    const material = (map, amp) => this.sway(new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.95 }), amp, true);
+    const put = (list, x, z, sx, sy, light) => {
+      o.position.set(x, this.H(x, z) - 0.015, z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(sx, sy, sx); o.updateMatrix();
+      list.push({ p: o.position.clone(), m: o.matrix.clone(), c: this.straw(this.rnd(), this.rnd(), light) });
+    };
+
+    // Short: 10-20 cm, thickest near the site, thinning out to 450 m. Kept off the pad itself.
+    const low = [], lowGeo = clump(6, 0.3, 0.16, 0.3), lowMat = material(this.strawTexture(128, 64, 34, 0.55, 2.2), 1.2);
+    const c = Math.cos(G.rot), s = Math.sin(G.rot);
+    for (let i = 0; i < 15000; i++) {
+      const u = (this.rnd() * 2 - 1) * G.hx, v = (this.rnd() * 2 - 1) * G.hz, x = G.cx + u * c - v * s, z = G.cz + u * s + v * c;
+      if (FV.Env.fbm(x / 22 + 9, z / 22 - 4, 2) < 0.3 + this.rnd() * 0.3) continue; // loose patches, worn bare between
+      if (Math.hypot(x, z) < 5 || FV.roadDist(x, z) < 0.8 || this.inTripodView(x, z) || this.onProp(x, z)) continue;
+      put(low, x, z, 0.7 + this.rnd() * 0.8, 0.65 + this.rnd() * 0.6, 0.82);
+    }
+    for (let i = 0; i < 36000; i++) {
+      const r = 60 + 390 * Math.pow(this.rnd(), 1.15), a = this.rnd() * 6.2832, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (this.cleared(x, z) || this.onProp(x, z)) continue;
+      put(low, x, z, 0.8 + this.rnd() * 1.0, 0.7 + this.rnd() * 0.8, 0.82);
+    }
+    // (No grass casts shadows: in low sun they were longer and darker than the grass itself.)
+    this.chunked(lowGeo, lowMat, low, 150, false, this.group, "grassLow");
+
+    // Tall: 45-90 cm stands about 2 m across. Distance from the site's levelled ground sets how many
+    // and how tall; noise breaks them into patches.
+    const tall = [], far = [], tallGeo = clump(12, 0.72, 0.66, 1.0), tallMat = material(this.strawTexture(256, 256, 64, 0.5, 2.6), 0.22);
+    for (let i = 0; i < 165000; i++) {
+      const r = 85 + 1515 * Math.pow(this.rnd(), 1.45), a = this.rnd() * 6.2832, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const { near, patch } = this.meadow(x, z);
+      if (this.rnd() > near || this.cleared(x, z) || this.lakeMask(x, z) > 0) continue;
+      if (patch < 0.4 + (this.rnd() - 0.5) * 0.14) continue;
+      const g = r > 500 ? 1.4 : 1; // further out: bigger stands, fewer needed
+      put(r > 500 ? far : tall, x, z, g * (0.8 + this.rnd() * 0.6), (0.7 + 0.45 * near) * (0.75 + this.rnd() * 0.5), 0.78);
+    }
+    this.chunked(tallGeo, tallMat, tall, 250, false, this.group, "grassTall");
+    this.chunked(tallGeo, tallMat, far, 700, false, this.group, "grassTall");
   }
 
   rockGeometry() {
@@ -1175,6 +1363,8 @@ FV.Env = class {
 
   // ------------------------------------------------------------ launch site
   buildSite() {
+    // A fixed seed: the layout here doesn't shift when the plants or roads before it change.
+    this.seed = 386225741;
     // Every prop weathered: dust from the ground, grime, and scratches on metal.
     const std = (color, { wscale, ...o } = {}) => weathered(new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o }),
       { dust: 0.35, grime: 0.45, scratch: (o.metalness || 0) > 0.3 ? 0.45 : 0.12, scale: wscale || 1 });
@@ -1286,7 +1476,7 @@ FV.Env = class {
 
     // Power line roughly along the main road: wooden poles 55-68 m apart with a crossarm and
     // insulators, three thin sagging wires. Straight runs with an angle pole every kilometre or so
-    // (a few degrees each), staying within ~50 m of the road, like a real rural line.
+    // (a few degrees each), always on the north side of the road, 12-34 m from its centre line, so it never crosses it.
     const wood = new THREE.Color(0x5a4636), ins = new THREE.Color(0xb8bcc0), up = new THREE.Vector3(0, 1, 0);
     const unit = this.merge([
       { geo: new THREE.CylinderGeometry(0.11, 0.16, 10, 8).translate(0, 5, 0), m: new THREE.Matrix4(), c: wood },
@@ -1294,19 +1484,19 @@ FV.Env = class {
       ...[-1.1, 0, 1.1].map((dz) => ({ geo: new THREE.CylinderGeometry(0.035, 0.05, 0.2, 8), m: new THREE.Matrix4().makeTranslation(0, dz ? 9.6 : 10.05, dz), c: ins })),
     ]);
     const items = [], o = new THREE.Object3D(), wire = [];
-    const zAt = (x) => -128 - (x + 4100) * (40 / 8200);
+    const zAt = (x) => -120 - (x + 4100) * (40 / 8200) - 22; // 22 m north of the main road
     const top = [];
-    let px = -4170, pz = zAt(px) - 12, head = 0, run = 0;
+    let px = -4170, pz = zAt(px), head = 0, run = 0;
     for (let i = 0; i < 140; i++) {
       if (i) {
         if (--run <= 0) {
-          // Angle pole: turn a few degrees, steering back towards the road if the line has strayed.
-          const off = pz - (zAt(px) - 12);
-          head = Math.max(-0.09, Math.min(0.09, head + (this.rnd() - 0.5) * 0.1 - off * 0.0015));
+          // Angle pole: turn a degree or two, aiming for a new distance from the road by the next one.
+          head = -0.005 + ((this.rnd() - 0.5) * 18 - (pz - zAt(px))) / 1000;
           run = 12 + Math.floor(this.rnd() * 10);
         }
         const step = 55 + this.rnd() * 13;
         px += Math.cos(head) * step; pz += Math.sin(head) * step;
+        pz = Math.max(zAt(px) - 12, Math.min(zAt(px) + 10, pz));
       }
       if (px > 4300) break;
       const x = px, z = pz, y = this.H(x, z);
@@ -1328,6 +1518,7 @@ FV.Env = class {
       }
     }
     this.chunked(unit, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), items, 600);
+    this.seed = 2014325287; // (pinned again: the power line above may use more or fewer)
     this.buildRange(add, box, std, steel, dark, concrete);
     const wg = new THREE.BufferGeometry();
     wg.setAttribute("position", new THREE.Float32BufferAttribute(wire, 3));
@@ -1785,7 +1976,7 @@ FV.Env = class {
     {
       // Fence posts along the south road.
       const g = new THREE.Group(); this.props.add(g);
-      for (let x = -88; x < 70; x += 6) { const z = -95.5; add(new THREE.CylinderGeometry(0.04, 0.05, 1.3, 6), std(0x6e5f4e, { roughness: 0.9 }), x, this.H(x, z) + 0.65, z, 0, g); }
+      for (let x = -88; x < 70; x += 6) { const z = -95.5; if (FV.roadDist(x, z) < 1) continue; add(new THREE.CylinderGeometry(0.04, 0.05, 1.3, 6), std(0x6e5f4e, { roughness: 0.9 }), x, this.H(x, z) + 0.65, z, 0, g); }
     }
     {
       // Soot and scorching on the ground under the gantry and the tower.
@@ -1810,13 +2001,13 @@ FV.Env = class {
         if (FV.roadDist(x, z) < 1) continue;
         const sc = 0.35 + this.rnd() * 0.6;
         o.position.set(x, this.H(x, z) - 0.01, z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(sc, sc * (0.6 + this.rnd() * 0.5), sc); o.updateMatrix();
-        items.push({ p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(0.12 + this.rnd() * 0.02, 0.35, 0.55).multiplyScalar(1.5) });
+        items.push({ p: o.position.clone(), m: o.matrix.clone(), c: this.straw(0.5, this.rnd(), 1) });
       }
-      this.chunked(this.grass.geo, this.grass.mat, items, 120);
+      this.chunked(this.grass.geo, this.grass.mat, items.filter((it) => !this.onProp(it.p.x, it.p.z)), 120, false, this.group, "grass");
     }
   }
 
-  // Dirt roads as strips laid on the ground out to 1.5 km (the painted ground map is too coarse for
+  // Dirt roads as strips laid on the ground out to 3 km (the painted ground map is too coarse for
   // their edges): packed pale dirt with two darker tyre ruts, loose gravel, and soft edges.
   buildRoads() {
     const c = document.createElement("canvas"); c.width = 256; c.height = 1024;
@@ -1831,11 +2022,14 @@ FV.Env = class {
         x.fillStyle = g; x.fillRect(cx + ox - w / 2, y, w, 2);
       }
     }
-    // Soft edges: alpha falls off at both sides.
+    // Soft edges: alpha falls off at both sides, wandering in and out (whole waves per repeat, each side
+    // its own, so nothing repeats as teeth).
     const img = x.getImageData(0, 0, 256, 1024), d = img.data;
     for (let py = 0; py < 1024; py++) for (let px = 0; px < 256; px++) {
-      const e = Math.min(px, 255 - px) / 256, n = 0.04 * Math.sin(py * 0.05 + px * 0.01) + 0.03 * Math.sin(py * 0.17);
-      d[(py * 256 + px) * 4 + 3] = Math.round(200 * Math.max(0, Math.min(1, (e - 0.02 + n) / 0.12)));
+      const e = Math.min(px, 255 - px) / 256, q = (py / 1024) * 6.28319, sd = px < 128 ? 0 : 2.1;
+      const n = 0.028 * Math.sin(q * 2 + sd) + 0.018 * Math.sin(q * 5 + sd * 2.3) + 0.01 * Math.sin(q * 9 + sd * 1.7);
+      const u = Math.max(0, Math.min(1, (e - 0.045 + n) / 0.17));
+      d[(py * 256 + px) * 4 + 3] = Math.round(200 * u * u * (3 - 2 * u));
     }
     x.putImageData(img, 0, 0);
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = this.aniso; tex.wrapT = THREE.RepeatWrapping;
@@ -1843,24 +2037,36 @@ FV.Env = class {
     const pos = [], uv = [], idx = [], col = [];
     for (let ri = 0; ri < FV.SITE.roads.length; ri++) {
       const W = FV.SITE.roads[ri][1] * 1.25;
-      // The smoothed centre line (every ~3 m), out to 1.5 km.
-      const P = FV.roadLine(ri);
+      // The smoothed centre line, out to 3 km: every ~3 m near the site, ~9 m further out.
+      const P = FV.roadLine(ri).filter((p, i, L) => i % 3 === 0 || i === L.length - 1 || Math.hypot(p[0], p[1]) < 900), D = [0];
+      for (let i = 1; i < P.length; i++) D.push(D[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+      // How each end finishes: "join" (on another road: full strength right up to it), "yard" (spreads
+      // out and fades into the packed dirt over 24 m) or "fade".
+      const finish = ([ex, ez]) => {
+        const main = FV.SITE.roads.some(([, w], rj) => rj !== ri && FV.roadLine(rj).some(([a, b]) => Math.hypot(a - ex, b - ez) < w / 2 + 1.6));
+        return main ? "join" : FV.inRect(FV.SITE.graded, ex, ez, 4) ? "yard" : "fade";
+      };
+      const ends = [finish(P[0]), finish(P[P.length - 1])];
       let run = null, v = 0;
       const flush = () => { run = null; };
       for (let i = 0; i < P.length; i++) {
         const [px, pz] = P[i];
-        if (Math.hypot(px, pz) > 1500) { flush(); continue; }
+        if (Math.hypot(px, pz) > 3100) { flush(); continue; }
         const [qx, qz] = P[Math.min(P.length - 1, i + 1)], [ox, oz] = P[Math.max(0, i - 1)];
         let tx = qx - ox, tz = qz - oz; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
-        const nx = -tz * W / 2, nz = tx * W / 2, base = pos.length / 3;
+        let fa = 1, wide = 1;
+        ends.forEach((kind, k) => {
+          const d = k ? D[D.length - 1] - D[i] : D[i];
+          if (kind === "join") return;
+          const u = Math.min(1, d / (kind === "yard" ? 24 : 12)), s = u * u * (3 - 2 * u);
+          fa = Math.min(fa, s);
+          if (kind === "yard") wide = Math.max(wide, 2.1 - 1.1 * s);
+        });
+        fa = Math.min(fa, Math.max(0, (3100 - Math.hypot(px, pz)) / 250)); // the painted map takes over out there
+        const nx = -tz * wide * W / 2, nz = tx * wide * W / 2, base = pos.length / 3;
         if (i) v += Math.hypot(px - P[i - 1][0], pz - P[i - 1][1]) / (W * 4);
-        // Ends fade out over 12 m (where a road starts at the graded ground, or leaves the strips' reach).
-        const along = (j) => { let d = 0; for (let k = Math.min(i, j) + 1; k <= Math.max(i, j); k++) d += Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]); return d; };
-        let endD = Math.min(along(0), along(P.length - 1));
-        if (Math.hypot(px, pz) > 1380) endD = Math.min(endD, (1500 - Math.hypot(px, pz)));
-        const fa = Math.max(0, Math.min(1, endD / 12));
-        for (const s of [-1, 1]) { const X = px + nx * s, Z = pz + nz * s; pos.push(X, this.H(X, Z) + 0.03, Z); uv.push(s < 0 ? 0 : 1, v); col.push(1, 1, 1, fa); }
-        if (run) idx.push(run, run + 1, base, run + 1, base + 1, base);
+        for (const s of [-1, 1]) { const X = px + nx * s, Z = pz + nz * s; pos.push(X, this.meshY(X, Z) + 0.03 + 0.00035 * Math.hypot(X, Z), Z); uv.push(s < 0 ? 0 : 1, v); col.push(1, 1, 1, fa); }
+        if (run != null) idx.push(run, run + 1, base, run + 1, base + 1, base);
         run = base;
       }
     }

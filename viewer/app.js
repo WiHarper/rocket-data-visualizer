@@ -222,7 +222,7 @@ class App {
     if (this.shown) return;
     this.shown = true;
     this.el.ltext.textContent = "Loading scenery";
-    this.scene.env.ready.then(() => {
+    this.scene.env.ready.then(() => this.scene.warm()).catch((e) => console.warn("warm-up", e)).then(() => {
       if (this.qPref === "auto") this.bench();
       if (window.fvLoading) fvLoading.done();
       this.el.loading.classList.add("done");
@@ -254,28 +254,64 @@ class App {
     this.setQ(m < 7 ? 4 : m < 12 ? 3 : m < 22 ? 2 : m < 40 ? 1 : 0);
     this.benchMs = m;
   }
-  // Auto quality while playing: step down below 40 fps, step up while frames keep pace with the
-  // display; after a step down, never climb past that level again (no flip-flopping).
+  // Is there room for the next level up? Times two frames at this level (readPixels waits for the GPU)
+  // and scales by how much more that level draws. Frames keeping pace with the display don't say how
+  // much is spare, and switching level to find out freezes the view for a moment, twice if it's wrong.
+  roomAbove(qi) {
+    const gl = this.scene.renderer.getContext(), px = new Uint8Array(4), wait = () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    let best = Infinity;
+    wait();
+    for (let i = 0; i < 2; i++) { const t0 = performance.now(); this.scene.version++; this.render(); wait(); best = Math.min(best, performance.now() - t0); }
+    return best * [1.5, 1.7, 2.3, 1.6][qi] < 1050 * Math.max(this.refresh, 1 / 75);
+  }
+  // Auto quality while playing: step down below 40 fps or when it keeps stuttering, step up while
+  // frames keep pace with the display; after a step down, never climb past that level again (no
+  // flip-flopping). Stutter: the share of time lost in frames much longer than the typical one (a
+  // steady 60 fps with regular hitches has a perfect median). One hitch is forgiven (a camera cut, the
+  // browser tidying up): it takes two bad windows out of three.
   adapt(dt) {
-    if (this.qPref !== "auto" || !this.playing || this.exporting || !dt) { this.qSamples.length = 0; return; }
+    // (Over half a second: the tab was hidden or the computer busy elsewhere, not the 3D view.)
+    if (this.qPref !== "auto" || !this.playing || this.exporting || !dt || dt > 0.5) { this.qSamples.length = 0; return; }
     // Judge every 90 frames or 1.5 s, whichever comes first (a slow GPU can't wait 90 frames).
     this.qSamples.push(dt);
     const sum = this.qSamples.reduce((x, y) => x + y, 0);
     if (this.qSamples.length < 90 && !(sum > 1.5 && this.qSamples.length >= 4)) return;
     const m = this.qSamples.sort((a, b) => a - b)[this.qSamples.length >> 1];
+    let lost = 0;
+    for (const x of this.qSamples) if (x > 1.8 * m && x > 0.028) lost += x - m;
+    const hitch = lost / sum, recent = (this.qHitch = [...(this.qHitch || []), hitch].slice(-3));
     this.qSamples.length = 0;
     this.refresh = Math.min(this.refresh || 1, m);
     const qi = this.scene.qi, last = this.qLast;
+    if (last?.hitch) {
+      // After a step down for stutter: watch three windows (the first also has the switch itself in
+      // it). Still about as bad: the 3D isn't the cause, so go back and stop judging by stutter.
+      if (++last.n < 3) return;
+      this.qLast = null;
+      this.qHitch = [];
+      if (Math.min(recent[1], recent[2]) > 0.7 * last.hitch) { this.qCeil = last.from; this.qNoHitch = true; this.setQ(last.from); }
+      return;
+    }
     this.qLast = null;
     // A step down that didn't speed things up: the limit is elsewhere (CPU, display). Undo it and stop.
     if (last && m > 0.88 * last.m) { this.qCeil = last.from; this.qLocked = true; this.setQ(last.from); return; }
     if (this.qLocked) return;
+    const bad = recent.filter((h) => h > 0.07);
+    if (bad.length >= 2 && m <= 1 / 40 && qi > 0 && !this.qNoHitch) {
+      this.qLast = { from: qi, hitch: bad.reduce((x, y) => x + y, 0) / bad.length, n: 0 };
+      this.qHitch = [];
+      this.qCeil = qi - 1;
+      this.setQ(qi - 1);
+      return;
+    }
     if (m > 1 / 40 && qi > 0) { // below 40 fps
       const to = Math.max(0, qi - (m > 1 / 12 ? 2 : 1)); // very slow: two steps at once
       this.qLast = { from: qi, m };
       this.qCeil = to;
       this.setQ(to);
-    } else if (m < 1.15 * this.refresh && m < 1 / 50 && qi < this.qCeil) this.setQ(qi + 1); // keeping pace with the display
+    } else if (m < 1.15 * this.refresh && m < 1 / 50 && hitch < 0.03 && qi < this.qCeil) {
+      if (this.roomAbove(qi)) this.setQ(qi + 1); else this.qCeil = qi;
+    } // keeping pace with the display
   }
 
   setFlight(F, keep) {
