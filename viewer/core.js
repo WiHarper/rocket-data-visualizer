@@ -122,9 +122,25 @@ function prefixMax(t, v, from) {
 }
 
 // ---------------------------------------------------------------- flight
-FV.prepare = function (raw) {
+// ov: event times set by hand ({ launch, burnout, apogee, eject, shock, landing }, seconds on the
+// flight's own detected timeline), which replace the detected ones. A launch time moves T0.
+FV.EV_KEYS = ["launch", "burnout", "apogee", "eject", "shock", "landing"];
+FV.prepare = function (raw, ov) {
   const F = FV.decode(raw);
   const G = FV.G;
+  ov = ov || {};
+  // A new launch time: every clock moves so it is T0 (copies: an upload's arrays are shared with the raw bundle).
+  const L = ov.launch != null && Math.abs(ov.launch) > 1e-6 ? ov.launch : 0;
+  F.shift = L;
+  F.events = F.events.map((e) => ({ ...e, t: e.t - L }));
+  if (L) {
+    const sh = (o) => { if (o && o.t) o.t = Float64Array.from(o.t, (v) => v - L); };
+    F.imu = { ...F.imu }; F.baro = { ...F.baro };
+    if (F.status) F.status = { ...F.status };
+    if (F.tab) F.tab = { ...F.tab };
+    [F.imu, F.baro, F.status, F.tab].forEach(sh);
+    F.t_launch_abs += L;
+  }
   const imu = F.imu, baro = F.baro;
   imu.axialG = imu.az.map((v) => v / G);
   imu.magG = imu.mag.map((v) => v / G);
@@ -135,6 +151,9 @@ FV.prepare = function (raw) {
     // Roll angle (relative, integrated from the z rate) for the spin dial.
     const r = new Float64Array(imu.t.length);
     for (let i = 1; i < r.length; i++) r[i] = r[i - 1] + 0.5 * (imu.spin[i] + imu.spin[i - 1]) * (imu.t[i] - imu.t[i - 1]);
+    // Zero at launch: the roll angle is relative (no compass).
+    const r0 = FV.interp(imu.t, r, 0);
+    for (let i = 0; i < r.length; i++) r[i] -= r0;
     imu.roll = r;
   }
   F.tMin = Math.min(imu.t[0], baro.t[0]);
@@ -151,6 +170,26 @@ FV.prepare = function (raw) {
     landing: F.stats.t_landing != null ? F.stats.t_landing - F.t_launch_abs : null,
     pyro: (find("pyro") || { t: null }).t,
   };
+  // Detected times (on this timeline), for the event editor.
+  F.evAuto = { ...F.ev, eject: F.ev.eject ?? F.ev.shock, launch: -L };
+  const set = (k) => (ov[k] != null ? ov[k] - L : null);
+  for (const k of ["burnout", "apogee", "landing"]) if (set(k) != null) F.ev[k] = set(k);
+  if (set("eject") != null || set("shock") != null) {
+    // Ejection (the charge) and the chute opening: one event when they coincide, two when the opening is later.
+    const sep = set("eject") ?? (F.ev.eject ?? F.ev.shock);
+    const open = set("shock") ?? (F.ev.eject != null ? F.ev.shock : null);
+    if (open == null || sep == null || open <= sep + 0.05) { F.ev.shock = sep ?? open; F.ev.eject = null; }
+    else { F.ev.eject = sep; F.ev.shock = open; }
+  }
+  F.overridden = Object.keys(ov).filter((k) => ov[k] != null);
+  if (F.overridden.length) {
+    // Chart markers for the data-derived events follow the times in use.
+    const names = { burnout: "burnout", apogee: "apogee", eject: "ejection", shock: "shock", landing: "landing" };
+    F.events = F.events.filter((e) => e.source !== "data");
+    F.events.push({ t: 0, event: "launch", source: "data" });
+    for (const k in names) if (F.ev[k] != null) F.events.push({ t: F.ev[k], event: names[k], source: "data" });
+    F.events.sort((a, b) => a.t - b.t);
+  }
   // Separation: the charge if it was seen on its own, else the (single) ejection shock.
   F.ev.sep = F.ev.eject ?? F.ev.shock;
   // State runs for the coloured band.
@@ -370,6 +409,8 @@ FV.sample = function (F, x) {
     r.spinDps = avgW ? FV.meanBack(imu.t, imu.spin, x, 0.05) : FV.interp(imu.t, imu.spin, x);
     r.roll = FV.interp(imu.t, imu.roll, x);
   }
+  // Commanded fin tab angle (degrees), when the log has it.
+  r.tab = F.tab ? FV.interp(F.tab.t, F.tab.deg, x) : 0;
   return r;
 };
 

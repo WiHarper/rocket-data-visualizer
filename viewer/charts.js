@@ -1,5 +1,6 @@
 // Linked uPlot charts: altitude, vertical speed, acceleration and (with a gyro) attitude.
-// Shared x scale (T+ s), flight-logic state band, event markers, drag to zoom, click to seek.
+// Shared x scale (T+ s), flight-logic state band, event markers, drag for range stats (and zoom),
+// click to seek.
 "use strict";
 
 FV.Charts = class {
@@ -20,37 +21,51 @@ FV.Charts = class {
       const j = joinXY(baro.t, baro.agl, F.status.t, F.status.agl, -2);
       alt.data = [j.x, j.a, j.b];
       alt.series = [
-        { label: "baro", stroke: "#7cc4ff", width: 1.5 },
-        { label: "flight logic", stroke: "#ffcf5c", width: 1.2, dash: [5, 4], spanGaps: true, pts: false },
+        { label: "baro", name: "Altitude", unit: "m", stroke: "#7cc4ff", width: 1.5 },
+        { label: "flight logic", name: "Altitude (flight logic)", unit: "m", stroke: "#ffcf5c", width: 1.2, dash: [5, 4], spanGaps: true, pts: false },
       ];
     } else {
       alt.data = [baro.t, baro.agl];
-      alt.series = [{ label: "baro", stroke: "#7cc4ff", width: 1.5 }];
+      alt.series = [{ label: "baro", name: "Altitude", unit: "m", stroke: "#7cc4ff", width: 1.5 }];
     }
     const vz = {
       title: "Vertical speed (m/s)", key: "vz",
-      data: [baro.t, baro.vz], series: [{ label: "", stroke: "#9fe6a0", width: 1.5 }], zero: true,
+      data: [baro.t, baro.vz], series: [{ label: "", name: "Vertical speed", unit: "m/s", stroke: "#9fe6a0", width: 1.5 }], zero: true,
     };
     const acc = {
       title: "Acceleration (g)" + (F.clip_mps2 ? ", clips at ±" + (F.clip_mps2 / G).toFixed(1) + " g" : ""),
       key: "acc", data: [imu.t, imu.axialG, imu.magG], zero: true,
       series: [
-        { label: "axial", stroke: "#ff9f5a", width: 1.2 },
-        { label: "total", stroke: "#c8a2ff", width: 1, alpha: 0.75 },
+        { label: "axial", name: "Axial accel", unit: "g", stroke: "#ff9f5a", width: 1.2 },
+        { label: "total", name: "Total accel", unit: "g", stroke: "#c8a2ff", width: 1, alpha: 0.75 },
       ],
       clip: F.clip_mps2 ? F.clip_mps2 / G : null,
     };
     const specs = [alt, vz, acc];
     if (F.has_gyro) {
       specs.push({
-        title: "Tilt (°) and spin (rev/s)",
-        key: "att", data: [imu.t, imu.tilt, imu.spin.map((v) => v / 360)],
-        series: [
-          { label: "tilt", stroke: "#5ce1e6", width: 1.3, scale: "deg" },
-          { label: "spin", stroke: "#ff6fae", width: 1, scale: "rps" },
-        ],
-        dual: true,
+        title: "Tilt (°)", key: "att", data: [imu.t, imu.tilt],
+        series: [{ label: "", name: "Tilt", unit: "°", stroke: "#5ce1e6", width: 1.3 }],
       });
+      // Roll: rate on the left; on the right the commanded fin tab angle if logged, else the roll angle.
+      const roll = { key: "roll", dual: true, zero: true };
+      if (F.tab) {
+        const j = joinXY(imu.t, imu.spin, F.tab.t, F.tab.deg, -Infinity);
+        roll.title = "Roll rate (°/s) and tab command (°)";
+        roll.data = [j.x, j.a, j.b];
+        roll.series = [
+          { label: "roll rate", name: "Roll rate", unit: "°/s", stroke: "#ff6fae", width: 1.1, scale: "l", spanGaps: true },
+          { label: "tab", name: "Tab command", unit: "°", stroke: "#ffd166", width: 1.3, scale: "r", spanGaps: true, pts: false },
+        ];
+      } else {
+        roll.title = "Roll rate (°/s) and roll angle (°)";
+        roll.data = [imu.t, imu.spin, imu.roll];
+        roll.series = [
+          { label: "roll rate", name: "Roll rate", unit: "°/s", stroke: "#ff6fae", width: 1.1, scale: "l" },
+          { label: "roll angle", name: "Roll angle", unit: "°", stroke: "#ffd166", width: 1.2, scale: "r" },
+        ];
+      }
+      specs.push(roll);
     }
     return specs;
   }
@@ -98,10 +113,12 @@ FV.Charts = class {
     ];
     const scales = { x: { time: false, auto: false } };
     if (sp.dual) {
-      axes.push(Object.assign({}, axisBase, { scale: "deg", stroke: T.ser("#5ce1e6") }));
-      axes.push(Object.assign({}, axisBase, { scale: "rps", side: 1, stroke: T.ser("#ff6fae"), grid: { show: false } }));
-      scales.deg = { auto: true };
-      scales.rps = { auto: true, range: (u, a, b) => { const m = Math.max(Math.abs(a), Math.abs(b), 0.5) * 1.1; return [-m, m]; } };
+      // Both sides symmetric about zero, so their zero lines meet.
+      const sym = (u, a, b) => { const m = Math.max(Math.abs(a), Math.abs(b), 0.5) * 1.1; return [-m, m]; };
+      axes.push(Object.assign({}, axisBase, { scale: "l", stroke: T.ser(sp.series[0].stroke) }));
+      axes.push(Object.assign({}, axisBase, { scale: "r", side: 1, stroke: T.ser(sp.series[1].stroke), grid: { show: false } }));
+      scales.l = { auto: true, range: sym };
+      scales.r = { auto: true, range: sym };
     } else {
       axes.push(Object.assign({}, axisBase, { scale: "y" }));
       // Empty right axis the same size as the spin axis, so every plot area has the same width.
@@ -127,9 +144,8 @@ FV.Charts = class {
         setSelect: [(u) => {
           if (u.select.width > 4) {
             const a = u.posToVal(u.select.left, "x"), b = u.posToVal(u.select.left + u.select.width, "x");
-            self.app.setChartWindow([a, b]);
-          }
-          u.setSelect({ left: 0, width: 0, top: 0, height: 0 }, false);
+            self.showRange(u, a, b);
+          } else u.setSelect({ left: 0, width: 0, top: 0, height: 0 }, false);
         }],
       },
     };
@@ -145,7 +161,54 @@ FV.Charts = class {
       }
       down = null;
     });
-    u.over.addEventListener("dblclick", () => this.app.setChartWindow("full"));
+    u.over.addEventListener("dblclick", () => { this.closeRange(); this.app.setChartWindow("full"); });
+  }
+
+  // Range stats: min, max and mean of every line over [a, b], in a box by the selection, with a
+  // button to zoom the charts to it.
+  showRange(u, a, b) {
+    this.closeRange(u);
+    const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+    let rows = "";
+    for (const sp of this.specs) {
+      const x = sp.data[0];
+      let i0 = 0, i1 = x.length;
+      while (i0 < x.length && x[i0] < a) i0++;
+      while (i1 > 0 && x[i1 - 1] > b) i1--;
+      sp.series.forEach((d, k) => {
+        const v = sp.data[k + 1];
+        let n = 0, s = 0, lo = Infinity, hi = -Infinity;
+        for (let i = i0; i < i1; i++) { const y = v[i]; if (y == null || !Number.isFinite(y)) continue; n++; s += y; if (y < lo) lo = y; if (y > hi) hi = y; }
+        if (!n) return;
+        const mag = Math.max(Math.abs(lo), Math.abs(hi)), dp = mag >= 100 ? 0 : mag >= 10 ? 1 : 2;
+        rows += `<tr><td><i style="background:${FV.T.ser(d.stroke)}"></i>${esc(d.name || sp.title)} <span class="hint">${esc(d.unit || "")}</span></td><td>${lo.toFixed(dp)}</td><td>${hi.toFixed(dp)}</td><td>${(s / n).toFixed(dp)}</td></tr>`;
+      });
+    }
+    const box = document.createElement("div");
+    box.id = "rangebox";
+    box.innerHTML = `<h4>${FV.fmtT(a)} to ${FV.fmtT(b)} · ${(b - a).toFixed(3)} s<button class="zoom">Zoom to this</button><button class="x" aria-label="Close">&times;</button></h4>
+      <table><tr><th></th><th>min</th><th>max</th><th>mean</th></tr>${rows}</table>`;
+    this.host.appendChild(box);
+    // Beside the selection, inside the chart column.
+    const st = this.host.getBoundingClientRect(), o = u.over.getBoundingClientRect();
+    const selR = o.left - st.left + u.select.left + u.select.width, selL = o.left - st.left + u.select.left;
+    let left = selR + 10;
+    if (left + box.offsetWidth > st.width - 6) left = Math.max(6, selL - box.offsetWidth - 10);
+    box.style.left = left + "px";
+    box.style.top = Math.min(st.height - box.offsetHeight - 6, Math.max(6, o.top - st.top)) + "px";
+    // The same stretch stays highlighted on every chart.
+    for (const p of this.plots) {
+      if (p === u) continue;
+      const x0 = p.valToPos(a, "x"), x1 = p.valToPos(b, "x");
+      p.setSelect({ left: x0, width: x1 - x0, top: 0, height: p.over.clientHeight }, false);
+    }
+    box.querySelector(".zoom").onclick = () => { this.closeRange(); this.app.setChartWindow([a, b]); };
+    box.querySelector(".x").onclick = () => this.closeRange();
+    this.rangeU = u;
+  }
+  closeRange(keep) {
+    document.getElementById("rangebox")?.remove();
+    for (const p of this.plots) if (p !== keep) p.setSelect({ left: 0, width: 0, top: 0, height: 0 }, false);
   }
 
   // State band behind the data.
@@ -183,7 +246,7 @@ FV.Charts = class {
       }
     }
     if (sp.zero) {
-      const y = u.valToPos(0, sp.dual ? "deg" : "y", true);
+      const y = u.valToPos(0, sp.dual ? "l" : "y", true);
       ctx.strokeStyle = T.zero;
       ctx.setLineDash([]);
       ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + width, y); ctx.stroke();
@@ -260,6 +323,7 @@ FV.Charts = class {
   }
 
   destroy() {
+    document.getElementById("rangebox")?.remove();
     for (const u of this.plots) { u.destroy(); u._el.remove(); }
     this.plots = [];
   }

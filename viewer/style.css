@@ -158,3 +158,37 @@ summary { cursor: pointer; color: var(--text); }
 .frow > span:first-child { width: 78px; flex: none; color: var(--soft); }
 .frow[hidden] { display: none; }
 .seg button:disabled { opacity: 0.45; cursor: default; }
+
+/* Program name: a fixed wordmark, set apart from the flight's name */
+#brand { display: inline-flex; align-items: center; gap: calc(5px * var(--s)); flex: none; color: #ffb066;
+  font: 700 calc(13px * var(--s)) "Geist Mono", ui-monospace, monospace; letter-spacing: 0.16em; text-transform: uppercase;
+  padding-right: calc(10px * var(--s)); border-right: 1px solid rgba(255, 255, 255, 0.28); }
+#brand svg { width: calc(15px * var(--s)); height: calc(15px * var(--s)); fill: currentColor; }
+
+/* Mute button: the speaker with sound waves, or struck through */
+#bsound .off, #bsound.muted .on { display: none; }
+#bsound.muted .off { display: inline; }
+#bsound .spk { fill: currentColor; stroke: none; }
+
+/* Roll and event panels */
+.rstats, .evtab { border-collapse: collapse; width: 100%; }
+.rstats td, .evtab td { padding: 3px 6px 3px 0; }
+.rstats td:first-child, .evtab td:first-child { color: var(--soft); }
+.rstats td:last-child { text-align: right; font: 600 12px "Geist Mono", ui-monospace, monospace; }
+.evtab input { width: 78px; background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; font: 12px "Geist Mono", ui-monospace, monospace; }
+.evtab input.set { border-color: var(--accent); }
+.evtab .auto { color: var(--muted); font: 11px "Geist Mono", ui-monospace, monospace; }
+.evtab button { padding: 1px 7px; }
+
+/* Range stats from a drag across a chart */
+#rangebox { position: absolute; z-index: 7; background: var(--card); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow);
+  padding: 8px 10px 9px; font-size: 12px; min-width: 300px; }
+#rangebox h4 { margin: 0 0 6px; font: 500 12.5px Roboto, "Segoe UI", system-ui, sans-serif; display: flex; align-items: center; gap: 8px; }
+#rangebox h4 button { margin-left: auto; padding: 2px 8px; }
+#rangebox h4 button.x { margin-left: 0; padding: 0 7px; font-size: 15px; line-height: 1.2; }
+#rangebox table { border-collapse: collapse; width: 100%; }
+#rangebox th { font-weight: 500; color: var(--muted); text-align: right; padding: 1px 0 3px 12px; font-size: 11px; }
+#rangebox th:first-child { text-align: left; padding-left: 0; }
+#rangebox td { padding: 2px 0 2px 12px; text-align: right; font: 12px "Geist Mono", ui-monospace, monospace; }
+#rangebox td:first-child { text-align: left; padding-left: 0; font: 12px Roboto, "Segoe UI", system-ui, sans-serif; white-space: nowrap; }
+#rangebox td i { display: inline-block; width: 10px; height: 3px; border-radius: 1px; vertical-align: middle; margin-right: 6px; }

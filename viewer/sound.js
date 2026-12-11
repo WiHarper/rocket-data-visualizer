@@ -150,13 +150,14 @@ FV.Sound = class {
   }
 
   // The export's soundtrack: one step per video frame (flight times `times`, fps), rendered offline.
+  // path: one for the whole video, or one per frame (a video that cuts between cameras).
   // Returns an AudioBuffer (48 kHz stereo).
   static async render(F, times, fps, path) {
     const rate = 48000, len = Math.ceil(((times.length + 1) / fps) * rate);
     const C = new OfflineAudioContext(2, len, rate);
     const V = FV.Sound.graph(C, C.destination);
     for (let i = 0; i < times.length; i++) {
-      FV.Sound.drive(V, F, times[i], i ? times[i - 1] : times[i] - 1 / fps, true, i / fps, 1 / fps, path);
+      FV.Sound.drive(V, F, times[i], i ? times[i - 1] : times[i] - 1 / fps, true, i / fps, 1 / fps, Array.isArray(path) ? path[i] : path);
     }
     return C.startRendering();
   }

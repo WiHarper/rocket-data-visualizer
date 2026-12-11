@@ -44,7 +44,8 @@ FV.LoadUI = class {
     if (!files.length) return;
     try {
       this.err.textContent = "Reading";
-      const { tables, meta } = await FV.Import.readFiles(files);
+      const big = files.reduce((s, f) => s + f.size, 0) > 20e6;
+      const { tables, meta } = await FV.Import.readFiles(files, big ? (p) => (this.err.textContent = `Reading ${Math.round(p * 100)}%`) : null);
       this.cfg = FV.Import.guess(tables, meta);
       this.err.textContent = "";
       this.render();
@@ -87,6 +88,7 @@ FV.LoadUI = class {
       <span class="hint">Auto picks the axis that carried the boost. With one accelerometer column, put it under z.</span></td></tr>`;
     h += `<tr><td>Gyro</td><td>x <select id="m_g0">${colOpts(fc(c.gyro, 0))}</select> y <select id="m_g1">${colOpts(fc(c.gyro, 1))}</select> z <select id="m_g2">${colOpts(fc(c.gyro, 2))}</select>
       <select id="m_gu">${opts(I.GYRO_UNITS, c.gyro?.unit || "deg/s")}</select></td></tr>`;
+    h += `<tr><td>Fin tab angle</td><td><select id="m_tab">${colOpts(c.tab ? c.tab.file + ":" + c.tab.col : "")}</select> <select id="m_tabu"><option value="deg"${c.tab?.unit !== "rad" ? " selected" : ""}>degrees</option><option value="rad"${c.tab?.unit === "rad" ? " selected" : ""}>radians</option></select> <span class="hint">optional: commanded roll-control angle</span></td></tr>`;
     h += `<tr><td>Flight state</td><td><select id="m_state">${colOpts(c.state ? c.state.file + ":" + c.state.col : "")}</select> <span class="hint">optional</span></td></tr>`;
     h += `<tr><td>Events</td><td><select id="m_ev">${colOpts(c.events ? c.events.file + ":" + c.events.col : "")}</select> <span class="hint">optional, a column of names</span></td></tr>`;
     h += `</table>`;
@@ -112,6 +114,7 @@ FV.LoadUI = class {
     rows.push(["Altitude", c.alt ? `${col(c.alt.file, c.alt.col)} (${c.alt.kind === "pressure" ? "pressure, " : ""}${c.alt.unit})` : "<b>not found</b>, pick it under Adjust columns"]);
     rows.push(["Acceleration", c.acc ? `${c.acc.cols.filter((j) => j != null).map((j) => col(c.acc.file, j)).join(", ")} (${c.acc.unit})` : "none, worked out from altitude"]);
     rows.push(["Gyro", c.gyro ? `${c.gyro.cols.map((j) => col(c.gyro.file, j)).join(", ")} (${c.gyro.unit})` : "none"]);
+    if (c.tab) rows.push(["Fin tab angle", `${col(c.tab.file, c.tab.col)} (${c.tab.unit === "rad" ? "radians" : "degrees"})`]);
     if (c.state || c.events) rows.push(["Flight log", [c.state && "states", c.events && "events"].filter(Boolean).join(" and ")]);
     this.found.innerHTML = `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>`;
     this.found.hidden = false;
@@ -141,6 +144,8 @@ FV.LoadUI = class {
     c.gyro = triple("m_g", "m_gu", "Gyro");
     if (c.gyro && !c.acc) throw new Error("Gyro needs an accelerometer too (for the starting attitude).");
     c.axis = $("m_axis").value;
+    const tb = fj("m_tab");
+    c.tab = tb ? { file: tb[0], col: tb[1], unit: $("m_tabu").value } : null;
     const s = fj("m_state"), e = fj("m_ev");
     c.state = s ? { file: s[0], col: s[1] } : null;
     c.events = e ? { file: e[0], col: e[1] } : null;

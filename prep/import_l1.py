@@ -6,7 +6,7 @@
 - Drops the 1567.78 m baro glitch on the first row after each reset.
 - IMU: body z (nose) = old Accel_Y; body x = Accel_Z, body y = Accel_X (right-handed). No gyro.
 - GPS columns are ignored on purpose.
-- If replay.exe (the TinyFC flight-logic PC test) is given or found, it is run on the log and its
+- If replay.exe (the flight-logic PC test) is given or found, it is run on the log and its
   nominal trace becomes status.csv (state + smoothed AGL) and events.csv (what the flight logic decided).
 """
 import argparse
@@ -121,7 +121,7 @@ META = {
         "Vertical speed: derived, a straight-line fit to baro AGL over +/-0.5 s (20 Hz, noisy under the drogue).",
         "Accel: rocket axis = old Accel_Y. Clipped at +/-39.18 m/s2 (4 g) during the 1.6 s boost.",
         "About one sample per second is missing (the logger stalled on its 1 Hz GPS read): ~19 Hz effective.",
-        "Flight-logic states and events: TinyFC flight logic replayed on this log on the PC (replay.exe). Pyro: would have fired, nothing was connected.",
+        "Flight-logic states and events: the flight logic replayed on this log on the PC (replay.exe). Pyro: would have fired, nothing was connected.",
         "No gyro: attitude unknown, rocket drawn upright. GPS deliberately not used.",
     ],
     "expected": {

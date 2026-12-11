@@ -46,6 +46,9 @@ const EVENT_MARKS = [
   { ev: "landing", label: "Landing", c: "#b38cff" },
 ];
 
+// The airframe a flight shows by default: its own, else the tab rocket when the log has tab commands.
+FV.defaultRocket = (F) => F.rocket_model || (F.tab ? "tabs" : "classic");
+
 class App {
   constructor() {
     const $ = (id) => document.getElementById(id);
@@ -56,7 +59,7 @@ class App {
       xview: $("xview"), xq: $("xq"), xres: $("xres"), xspp: $("xspp"), xspprow: $("xspprow"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
       modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mcancel: $("mcancel"),
       quality: $("quality"), qinfo: $("qinfo"), blink: $("blink"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
-      xmp4: $("xmp4"),
+      xmp4: $("xmp4"), rocket: $("rocket"), evtab: $("evtab"), rstats: $("rstats"), rhint: $("rhint"), broll: $("broll"),
     };
     this.el.speed = new FV.Seg(this.el.speed);
     for (const k of ["xq", "xres", "xfps", "xspp"]) this.el[k] = new FV.Seg(this.el[k]);
@@ -95,6 +98,8 @@ class App {
       return this.fail("No flights found. Run build_all.bat (see README).");
     }
     const want = new URLSearchParams(location.search).get("flight");
+    const rk = new URLSearchParams(location.search).get("rocket");
+    this.urlRocket = ["classic", "delta", "tabs"].includes(rk) ? rk : null;
     // One built-in flight (synthetic); ?flight= can pick another bundle if one is added.
     this.curId = want && list.includes(want) ? want : list.includes("synthetic") ? "synthetic" : list[0];
     this.loader = new FV.LoadUI(this);
@@ -111,15 +116,29 @@ class App {
     requestAnimationFrame((ts) => this.loop(ts));
   }
 
+  // Event times set by hand, per flight (built-in id, or an upload's title), on this computer. A saved
+  // flight can carry its own (ev_override in its bundle); these win over them.
+  evKey(id = this.curId, raw = this.raw) { return "fv.ev." + (id === "upload" ? "upload:" + (raw?.title || "") : id); }
+  overrides(id, raw) {
+    let o = {};
+    try { o = JSON.parse(localStorage.getItem(this.evKey(id, raw)) || "{}"); } catch (e) { /* storage blocked */ }
+    return { ...(raw?.ev_override || {}), ...o };
+  }
+  prepared(id, raw) {
+    const ov = this.overrides(id, raw), key = id + "|" + JSON.stringify(ov);
+    if (!this.cache[key]) this.cache[key] = FV.prepare(raw, ov);
+    return this.cache[key];
+  }
+
   loadFlight(id) {
     this.curId = id;
     const go = () => {
-      this.cache[id] = this.cache[id] || FV.prepare(window.FLIGHTS[id]);
-      this.setFlight(this.cache[id]);
+      this.raw = window.FLIGHTS[id];
+      this.setFlight(this.prepared(id, this.raw));
       if (!this.urlDone) { this.urlDone = true; this.applyUrl(); }
       this.firstShown();
     };
-    if (this.cache[id] || (window.FLIGHTS && window.FLIGHTS[id])) return go();
+    if (window.FLIGHTS && window.FLIGHTS[id]) return go();
     this.el.ltext.textContent = "Loading flight";
     const s = document.createElement("script");
     s.src = "flights/" + id + ".js";
@@ -130,10 +149,83 @@ class App {
 
   // A flight built from the user's files (Load data).
   showUpload(raw) {
-    const F = FV.prepare(raw);
-    this.cache.upload = F;
+    for (const k in this.cache) if (k.startsWith("upload|")) delete this.cache[k];
     this.curId = "upload";
-    this.setFlight(F);
+    this.raw = raw;
+    this.setFlight(this.prepared("upload", raw));
+  }
+
+  // New hand-set event times (from the Events panel): rebuild the flight, keep the moment and view.
+  setOverride(k, v) {
+    const key = this.evKey(), ov = this.overrides(this.curId, { title: this.raw.title });
+    // Stored on the detected timeline: a typed time is on the current one, which a hand-set launch moved.
+    const shift = this.F.shift || 0;
+    if (v == null) delete ov[k];
+    else ov[k] = v + shift;
+    try {
+      const base = this.raw.ev_override || {}, own = {};
+      for (const j in ov) if (ov[j] !== base[j]) own[j] = ov[j];
+      if (v == null && base[k] != null) own[k] = null; // reset a saved flight's own time: back to detected
+      if (Object.keys(own).length) localStorage.setItem(key, JSON.stringify(own)); else localStorage.removeItem(key);
+    } catch (e) { /* storage blocked */ }
+    const t = this.tl.t + shift; // on the detected timeline
+    this.setFlight(this.prepared(this.curId, this.raw), true);
+    this.seek(t - (this.F.shift || 0));
+    this.charts.applyWindow(this.tl.t, true);
+  }
+  resetOverrides() {
+    try { localStorage.setItem(this.evKey(), JSON.stringify(Object.fromEntries(Object.keys(this.raw.ev_override || {}).map((k) => [k, null])))); } catch (e) { /* storage blocked */ }
+    try { if (!this.raw.ev_override) localStorage.removeItem(this.evKey()); } catch (e) { /* storage blocked */ }
+    this.setFlight(this.prepared(this.curId, this.raw), true);
+  }
+
+  // The Events panel: one row per event, the detected time and a box for your own.
+  buildEvents() {
+    const F = this.F, box = this.el.evtab, ov = F.overridden || [];
+    const rows = [["launch", "Launch"], ["burnout", "Burnout"], ["apogee", "Apogee"], ["eject", "Ejection"], ["shock", "Chute open"], ["landing", "Landing"]];
+    const cur = { ...F.ev, eject: F.ev.sep, shock: F.ev.shock };
+    box.innerHTML = "<tr><td></td><td class='auto'>detected</td><td class='auto'>in use</td><td></td></tr>";
+    for (const [k, label] of rows) {
+      const auto = F.evAuto[k], tr = document.createElement("tr");
+      const fmt = (v) => (v == null ? "none" : v.toFixed(3));
+      tr.innerHTML = `<td>${label}</td><td class="auto">${fmt(auto)}</td><td><input type="number" step="0.001"></td><td><button title="Back to the detected time">&times;</button></td>`;
+      const inp = tr.querySelector("input"), b = tr.querySelector("button");
+      inp.value = cur[k] != null ? cur[k].toFixed(3) : "";
+      inp.classList.toggle("set", ov.includes(k));
+      b.disabled = !ov.includes(k);
+      inp.onchange = () => { const v = inp.value.trim() === "" ? null : +inp.value; if (v == null || Number.isFinite(v)) this.setOverride(k, v); };
+      b.onclick = () => this.setOverride(k, null);
+      box.appendChild(tr);
+    }
+  }
+
+  // The Roll panel: how the roll went, from the gyro (and the commanded fin tab angle, if logged).
+  buildRoll() {
+    const F = this.F, el = this.el;
+    el.broll.hidden = !F.has_gyro;
+    if (!F.has_gyro) return;
+    const imu = F.imu, e = F.ev, burn = e.burnout ?? 1.6, apo = e.apogee;
+    const span = (a, b, fn) => { let n = 0, s = 0, m = 0; for (let i = 0; i < imu.t.length; i++) if (imu.t[i] >= a && imu.t[i] <= b) { const v = fn(i); s += Math.abs(v); m = Math.max(m, Math.abs(v)); n++; } return { mean: n ? s / n : NaN, max: m }; };
+    const rate = (i) => imu.spin[i];
+    const boost = span(0, burn, rate), coast = span(burn, apo, rate), fl = span(0, e.sep ?? apo, rate);
+    const roll = (t) => FV.interp(imu.t, imu.roll, t);
+    const f = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d) : "–");
+    const rows = [
+      ["Peak roll rate, launch to ejection", f(fl.max) + " °/s"],
+      ["Mean |roll rate|, boost", f(boost.mean) + " °/s"],
+      ["Mean |roll rate|, coast", f(coast.mean) + " °/s"],
+      ["Roll angle at burnout", f(roll(burn)) + "°"],
+      ["Roll angle at apogee", f(roll(apo)) + "°"],
+      ["Turns, launch to apogee", f(roll(apo) / 360, 2)],
+    ];
+    if (F.tab) {
+      let m = 0, s = 0, n = 0;
+      for (let i = 0; i < F.tab.t.length; i++) if (F.tab.t[i] >= 0 && F.tab.t[i] <= apo) { m = Math.max(m, Math.abs(F.tab.deg[i])); s += Math.abs(F.tab.deg[i]); n++; }
+      rows.push(["Peak tab command, to apogee", f(m, 1) + "°"], ["Mean |tab command|, to apogee", f(n ? s / n : NaN, 1) + "°"]);
+    }
+    el.rstats.innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+    el.rhint.textContent = (F.tab ? "The roll chart shows roll rate and the commanded tab angle. " : "The roll chart shows roll rate and roll angle. A log with a fin tab angle column (degrees) adds the commanded angle. ")
+      + "Roll angle is integrated from the gyro, zero at launch.";
   }
 
   // Once: when the first flight is up and the scenery photos are decoded, measure the GPU (Auto
@@ -204,6 +296,7 @@ class App {
     if (this.curId !== "synthetic") p.set("flight", this.curId);
     p.set("t", this.tl.t.toFixed(3));
     if (el.cam.value !== "chase") p.set("cam", el.cam.value);
+    if (this.rocketPick !== FV.defaultRocket(this.F)) p.set("rocket", this.rocketPick);
     if (el.light.value !== "golden") p.set("light", el.light.value);
     if (el.speed.value !== "1") p.set("speed", el.speed.value);
     if (el.auto.checked) p.set("auto", "1");
@@ -219,24 +312,28 @@ class App {
     setTimeout(() => (b.textContent = "Copy link"), 1500);
   }
 
-  setFlight(F) {
+  setFlight(F, keep) {
     this.F = F;
     this.pause();
-    this.tl.t = -1.0;
+    if (!keep) { this.tl.t = -1.0; this.charts.win = "full"; }
     this.tl.reset(F);
-    this.charts.win = "full";
+    if (!keep) this.rocketPick = this.urlRocket || FV.defaultRocket(F);
+    this.el.rocket.value = this.rocketPick;
+    this.scene.model = this.rocketPick;
     this.scene.setFlight(F);
     this.charts.setFlight(F);
     this.el.scrub.min = F.tMin;
     this.el.scrub.max = F.tMax;
     const up = this.curId === "upload";
-    // The page is called Burnout; once someone loads their own log, its name takes the title's place.
-    this.flightName = up ? F.title : "Burnout";
-    document.title = up ? F.title + " | Burnout" : "Burnout";
+    // Burnout is the program (the wordmark in the header); the flight's own name sits beside it.
+    this.flightName = F.title;
+    document.title = this.curId === "synthetic" ? "Burnout" : F.title + " | Burnout";
     this.el.fnotes.replaceChildren(...[F.subtitle, ...(F.notes || []), F.rocket_note].filter(Boolean).map((n) => Object.assign(document.createElement("li"), { textContent: n })));
     this.el.flight.textContent = this.flightName;
     this.el.blink.disabled = up;
     this.el.blink.title = up ? "Your own data isn't uploaded, so it can't be linked" : "Copy a link to this moment";
+    this.buildEvents();
+    this.buildRoll();
     this.layout();
     this.updateExportInfo();
   }
@@ -250,7 +347,7 @@ class App {
     if (p.has("auto")) { el.auto.checked = p.get("auto") !== "0"; this.tl.auto = el.auto.checked; }
     if (p.has("chase")) el.chase.value = p.get("chase");
     if (p.has("light")) { el.light.value = p.get("light"); el.light.onchange(); }
-    if (p.has("cam")) { el.cam.value = p.get("cam") === "ground" ? "ground" : "chase"; el.cam.onchange(); }
+    if (p.has("cam")) { el.cam.value = ["ground", "onboard"].includes(p.get("cam")) ? p.get("cam") : "chase"; el.cam.onchange(); }
     const w = p.get("win");
     if (w) {
       if (w.includes(",")) this.setChartWindow(w.split(",").map(Number));
@@ -394,14 +491,15 @@ class App {
     el.mtext.textContent = "Rendering";
     el.mbar.style.width = "0%";
     // One file per selected shot, one after another.
-    const views = el.xview.values.map((k) => FV.EXPORT_VIEWS[k]);
+    const views = kind === "reel" ? [FV.EXPORT_VIEWS.reel] : el.xview.values.map((k) => FV.EXPORT_VIEWS[k]);
     let shot = "";
-    const progress = (f, txt) => { el.mbar.style.width = (f * 100).toFixed(1) + "%"; el.mtext.textContent = `Rendering ${kind.toUpperCase()}${shot}: ${txt}`; };
+    const progress = (f, txt) => { el.mbar.style.width = (f * 100).toFixed(1) + "%"; el.mtext.textContent = `Rendering ${kind === "reel" ? "highlight reel" : kind.toUpperCase()}${shot}: ${txt}`; };
     try {
       const o = this.cineOpts();
       for (let i = 0; i < views.length && !ex.cancel; i++) {
         const v = views[i];
         shot = views.length > 1 ? ` (${v.label}, ${i + 1} of ${views.length})` : "";
+        if (kind === "reel") { await ex.mp4(null, +el.xfps.value, progress, o, v, ex.reelPlan(+el.xfps.value)); break; }
         if (kind === "png") await ex.png(o, progress, v);
         else await ex.mp4(el.xrange.value, +el.xfps.value, progress, o, v);
       }
@@ -476,7 +574,11 @@ class App {
     el.scrub.oninput = () => this.seek(+el.scrub.value);
     el.bfull.onclick = () => this.toggleFullscreen();
     // Sound starts on the first click or key press (browsers block audio before one).
-    const soundLabel = () => (el.bsound.textContent = this.sound.on ? "Sound on" : "Sound off");
+    const soundLabel = () => {
+      el.bsound.classList.toggle("muted", !this.sound.on);
+      el.bsound.title = this.sound.on ? "Mute (M)" : "Unmute (M)";
+      el.bsound.setAttribute("aria-label", this.sound.on ? "Mute" : "Unmute");
+    };
     soundLabel();
     el.bsound.onclick = () => { this.sound.setOn(!this.sound.on); soundLabel(); };
     for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => this.sound.start(), true);
@@ -501,6 +603,8 @@ class App {
     el.auto.onchange = () => { this.tl.auto = el.auto.checked; this.updateExportInfo(); };
     el.cam.onchange = () => { this.scene.setMode(el.cam.value, true); el.chase.disabled = el.cam.value !== "chase"; };
     el.light.onchange = () => this.scene.applyPreset(el.light.value);
+    el.rocket.onchange = () => { this.rocketPick = el.rocket.value; this.scene.model = this.rocketPick; this.scene.setFlight(this.F); this.layout(); };
+    document.getElementById("evreset").onclick = () => this.resetOverrides();
     el.xrange.onchange = el.xfps.onchange = () => this.updateExportInfo();
     const xq = () => {
       const cine = el.xq.value === "cine";
@@ -529,6 +633,7 @@ class App {
     for (const b of document.querySelectorAll("[data-ev]")) b.onclick = () => this.seek(this.jumpTime(b.dataset.ev));
     document.getElementById("xpng").onclick = () => this.runExport("png");
     document.getElementById("xmp4").onclick = () => this.runExport("mp4");
+    document.getElementById("xreel").onclick = () => this.runExport("reel");
     el.mcancel.onclick = () => (this.exporter.cancel = true);
     el.blink.onclick = () => this.copyLink();
     el.quality.onchange = () => {
@@ -540,7 +645,7 @@ class App {
       else this.setQ(FV.QUALITY_PRESETS[this.qPref]);
     };
     // Export runs from its panel: close the panel first so it isn't in the way.
-    for (const id of ["xpng", "xmp4"]) document.getElementById(id).addEventListener("click", () => document.getElementById("pexp").hidePopover(), true);
+    for (const id of ["xpng", "xmp4", "xreel"]) document.getElementById(id).addEventListener("click", () => document.getElementById("pexp").hidePopover(), true);
     window.addEventListener("resize", () => {
       if (this.exporting) return;
       this.layout();
@@ -560,7 +665,7 @@ class App {
       else if (e.key === "f" || e.key === "F") this.toggleFullscreen();
       else if (e.key === "m" || e.key === "M") el.bsound.click();
       else if (e.key === "t" || e.key === "T") this.setThemePref(FV.T.name === "dark" ? "light" : "dark");
-      else if (e.key === "c" || e.key === "C") { el.cam.value = el.cam.value === "chase" ? "ground" : "chase"; el.cam.onchange(); }
+      else if (e.key === "c" || e.key === "C") { el.cam.value = { chase: "ground", ground: "onboard", onboard: "chase" }[el.cam.value]; el.cam.onchange(); }
       else if (e.key === "?") document.getElementById("phelp").togglePopover();
     });
   }

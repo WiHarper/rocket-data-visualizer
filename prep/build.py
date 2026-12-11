@@ -176,7 +176,7 @@ def build(folder):
     if t_launch is None:
         raise SystemExit(f"{folder}: no launch found in accel or events")
 
-    # Ground: mean baro over the last few seconds before launch (TinyFC keeps 2 s of pad data).
+    # Ground: mean baro over the last few seconds before launch (the flight computer keeps 2 s of pad data).
     if "ground_alt_m" in meta:
         ground = float(meta["ground_alt_m"])
     else:

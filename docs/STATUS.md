@@ -12,7 +12,7 @@ Nothing in the repo is committed yet (only the initial commit exists).
 - Flame, smoke, nose separation, chute, wind and shimmer are **decoration timed from measured
   events** (burnout, ejection shock, landing). The README says so.
 - Offline single page: classic `<script>` tags, works from `file://`, no build step.
-- Use KiCad's Python (`C:\Program Files\KiCad\10.0\bin\python.exe`) for scripts. The TinyFC
+- Use KiCad's Python (`C:\Program Files\KiCad\10.0\bin\python.exe`) for scripts. The flight computer's
   KiCad project folder is read-only.
 
 ## How the 3D view works (map of the code)
@@ -71,11 +71,11 @@ unknown). Result on 2026-12-09: 67.0 m estimated against 70.6 m true at ejection
 
 ## Ideas not done yet
 
-1. **Data overlay for full-frame views:** thin altitude and acceleration graphs along the bottom
-   edge, so the 3D video also shows what TinyFC measured. (Recommended next.)
-2. **Highlight-reel camera:** cut chase → tripod → chase at flight events in one export.
+1. **Data overlay for full-frame views:** thin altitude, speed and roll-rate graphs along the bottom
+   edge, so the 3D video also shows what was measured. (Recommended next.)
+2. **Flight comparison:** a second flight drawn faintly on every chart, lined up at launch.
 3. **Scale cues:** a person at the pad with the launch controller.
-4. **Shareable web version:** host the page with the synthetic flight; move the embedded textures
-   out to image files for faster loading.
-5. **Sound in the MP4:** motor roar following thrust, ejection pop, wind (WebAudio offline render).
-6. **Second rocket model** for the real airframe.
+4. **Sensor-health strip:** gaps, clipped samples and gyro saturation marked on the timeline.
+5. **Prep script parity:** `prep/build.py` lacks the importer's p/q/r gyro names, separate ejection and
+   chute opening, touchdown-jolt landing, fin tab column and 5 s trim. (`tools/save_flight.js` uses
+   the browser importer, so saved flights don't need it.)
