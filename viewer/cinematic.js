@@ -57,10 +57,20 @@ FV.Cinematic = class {
     // Soft shadows (cinematic scenery): every 4th sample, move the sun to another point on a disc
     // 0.6 deg across (a little wider than the real sun's 0.53) and redraw its shadow map. The average
     // over the frame then has penumbras that widen with distance from the caster, as real ones do.
-    if (sc.cineOn && (k - 1) % 4 === 0) {
+    if (sc.cineOn) {
       const d = sc.env.sunDir, [du, dv] = disc(halton(k, 5), halton(k, 7)), a = 0.0052;
       const u = new THREE.Vector3(0, 1, 0).cross(d).normalize(), v = d.clone().cross(u);
       sc.sun.position.copy(d).addScaledVector(u, du * a).addScaledVector(v, dv * a).normalize().multiplyScalar(260);
+      // Sky light: a direction spread evenly over the sky (above 5 degrees), at twice the sky's
+      // light on level ground x 0.7, which averages to 0.7 of the sky light on any surface, minus
+      // whatever blocks that part of the sky.
+      const y = 0.09 + 0.91 * halton(k, 17), ph = 2 * Math.PI * halton(k, 19), s = Math.sqrt(1 - y * y);
+      const L = sc.skyLight, c = sc.controls.target;
+      L.target.position.set(c.x, Math.max(0, c.y - 20), c.z);
+      L.target.updateMatrixWorld();
+      L.position.set(s * Math.cos(ph), y, s * Math.sin(ph)).multiplyScalar(260).add(L.target.position);
+      L.intensity = 2 * 0.91 * 0.7 * sc.env.skyIrr; // uniform over the 91% of the sky above 5 degrees
+      if (sc.smokeDepth) sc.smokeDepth.uSeed.value = k; // a new pattern for the smoke's shadow
       r.shadowMap.needsUpdate = true;
     }
     const ts = Math.max(F.tMin, Math.min(F.tMax, t + shutter * ((k - 1 + halton(k, 7)) / n - 0.5)));

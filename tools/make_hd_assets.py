@@ -5,6 +5,9 @@ data: URLs (the viewer runs from file://, where WebGL can't read image files). T
 only when a cinematic export starts, so the first page load is unchanged. Each file stays under
 Cloudflare Pages' 25 MiB limit.
 
+Height maps (*_disp_4k.jpg, for the 3D ground) go in their own file, vendor/hd/disp.js:
+python tools/make_hd_assets.py --disp <folder with the downloaded *_disp_4k.jpg files>
+
 Usage: python tools/make_hd_assets.py <folder with the downloaded *_4k.jpg files>
 """
 import base64
@@ -28,7 +31,27 @@ TEXTURES = {
 LIMIT = 25 * 1024 * 1024
 
 
+def disp(src):
+    out = {}
+    for name, (pid, _) in TEXTURES.items():
+        f = src / f"{pid}_disp_4k.jpg"
+        with open(f, "rb") as fh:
+            if fh.read(3) != b"\xff\xd8\xff":
+                raise SystemExit(f"{f.name}: not a JPEG")
+        img = Image.open(f).convert("L").resize((2048, 2048), Image.LANCZOS)
+        b = io.BytesIO()
+        img.save(b, "JPEG", quality=92, optimize=True)
+        out[f"{name}_disp"] = "data:image/jpeg;base64," + base64.b64encode(b.getvalue()).decode()
+        print(f"{name}_disp 2048px {len(b.getvalue()) / 1e6:6.2f} MB")
+    p = OUT / "disp.js"
+    p.write_text("/* Poly Haven height maps (CC0 1.0, https://polyhaven.com/license), packed by tools/make_hd_assets.py --disp. */\n"
+                 "(window.FV_ASSETS_HD = window.FV_ASSETS_HD || {}), Object.assign(window.FV_ASSETS_HD, " + json.dumps(out) + ");\n", encoding="utf-8")
+    print(f"-> {p.relative_to(ROOT)} {p.stat().st_size / 1e6:.1f} MB")
+
+
 def main():
+    if sys.argv[1] == "--disp":
+        return disp(Path(sys.argv[2]))
     src = Path(sys.argv[1])
     OUT.mkdir(parents=True, exist_ok=True)
     total = 0

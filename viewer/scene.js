@@ -5,6 +5,33 @@
 // events (burnout, ejection shock, landing); they never move the rocket.
 "use strict";
 
+// Cloud shadows (cinematic): materials with FV_CLOUDS defined dim the sun (directional light 0) by a
+// cloud layer 1.8 km up, projected along the sun and drifting with the wind. Patched into three's
+// shared shader chunks once; it only compiles in where the define is set (FV.Scene.setCinematicScene).
+FV.CLOUD_U = { fvCloudTex: { value: null }, fvCloud: { value: new THREE.Vector4(0, 0, 0.3, 0.72) }, fvSunDir: { value: new THREE.Vector3(0, 1, 0) } };
+(() => {
+  const C = THREE.ShaderChunk, on = "#if defined( FV_CLOUDS ) && defined( USE_SHADOWMAP )";
+  C.shadowmap_pars_vertex += `\n${on}\nvarying vec3 vFvCW;\n#endif\n`;
+  C.worldpos_vertex += `\n${on}\nvFvCW = worldPosition.xyz;\n#endif\n`;
+  C.shadowmap_pars_fragment += `\n${on}
+varying vec3 vFvCW; uniform vec4 fvCloud; uniform vec3 fvSunDir;
+// The ground shader already uses 15 of the 16 texture units: it points this at its own noise texture.
+#ifndef FV_CLOUD_SAMPLER
+uniform sampler2D fvCloudTex;
+#define FV_CLOUD_SAMPLER fvCloudTex
+#endif
+float fvCloudShade(vec3 w) {
+  vec2 q = w.xz + fvSunDir.xz / max(fvSunDir.y, 0.12) * (1800.0 - w.y) + fvCloud.xy;
+  float n = texture2D(FV_CLOUD_SAMPLER, q / 2600.0).r * 0.6 + texture2D(FV_CLOUD_SAMPLER, q / 900.0 + 0.31).r * 0.3 + texture2D(FV_CLOUD_SAMPLER, q / 260.0 + 0.67).r * 0.1;
+  // n has median ~0.48, 70th percentile 0.54, 90th 0.61: z = 0.3 gives roughly a quarter cover.
+  return 1.0 - fvCloud.w * smoothstep(0.575 - fvCloud.z * 0.12, 0.605 - fvCloud.z * 0.12, n);
+}
+#endif\n`;
+  const k = "getDirectionalLightInfo( directionalLight, directLight );";
+  if (!C.lights_fragment_begin.includes(k)) console.warn("cloud shadows: three's light loop changed");
+  C.lights_fragment_begin = C.lights_fragment_begin.replace(k, `${k}\n\t\t${on}\n\t\tif ( UNROLLED_LOOP_INDEX == 0 ) directLight.color *= fvCloudShade( vFvCW );\n\t\t#endif`);
+})();
+
 // GLSL helpers for custom shaders (logarithmic depth, see the renderer setup).
 const LOGD_V = "#include <common>\n#include <logdepthbuf_pars_vertex>\n";
 const LOGD_F = "#include <logdepthbuf_pars_fragment>\n";
@@ -28,7 +55,9 @@ FV.Scene = class {
     this.canvas = canvas;
     // Logarithmic depth: the view spans 1 cm (rocket up close) to ~10 km (mountains). A normal depth
     // buffer can't resolve a bush in front of the ground at that range, and objects blink out.
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true, powerPreference: "high-performance" }));
+    // No canvas MSAA: everything is drawn through the composer's 4x MSAA target, and the canvas only
+    // receives full-screen passes.
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true, logarithmicDepthBuffer: true, powerPreference: "high-performance" }));
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.NeutralToneMapping;
     r.toneMappingExposure = 1.0;
@@ -58,6 +87,19 @@ FV.Scene = class {
     sun.shadow.normalBias = 0.012;
     sun.shadow.radius = 3;
     this.scene.add(sun, sun.target);
+    // Cinematic sky light: each sample moves it to another direction in the sky (FV.Cinematic), with
+    // its own shadow map, so the average is sky light that real objects block (soft shading under
+    // and around everything). The image-based sky light is turned down by as much.
+    const sky = (this.skyLight = new THREE.DirectionalLight(0xffffff, 0));
+    sky.shadow.mapSize.set(4096, 4096);
+    Object.assign(sky.shadow.camera, { left: -60, right: 60, top: 60, bottom: -60, near: 1, far: 520 });
+    sky.shadow.bias = -0.0004; sky.shadow.normalBias = 0.02; sky.shadow.radius = 4;
+    sky.visible = false;
+    this.scene.add(sky, sky.target);
+    // Light bounced off the ground, which the image-based light carried before it was turned down.
+    this.bounce = new THREE.HemisphereLight(0x000000, 0x000000, 1);
+    this.bounce.visible = false;
+    this.scene.add(this.bounce);
     // Motor glow on the ground and the rocket while burning.
     this.glow = new THREE.PointLight(0xff9a40, 0, 25, 2);
     this.scene.add(this.glow);
@@ -195,6 +237,7 @@ FV.Scene = class {
   setFlight(F) {
     this.F = F;
     this.world.clear();
+    this.PAD = 0.3; // launch pad height (m): the blast plate the rocket sits on
     this.rocketDims = F.rocket;
     this.apo = Math.max(30, F.stats.apogee_agl_m);
     const e = F.ev;
@@ -380,54 +423,115 @@ FV.Scene = class {
     this.buildPad(R);
   }
 
-  // Launch pad: a 3 mm launch rod along the rocket axis at T-0 through a clamp, a sooty square blast
-  // deflector on three splayed legs, and igniter clip leads running off to the launch controller.
+  // Launch pad: a round steel blast deflector, PAD m up, sitting on the hub where three splayed legs
+  // meet; a 3 mm launch rod along the rocket axis at T-0 in a clamp on the plate; igniter leads from
+  // two clips by the nozzle, across the plate, over its edge and along the ground to the controller.
+  // The rocket sits on the plate (see pose: drawn PAD higher until it is 2 m up).
   buildPad(R) {
-    const mm = 0.001, pad = new THREE.Group(), up = new THREE.Vector3(0, 1, 0);
+    const mm = 0.001, pad = new THREE.Group(), up = new THREE.Vector3(0, 1, 0), PH = this.PAD, PR = 0.13, PT = 0.005;
     const ax = this.bodyAxis(FV.sample(this.F, -0.05).q);
-    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, metalness: 0.75, roughness: 0.3 });
-    const black = new THREE.MeshStandardMaterial({ color: 0x1d1f22, roughness: 0.55, metalness: 0.2 });
+    const aniso = this.renderer.capabilities.getMaxAnisotropy();
+    const steel = new THREE.MeshStandardMaterial({ color: 0xa3abb5, metalness: 0.7, roughness: 0.58 });
+    const black = new THREE.MeshStandardMaterial({ color: 0x26292d, roughness: 0.45, metalness: 0.4 });
+    const rubber = new THREE.MeshStandardMaterial({ color: 0x151617, roughness: 0.9 });
     const mesh = (geo, mat, p, q) => { const m = new THREE.Mesh(geo, mat); if (p) m.position.copy(p); if (q) m.quaternion.copy(q); pad.add(m); return m; };
     const along = (a, b, r, mat, seg = 10) => {
       const d = b.clone().sub(a);
       return mesh(new THREE.CylinderGeometry(r, r, d.length(), seg), mat, a.clone().add(b).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(up, d.normalize()));
     };
-    // Rod, offset from the body by the launch lug, standing in a clamp collar on the deflector.
-    const foot = new THREE.Vector3(R + 3.5 * mm, 0.004, 0);
-    along(foot, foot.clone().addScaledVector(ax, 0.9), 1.5 * mm, steel, 8);
-    along(foot.clone().addScaledVector(ax, -0.004), foot.clone().addScaledVector(ax, 0.03), 7 * mm, black, 16);
-    // Blast deflector: a 20 cm steel plate, sooty in the middle, on a hub and three legs.
-    const c = document.createElement("canvas"); c.width = c.height = 256;
-    const x = c.getContext("2d");
-    x.fillStyle = "#8d939a"; x.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 400; i++) { x.fillStyle = `rgba(${60 + (i % 40)},${55 + (i % 30)},50,0.05)`; x.fillRect(Math.random() * 256, Math.random() * 256, 2 + Math.random() * 10, 1 + Math.random() * 3); }
-    const g = x.createRadialGradient(128, 128, 4, 128, 128, 120);
-    g.addColorStop(0, "rgba(18,16,14,0.95)"); g.addColorStop(0.35, "rgba(30,26,22,0.7)"); g.addColorStop(1, "rgba(40,34,28,0)");
-    x.fillStyle = g; x.fillRect(0, 0, 256, 256);
-    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    const plateMat = new THREE.MeshStandardMaterial({ map: tex, metalness: 0.55, roughness: 0.6 });
-    mesh(new THREE.BoxGeometry(0.2, 0.004, 0.2), [steel, steel, plateMat, steel, steel, steel], new THREE.Vector3(0, 0.002, 0));
+    // Plate face: spun (circular-brushed) steel, a sooty blast mark with streaks fanning out, heat
+    // tint at its edge and scratches; the roughness map follows (soot is matte). Bolts are real geometry.
+    const N = 1024, c = document.createElement("canvas"), cr = document.createElement("canvas");
+    c.width = c.height = cr.width = cr.height = N;
+    const x = c.getContext("2d"), xr = cr.getContext("2d"), C0 = N / 2;
+    x.fillStyle = "#9aa2ab"; x.fillRect(0, 0, N, N);
+    xr.fillStyle = "rgb(0,175,0)"; xr.fillRect(0, 0, N, N);
+    for (let r = 4; r < C0; r += 1.3) {
+      const v = 140 + Math.floor(Math.random() * 40);
+      x.strokeStyle = `rgba(${v},${v + 6},${v + 14},0.35)`; x.lineWidth = 0.8;
+      x.beginPath(); x.arc(C0, C0, r, 0, 7); x.stroke();
+    }
+    for (let i = 0; i < 70; i++) { // scratches
+      const a = Math.random() * 6.28, r0 = Math.random() * C0 * 0.9, l = 20 + Math.random() * 90;
+      x.strokeStyle = `rgba(${Math.random() < 0.5 ? "230,235,240" : "60,62,66"},0.25)`; x.lineWidth = 0.7;
+      x.beginPath(); x.moveTo(C0 + Math.cos(a) * r0, C0 + Math.sin(a) * r0); x.lineTo(C0 + Math.cos(a) * r0 + Math.cos(a + 1.2) * l, C0 + Math.sin(a) * r0 + Math.sin(a + 1.2) * l); x.stroke();
+    }
+    const heat = x.createRadialGradient(C0, C0, C0 * 0.25, C0, C0, C0 * 0.75);
+    heat.addColorStop(0, "rgba(120,80,150,0.18)"); heat.addColorStop(0.5, "rgba(170,120,60,0.15)"); heat.addColorStop(1, "rgba(170,120,60,0)");
+    x.fillStyle = heat; x.fillRect(0, 0, N, N);
+    for (const [ctx, col] of [[x, "18,15,12"], [xr, "0,240,0"]]) {
+      const soot = ctx.createRadialGradient(C0, C0, 6, C0, C0, C0 * 0.55);
+      soot.addColorStop(0, `rgba(${col},0.97)`); soot.addColorStop(0.45, `rgba(${col},0.7)`); soot.addColorStop(1, `rgba(${col},0)`);
+      ctx.fillStyle = soot; ctx.fillRect(0, 0, N, N);
+      for (let i = 0; i < 160; i++) { // streaks fanning out from the blast
+        const a = Math.random() * 6.28, l = C0 * (0.35 + Math.random() * 0.45);
+        ctx.strokeStyle = `rgba(${col},${0.05 + Math.random() * 0.12})`; ctx.lineWidth = 2 + Math.random() * 6;
+        ctx.beginPath(); ctx.moveTo(C0, C0); ctx.lineTo(C0 + Math.cos(a) * l, C0 + Math.sin(a) * l); ctx.stroke();
+      }
+    }
+    const tex = (cv, srgb) => { const t = new THREE.CanvasTexture(cv); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = aniso; return t; };
+    const face = new THREE.MeshStandardMaterial({ map: tex(c, true), roughnessMap: tex(cr, false), roughness: 1, metalness: 0.65, color: 0xffffff });
+    // Plate: a disc with a rolled edge, on a hub.
+    mesh(new THREE.CylinderGeometry(PR, PR, PT, 96), [steel, face, steel], new THREE.Vector3(0, PH - PT / 2, 0));
+    mesh(new THREE.TorusGeometry(PR, PT * 0.6, 8, 96).rotateX(Math.PI / 2), steel, new THREE.Vector3(0, PH - PT / 2, 0));
+    for (let i = 0; i < 4; i++) { // bolts through the plate into the hub flange
+      const a = i * Math.PI / 2 + Math.PI / 4;
+      mesh(new THREE.CylinderGeometry(4 * mm, 4 * mm, 2.5 * mm, 6), steel, new THREE.Vector3(Math.cos(a) * PR * 0.82, PH + 1.2 * mm, -Math.sin(a) * PR * 0.82));
+    }
+    // Hub under the plate: a flange, a body with three leg sockets, and a thumbscrew.
+    const hubY = PH - PT - 0.025;
+    mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.006, 32), black, new THREE.Vector3(0, PH - PT - 0.003, 0));
+    mesh(new THREE.CylinderGeometry(0.028, 0.034, 0.045, 24), black, new THREE.Vector3(0, hubY, 0));
+    mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.03, 12).rotateZ(Math.PI / 2), black, new THREE.Vector3(0.045, hubY, 0));
+    mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.008, 6).rotateZ(Math.PI / 2), rubber, new THREE.Vector3(0.062, hubY, 0));
+    // Legs from the hub, splayed out to rubber feet; the wire leaves between two of them.
+    const legA = (i) => (i / 3) * Math.PI * 2 + 0.5;
     for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI * 2 + 0.5, out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-      along(out.clone().multiplyScalar(0.1).setY(0.004), out.clone().multiplyScalar(0.34).setY(0.004), 4 * mm, black, 8);
-      mesh(new THREE.CylinderGeometry(9 * mm, 10 * mm, 5 * mm, 12), black, out.clone().multiplyScalar(0.34).setY(0.0025));
+      const a = legA(i), out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      const top = out.clone().multiplyScalar(0.03).setY(hubY), end = out.clone().multiplyScalar(0.34).setY(0.012);
+      mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.03, 12), black, out.clone().multiplyScalar(0.035).setY(hubY - 0.004), new THREE.Quaternion().setFromUnitVectors(up, end.clone().sub(top).normalize()));
+      along(top, end, 6 * mm, black, 12);
+      mesh(new THREE.CylinderGeometry(10 * mm, 12 * mm, 12 * mm, 12), rubber, end.clone().setY(0.006));
     }
-    // Igniter leads: two clips at the nozzle, wires dropping to the ground and running ~6 m away to a
-    // small controller box. They stay behind after launch, as they do.
-    const away = new THREE.Vector3(-0.8, 0, 0.6).normalize();
-    const box = away.clone().multiplyScalar(6);
+    // Rod, offset from the body by the launch lug, standing in a clamp on the plate.
+    const foot = new THREE.Vector3(R + 3.5 * mm, PH, 0);
+    along(foot, foot.clone().addScaledVector(ax, 0.9), 1.5 * mm, steel, 8);
+    along(foot.clone().addScaledVector(ax, -0.002), foot.clone().addScaledVector(ax, 0.035), 7 * mm, black, 16);
+    mesh(new THREE.BoxGeometry(0.03, 0.012, 0.02), black, foot.clone().setY(PH + 0.006));
+    // Igniter leads (a twisted pair): clips just outside the motor, across the plate top, over the
+    // rim, down to the ground between two legs, then along the ground in a lazy curve to the box.
+    const wa = (legA(1) + legA(2)) / 2; // midway between two legs
+    const dir = (u) => { const a = wa + 0.3 * Math.sin(u * 1.3) + 0.1 * Math.sin(u * 4.1); return new THREE.Vector3(Math.cos(a), 0, Math.sin(a)); };
+    const out0 = new THREE.Vector3(Math.cos(wa), 0, Math.sin(wa));
+    const path = [];
+    let p = out0.clone().multiplyScalar(0.5);
+    for (let u = 0; u < 5; u += 0.08) { path.push(p.clone()); p = p.clone().addScaledVector(dir(u), 0.08); }
+    for (const [k, col] of [[-1, 0xc0262b], [1, 0x1c1d20]]) {
+      const side = new THREE.Vector3(-out0.z, 0, out0.x).multiplyScalar(0.004 * k);
+      const clip = out0.clone().multiplyScalar(R + 0.012).add(side).setY(PH + 0.012);
+      const pts = [clip, out0.clone().multiplyScalar(R + 0.03).add(side).setY(PH + 0.002)];
+      for (let i = 1; i <= 4; i++) pts.push(out0.clone().multiplyScalar(R + 0.03 + (PR - R - 0.03) * (i / 4)).add(side).setY(PH + 0.0012)); // on the plate
+      pts.push(out0.clone().multiplyScalar(PR + 0.006).add(side).setY(PH - 0.001));                                                         // over the rim
+      for (let i = 1; i <= 10; i++) {                                                                                                      // hanging down
+        const u = i / 10, q = out0.clone().multiplyScalar(PR + 0.006 + (0.5 - PR - 0.006) * u).add(side);
+        q.y = Math.max(this.env.H(q.x, q.z) + 0.0012, (PH - 0.001) * (1 - u) * (1 - u) - 0.02 * Math.sin(Math.PI * u));
+        pts.push(q);
+      }
+      for (let i = 1; i < path.length; i++) {
+        const q = path[i].clone(), d = dir(i * 0.08), sd = new THREE.Vector3(-d.z, 0, d.x);
+        q.addScaledVector(sd, 0.0016 * k * Math.cos(i * 1.9));
+        q.y = this.env.H(q.x, q.z) + 0.0011;
+        pts.push(q);
+      }
+      pad.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, "centripetal"), pts.length * 4, 0.9 * mm, 6), new THREE.MeshStandardMaterial({ color: col, roughness: 0.45 })));
+      const cm = new THREE.MeshStandardMaterial({ color: k < 0 ? 0xc8322a : 0x2a2c30, roughness: 0.35, metalness: 0.5 });
+      const cq = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), out0);
+      for (const j of [-1, 1]) mesh(new THREE.BoxGeometry(0.004, 0.0015, 0.016), cm, clip.clone().add(new THREE.Vector3(0, j * 0.0012, 0)), cq);
+    }
+    const box = path[path.length - 1].clone();
     box.y = this.env.H(box.x, box.z);
-    for (const [k, col] of [[-1, 0xc0262b], [1, 0x202226]]) {
-      const side = new THREE.Vector3(-away.z, 0, away.x).multiplyScalar(0.006 * k);
-      const clip = new THREE.Vector3(0, 0.02, 0).add(side.clone().multiplyScalar(2));
-      const pts = [clip, clip.clone().add(away.clone().multiplyScalar(0.05)).setY(0.06), away.clone().multiplyScalar(0.25).add(side).setY(0.008)];
-      for (let s = 1; s <= 6; s++) { const p = away.clone().multiplyScalar(0.25 + s * 0.95).add(side).add(new THREE.Vector3(0.05 * Math.sin(s * 1.7 + k), 0, 0.05 * Math.cos(s * 2.3))); p.y = this.env.H(p.x, p.z) + 0.004; pts.push(p); }
-      const wire = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 80, 1.2 * mm, 6), new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 }));
-      pad.add(wire);
-      mesh(new THREE.BoxGeometry(0.012, 0.006, 0.022), new THREE.MeshStandardMaterial({ color: k < 0 ? 0xd23a30 : 0x2a2c30, roughness: 0.4, metalness: 0.4 }), clip);
-    }
-    mesh(new THREE.BoxGeometry(0.16, 0.07, 0.11), new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.55 }), box.clone().setY(box.y + 0.035), new THREE.Quaternion().setFromAxisAngle(up, Math.atan2(-away.z, away.x)));
+    const bq = new THREE.Quaternion().setFromAxisAngle(up, 0.6);
+    mesh(new THREE.BoxGeometry(0.16, 0.07, 0.11), new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.55 }), box.clone().setY(box.y + 0.035), bq);
     mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.01, 16), new THREE.MeshStandardMaterial({ color: 0xc81e24, roughness: 0.4 }), box.clone().setY(box.y + 0.074));
     pad.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
     this.world.add(pad);
@@ -481,15 +585,32 @@ FV.Scene = class {
     this.flameMats = [plume.material, core.material];
   }
 
-  // Parachute: 12 in canopy with 8 red/white gores, shroud lines and a shock cord.
+  // Parachute: 12 in ripstop canopy, 8 red/white gores with stitched seams, a reinforced hem and a
+  // spill hole. Each gore billows out between the seams and the hem is pulled in at the line
+  // attachments (scalloped); the fabric ripples a little in flight (updateCanopy). Shroud lines and the
+  // shock cord are thin tubes, so they hold up in close and 4K shots.
   buildChute() {
     const Rc = 0.15, Hc = 0.09, prof = [];
-    for (let i = 0; i <= 16; i++) { const a = (i / 16) * (Math.PI / 2); prof.push(new THREE.Vector2(Rc * Math.sin(a) + 1e-4, Hc * Math.cos(a))); }
-    const c = document.createElement("canvas"); c.width = 256; c.height = 8;
+    for (let i = 0; i <= 20; i++) { const a = 0.08 + (i / 20) * (Math.PI / 2 - 0.08); prof.push(new THREE.Vector2(Rc * Math.sin(a), Hc * Math.cos(a))); }
+    const c = document.createElement("canvas"); c.width = 1024; c.height = 128;
     const x = c.getContext("2d");
-    for (let i = 0; i < 8; i++) { x.fillStyle = i % 2 ? "#f2efe8" : "#d8282e"; x.fillRect(i * 32, 0, 32, 8); }
+    for (let i = 0; i < 8; i++) {
+      x.fillStyle = i % 2 ? "#f2efe8" : "#d8282e"; x.fillRect(i * 128, 0, 128, 128);
+      // Ripstop grid, faint.
+      x.strokeStyle = i % 2 ? "rgba(0,0,0,0.05)" : "rgba(0,0,0,0.08)"; x.lineWidth = 1;
+      for (let k = 4; k < 128; k += 8) { x.beginPath(); x.moveTo(i * 128 + k, 0); x.lineTo(i * 128 + k, 128); x.stroke(); x.beginPath(); x.moveTo(i * 128, k); x.lineTo(i * 128 + 128, k); x.stroke(); }
+    }
+    // Seams (double-stitched) and the hem band (top of the canvas = the rim).
+    for (let i = 0; i <= 8; i++) { x.fillStyle = "rgba(40,20,20,0.45)"; x.fillRect(i * 128 - 2, 0, 4, 128); x.fillStyle = "rgba(255,255,255,0.25)"; x.fillRect(i * 128 - 5, 0, 1, 128); x.fillRect(i * 128 + 4, 0, 1, 128); }
+    x.fillStyle = "rgba(30,20,20,0.35)"; x.fillRect(0, 0, 1024, 6);
+    x.fillStyle = "rgba(255,255,255,0.3)"; x.fillRect(0, 8, 1024, 1);
+    x.fillStyle = "rgba(30,20,20,0.3)"; x.fillRect(0, 122, 1024, 6); // spill-hole band
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-    this.canopy = new THREE.Mesh(new THREE.LatheGeometry(prof, 48), new THREE.MeshStandardMaterial({ map: tex, side: THREE.DoubleSide, roughness: 0.75 }));
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    const geo = new THREE.LatheGeometry(prof, 96);
+    this.canopyBase = geo.attributes.position.array.slice();
+    this.canopyN = prof.length;
+    this.canopy = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({ map: tex, side: THREE.DoubleSide, roughness: 0.6, sheen: 0.6, sheenRoughness: 0.4, sheenColor: new THREE.Color(1, 1, 1) }));
     this.canopy.castShadow = true;
     this.world.add(this.canopy);
     // The same canopy collapsed on the ground: folded flat, bunched sideways, wrinkled.
@@ -505,11 +626,44 @@ FV.Scene = class {
     this.canopyFlat.visible = false;
     this.world.add(this.canopyFlat);
     this.Rc = Rc;
-    const lm = new THREE.LineBasicMaterial({ color: 0xe8e2d4, transparent: true, opacity: 0.85 });
-    this.shrouds = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(8 * 2 * 3), 3)), lm);
-    this.cord = new THREE.Line(new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(12 * 3), 3)), new THREE.LineBasicMaterial({ color: 0xf0c040 }));
-    this.shrouds.frustumCulled = this.cord.frustumCulled = false;
-    this.world.add(this.shrouds, this.cord);
+    // Lines and cord as unit cylinders placed between two points each frame (see strand).
+    const unit = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0);
+    const lineMat = new THREE.MeshStandardMaterial({ color: 0xece6d8, roughness: 0.7 });
+    const cordMat = new THREE.MeshStandardMaterial({ color: 0xe8b830, roughness: 0.6 });
+    this.shrouds = new THREE.Group();
+    for (let i = 0; i < 8; i++) this.shrouds.add(new THREE.Mesh(unit, lineMat));
+    this.cord = new THREE.Group();
+    for (let i = 0; i < 16; i++) this.cord.add(new THREE.Mesh(unit, cordMat));
+    // Swivel / quick link where the lines meet.
+    this.swivel = new THREE.Mesh(new THREE.TorusGeometry(0.004, 0.0012, 8, 16), new THREE.MeshStandardMaterial({ color: 0xb0b6be, metalness: 0.8, roughness: 0.3 }));
+    for (const g of [this.shrouds, this.cord]) g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    this.world.add(this.shrouds, this.cord, this.swivel);
+  }
+
+  // Place a unit cylinder between a and b with radius r.
+  strand(m, a, b, r) {
+    const d = b.clone().sub(a), L = d.length();
+    m.visible = L > 1e-5;
+    if (!m.visible) return;
+    m.position.copy(a);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.divideScalar(L));
+    m.scale.set(r, L, r);
+  }
+
+  // Canopy shape this frame: gores billow between the seams, the hem pulls in at the 8 line
+  // attachments, and the fabric ripples (more while inflating). Deterministic in t.
+  updateCanopy(t, infl) {
+    const p = this.canopy.geometry.attributes.position, B = this.canopyBase, N = this.canopyN;
+    for (let i = 0; i < p.count; i++) {
+      const x = B[3 * i], y = B[3 * i + 1], z = B[3 * i + 2], a = Math.atan2(z, x), j = i % N, v = j / (N - 1);
+      const gore = Math.abs(Math.sin(4 * a));                       // 0 at a seam, 1 mid-gore
+      const bulge = 1 + 0.07 * gore * Math.sin(Math.PI * Math.min(1, v * 1.15)) - 0.1 * (1 - gore) * v * v;
+      const rip = 1 + (0.012 + 0.04 * (1 - infl)) * Math.sin(a * 3 + t * 9.0 + v * 6.0) * v;
+      const sc = bulge * rip;
+      p.setXYZ(i, x * sc, y + 0.006 * gore * Math.sin(t * 7 + a * 5) * v, z * sc);
+    }
+    p.needsUpdate = true;
+    this.canopy.geometry.computeVertexNormals();
   }
 
   // Body z (nose) in three.js world coordinates.
@@ -528,7 +682,11 @@ FV.Scene = class {
     const lift = (up.y >= 0 ? this.tailToCg * up.y : this.noseToCg * -up.y) + this.R * side;
     const sd = s.side || [0, 0], land = this.F.ev.landing ?? Infinity;
     const u = Math.min(1, Math.max(0, (s.t - (land - 3)) / 3)), gy = this.landY * u * u * (3 - 2 * u);
-    return { q, axis: up, pos: new THREE.Vector3(sd[0], s.aglView + gy + lift * k, -sd[1]) };
+    // On the pad the rocket stands on the blast plate, PAD up; drawn that much higher until it is
+    // 2 m up (decoration: the measured altitude is unchanged).
+    // (+6.5 mm: the motor's nozzle sticks out below the tail and rests on the plate.)
+    const pad = s.t < this.F.ev.apogee ? (this.PAD + 0.0065) * Math.max(0, 1 - Math.max(0, s.aglView) / 2) : 0;
+    return { q, axis: up, pos: new THREE.Vector3(sd[0], s.aglView + gy + pad + lift * k, -sd[1]) };
   }
 
   buildTrail() {
@@ -575,7 +733,7 @@ FV.Scene = class {
     for (let i = 0; i < 360; i++) {
       const t = rnd() * 0.45, a = rnd() * 6.283, sp = 2 + rnd() * 4;
       const isDust = i % 3 === 0;
-      emit(new THREE.Vector3(0, 0.04 + rnd() * 0.04, 0), new THREE.Vector3(Math.cos(a) * sp, 0.3 + rnd() * 0.8, Math.sin(a) * sp), t, 6 + rnd() * 6,
+      emit(new THREE.Vector3(0, (isDust ? 0.03 : this.PAD) + rnd() * 0.04, 0), new THREE.Vector3(Math.cos(a) * sp, (isDust ? 0.3 : -0.4) + rnd() * 0.8, Math.sin(a) * sp), t, 6 + rnd() * 6,
         isDust ? 0.06 : 0.08, isDust ? 0.25 : 0.4, isDust ? 0.25 : 0.32, 0.45, isDust ? dust : white);
     }
     // Delay-charge smoke: thin and grey, from burnout to ejection.
@@ -663,6 +821,29 @@ FV.Scene = class {
     });
     this.smoke = new THREE.Points(g, this.smokeMat);
     this.smoke.frustumCulled = false;
+    // Cinematic: the smoke casts shadows (sun and sky light). In the shadow pass each puff keeps a
+    // random share of its pixels in proportion to its opacity, a new pattern every sample, so the
+    // frame's average is a soft, partly see-through shadow of the trail on the ground and rocket.
+    const su = this.smokeMat.uniforms;
+    const du = Object.assign({}, su, { uPxO: { value: 60 }, uSeed: { value: 0 } });
+    this.smokeDepth = du;
+    const vs = this.smokeMat.vertexShader.replace("uniform float uT, uScale, uPx,", "uniform float uPxO; uniform float uT, uScale, uPx,")
+      .replace("gl_PointSize = min(size * uPx / -mv.z, 1400.0);", "gl_PointSize = min(size * uPxO, 2048.0);");
+    this.smoke.customDepthMaterial = new THREE.ShaderMaterial({
+      uniforms: du, vertexShader: vs,
+      fragmentShader: LOGD_F + `uniform sampler2D uNoise; uniform float uSeed; varying float vA; varying vec2 vSeed;
+        void main(){
+          #include <logdepthbuf_fragment>
+          vec2 c = gl_PointCoord * 2.0 - 1.0; float r2 = dot(c, c); if (r2 > 1.0) discard;
+          float n = texture2D(uNoise, gl_PointCoord * 0.5 + vSeed).r;
+          float a = vA * pow(1.0 - r2, 1.6) * mix(0.45, 1.0, smoothstep(0.2, 0.8, n));
+          float h = fract(sin(dot(gl_FragCoord.xy + uSeed * 17.31, vec2(12.9898, 78.233))) * 43758.5453);
+          if (h > a * 1.8) discard;
+          gl_FragColor = vec4(1.0);
+        }`,
+    });
+    // The flame's point light: no smoke shadows (the puffs would draw as specks there).
+    this.smoke.customDistanceMaterial = new THREE.ShaderMaterial({ vertexShader: "void main(){ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }", fragmentShader: "void main(){ discard; }" });
     this.smoke.renderOrder = 4;
     this.world.add(this.smoke);
   }
@@ -873,10 +1054,17 @@ FV.Scene = class {
       this.zoom = zoom;
       this.anchor = anchor;
     }
-    if (this.mode !== "ground") this.controls.update();
+    if (this.mode !== "ground") {
+      this.controls.update();
+      // Keep the chase camera at least 30 cm above the ground under it.
+      const cp = this.camera.position, floor = this.env.H(cp.x, cp.z) + 0.3;
+      if (cp.y < floor) { cp.y = floor; this.camera.lookAt(this.controls.target); }
+    }
     this.camera.updateMatrixWorld();
     this.updateShimmer(t, P, k, s);
     this.smokeMat.uniforms.uSunV.value.copy(this.env.sunDir).transformDirection(this.camera.matrixWorldInverse);
+    const cb = this.cloudBase || [0, 0];
+    FV.CLOUD_U.fvCloud.value.x = cb[0] + 21 * t; FV.CLOUD_U.fvCloud.value.y = cb[1] + 7.5 * t;
     this.env.update(this.camera, t);
     if (!noRender) this.render(false, t);
   }
@@ -940,7 +1128,7 @@ FV.Scene = class {
     if (attached) {
       this.nose.position.copy(top);
       this.nose.quaternion.copy(P.q);
-      this.canopy.visible = this.canopyFlat.visible = this.shrouds.visible = this.cord.visible = false;
+      this.canopy.visible = this.canopyFlat.visible = this.shrouds.visible = this.cord.visible = this.swivel.visible = false;
       return;
     }
     // Phase 1 (0-0.3 s): the nose flies off along the axis. Phase 2: it drops to hang on the cord,
@@ -976,27 +1164,29 @@ FV.Scene = class {
     this.canopyFlat.visible = flat;
     this.canopyFlat.position.set(groundCanopy.x, ly, groundCanopy.z);
     this.canopyFlat.scale.setScalar(k);
-    // Shroud lines: rim to confluence.
-    const sp = this.shrouds.geometry.attributes.position, cp = conf.clone().lerp(groundCanopy.clone().add(new THREE.Vector3(-0.25 * k, 0, -0.15 * k)), lying);
+    if (!flat) this.updateCanopy(t, infl);
+    // Shroud lines: from the hem at each seam (pulled in there) to the swivel.
+    const cp = conf.clone().lerp(groundCanopy.clone().add(new THREE.Vector3(-0.25 * k, 0, -0.15 * k)), lying);
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       const rim = flat
         ? new THREE.Vector3(Math.cos(a) * this.Rc * 0.8 * k, 0.01, Math.sin(a) * this.Rc * 0.45 * k).add(this.canopyFlat.position)
-        : new THREE.Vector3(Math.cos(a) * this.Rc * this.canopy.scale.x, 0, Math.sin(a) * this.Rc * this.canopy.scale.z).add(this.canopy.position);
-      sp.setXYZ(2 * i, rim.x, rim.y, rim.z);
-      sp.setXYZ(2 * i + 1, cp.x, cp.y, cp.z);
+        : new THREE.Vector3(Math.cos(a) * this.Rc * 0.9 * this.canopy.scale.x, 0, Math.sin(a) * this.Rc * 0.9 * this.canopy.scale.z).add(this.canopy.position);
+      this.strand(this.shrouds.children[i], cp, rim, 0.0005 * k);
     }
-    sp.needsUpdate = true;
     this.shrouds.visible = infl > 0.05;
-    // Shock cord: body top -> nose base -> confluence, with a little sag.
-    const cpos = this.cord.geometry.attributes.position, pts = [top, nosePos, infl > 0.05 ? cp : nosePos];
-    for (let i = 0; i < 12; i++) {
-      const f = (i / 11) * 2, j = Math.min(1, Math.floor(f)), u = f - j;
+    this.swivel.visible = infl > 0.05;
+    this.swivel.position.copy(cp);
+    this.swivel.scale.setScalar(k);
+    // Shock cord: body top -> nose base -> swivel, sagging between.
+    const pts = [top, nosePos, infl > 0.05 ? cp : nosePos], cps = [];
+    for (let i = 0; i <= 16; i++) {
+      const f = (i / 16) * 2, j = Math.min(1, Math.floor(f)), u = f - j;
       const p = pts[j].clone().lerp(pts[j + 1], u);
       p.y -= 0.04 * k * Math.sin(Math.PI * u) * (1 - lying);
-      cpos.setXYZ(i, p.x, p.y, p.z);
+      cps.push(p);
     }
-    cpos.needsUpdate = true;
+    for (let i = 0; i < 16; i++) this.strand(this.cord.children[i], cps[i], cps[i + 1], 0.0012 * k);
     this.cord.visible = true;
   }
 
@@ -1008,6 +1198,32 @@ FV.Scene = class {
     if (!!this.cineOn === on) return;
     this.cineOn = on;
     this.env.setCinematic(on);
+    // Sky light with shadows (70% of the sky's light; the image-based light keeps 30%, and its
+    // reflections), ground bounce, and cloud shadows on the sun.
+    const E = this.env;
+    this.skyLight.visible = this.skyLight.castShadow = on;
+    this.skyLight.color.setRGB(0.78, 0.86, 1.0);
+    this.bounce.visible = on;
+    this.bounce.groundColor.setRGB(0.34, 0.27, 0.19).multiplyScalar((E.skyIrr + E.sunIrr) * 0.7);
+    this.scene.environmentIntensity = on ? 0.3 : 1;
+    this.grade.uniforms.uSat.value = on ? 1.12 : 1.06;
+    FV.CLOUD_U.fvCloudTex.value = E.noiseTex;
+    FV.CLOUD_U.fvSunDir.value = E.sunDir;
+    if (on) this.cloudBase = this.clearSkyOverPad();
+    this.scene.traverse((o) => {
+      const ms = o.isMesh ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+      for (const m of ms) {
+        if (!m.isMeshStandardMaterial) continue;
+        if (!m.userData.fvCloudPatched) {
+          const prev = m.onBeforeCompile;
+          m.onBeforeCompile = function (sh, r) { if (prev) prev.call(this, sh, r); Object.assign(sh.uniforms, FV.CLOUD_U); };
+          m.userData.fvCloudPatched = true;
+        }
+        m.defines = m.defines || {};
+        if (on) m.defines.FV_CLOUDS = ""; else delete m.defines.FV_CLOUDS;
+        m.needsUpdate = true;
+      }
+    });
     this.camera.far = on ? 40000 : 14000;
     this.camera.updateProjectionMatrix();
     for (const m of [this.aoPass.gtaoMaterial, this.aoPass.pdMaterial]) m.uniforms.fvFar.value = this.camera.far;
@@ -1024,8 +1240,37 @@ FV.Scene = class {
     this.sun.position.copy(this.env.sunDir).multiplyScalar(on ? 260 : 160);
     const size = big ? 12288 : this.q.shadow;
     if (sh.mapSize.x !== size) { sh.mapSize.set(size, size); if (sh.map) { sh.map.dispose(); sh.map = null; } }
+    // Sky light shadows cover +/-50 m at the sun map's texels per metre, so the smoke's shadow-pass
+    // point size (uPxO) is right for both.
+    const pxm = size / (2 * e), ks = this.skyLight.shadow, skySize = Math.min(this.renderer.capabilities.maxTextureSize, Math.round(pxm * 100));
+    if (on && ks.mapSize.x !== skySize) { ks.mapSize.set(skySize, skySize); if (ks.map) { ks.map.dispose(); ks.map = null; } }
+    Object.assign(ks.camera, { left: -50, right: 50, top: 50, bottom: -50 });
+    ks.camera.updateProjectionMatrix();
+    if (this.smoke) { this.smoke.castShadow = on; this.smokeDepth.uPxO.value = pxm; }
     this.renderer.shadowMap.needsUpdate = true;
     this.version++;
+  }
+
+  // Where to start the drifting cloud layer so no cloud shades the pad from launch to landing (the
+  // shadows still cross the rest of the desert): the shader's cloud function on the CPU, tried at
+  // offsets until one keeps the pad in sun.
+  clearSkyOverPad() {
+    const c = this.env.noiseTex.image, N = c.width, d = c.getContext("2d").getImageData(0, 0, N, N).data;
+    // (The texture is flipped: v = 0 is the bottom row of the canvas.)
+    const at = (u, v) => { u -= Math.floor(u); v -= Math.floor(v); return d[(Math.min(N - 1, Math.floor((1 - v) * N)) * N + Math.floor(u * N)) * 4] / 255; };
+    const sd = this.env.sunDir, k = 1800 / Math.max(sd.y, 0.12), F = this.F, land = F.ev.landing ?? F.tMax;
+    const th = 0.575 - FV.CLOUD_U.fvCloud.value.z * 0.12 - 0.02;
+    for (let i = 0; i < 400; i++) {
+      const ox = (i * 2389) % 26000, oz = (i * 6007) % 26000;
+      let ok = true;
+      for (let t = F.tMin; t <= land + 5 && ok; t += 2) {
+        const qx = sd.x * k + ox + 21 * t, qz = sd.z * k + oz + 7.5 * t;
+        const n = at(qx / 2600, qz / 2600) * 0.6 + at(qx / 900 + 0.31, qz / 900 + 0.31) * 0.3 + at(qx / 260 + 0.67, qz / 260 + 0.67) * 0.1;
+        ok = n < th;
+      }
+      if (ok) return [ox, oz];
+    }
+    return [0, 0];
   }
 
   // Quality level (index into FV.QUALITY). Cheap to change: no scene rebuild.

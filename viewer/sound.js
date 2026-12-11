@@ -63,6 +63,9 @@ FV.Sound = class {
     V.bus = C.createGain();
     V.air = C.createBiquadFilter(); V.air.type = "lowpass"; V.air.frequency.value = 20000; V.air.Q.value = 0.5;
     V.bus.connect(V.air).connect(V.master);
+    // Bangs carry: their own path with a gentler fall-off and no muffling.
+    V.loud = C.createGain();
+    V.loud.connect(V.master);
     V.white = noise(C, 2, false);
     V.brown = noise(C, 4, true);
     const chain = (buf, type, f, q, out) => {
@@ -100,6 +103,7 @@ FV.Sound = class {
     // Level falls off gently with distance (kept audible); high frequencies go first.
     set(V.bus.gain, dist > 15 ? Math.max(0.12, Math.pow(15 / dist, 0.6)) : 1, 0.1);
     set(V.air.frequency, Math.max(1800, 20000 / (1 + dist / 120)), 0.1);
+    set(V.loud.gain, dist > 15 ? Math.max(0.55, Math.pow(15 / dist, 0.25)) : 1, 0.1);
 
     const r = FV.sample(F, clampT(F, te));
     const ev = F.ev, land = ev.landing ?? Infinity, ej = ev.shock ?? ev.apogee;
@@ -122,11 +126,18 @@ FV.Sound = class {
     const at = (x) => (step ? when - (step * (te - x)) / (te - te0) : when);
     const crossed = (x) => x != null && te0 < x && te >= x;
     if (crossed(0)) burst(V, at(0), 0.35, 1800, 0.6);
-    if (crossed(ev.shock)) { burst(V, at(ev.shock), 0.18, 2500, 0.55); thump(V, at(ev.shock), 90, 0.35, 0.7); }
+    // A pyro channel firing is a black-powder charge. When it falls within a second of the visible
+    // ejection (the measured shock), the bang plays at the ejection, so it matches the picture.
+    const pyros = F.events.filter((e) => e.source === "flight logic" && e.event.startsWith("pyro")).map((e) => e.t);
+    const synced = ev.shock != null && pyros.some((x) => Math.abs(x - ev.shock) < 1);
+    if (crossed(ev.shock)) {
+      if (synced) charge(V, at(ev.shock));
+      else { burst(V, at(ev.shock), 0.18, 2500, 0.55); thump(V, at(ev.shock), 90, 0.35, 0.7); }
+    }
     if (crossed(land)) thump(V, at(land), 70, 0.25, 0.4);
     // Every flight-logic state change: the same short beep.
     for (const run of F.stateRuns) if (run.s > 1 && crossed(run.a)) beep(V, at(run.a), 1320, 0.09, 0.12);
-    for (const e of F.events) if (e.source === "flight logic" && e.event.startsWith("pyro") && crossed(e.t)) charge(V, at(e.t));
+    if (!synced) for (const x of pyros) if (crossed(x)) charge(V, at(x));
     // Recovery beeper after landing: three beeps every 2 s of flight time.
     if (land < Infinity && te > land + 1 && Math.floor((te - land - 1) / 2) !== Math.floor((te0 - land - 1) / 2)) {
       const x = land + 1 + 2 * Math.floor((te - land - 1) / 2);
@@ -173,16 +184,17 @@ function charge(V, at) {
     const flt = C.createBiquadFilter(); flt.type = type; flt.frequency.value = f; flt.Q.value = q;
     const g = C.createGain();
     g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(gain, at + attack); g.gain.exponentialRampToValueAtTime(0.001, at + dur);
-    src.connect(flt).connect(g).connect(V.bus);
+    src.connect(flt).connect(g).connect(V.loud);
     src.start(at, Math.random()); src.stop(at + dur + 0.05);
   };
-  noiseHit(V.white, "highpass", 1200, 0.7, 1.1, 0.001, 0.07);   // crack
-  noiseHit(V.white, "bandpass", 1050, 14, 0.9, 0.002, 0.32);    // tube ring
-  noiseHit(V.brown, "lowpass", 380, 0.7, 0.8, 0.004, 0.9);      // rumble tail
+  noiseHit(V.white, "highpass", 1200, 0.7, 1.6, 0.001, 0.08);   // crack
+  noiseHit(V.white, "bandpass", 1050, 14, 1.4, 0.002, 0.35);    // tube ring
+  noiseHit(V.brown, "lowpass", 380, 0.7, 1.2, 0.004, 1.2);      // rumble tail
+  noiseHit(V.brown, "lowpass", 200, 0.7, 0.7, 0.25, 1.6);       // echo off the hills
   const o = C.createOscillator(), g = C.createGain();            // boom: a falling low sine
   o.frequency.setValueAtTime(120, at); o.frequency.exponentialRampToValueAtTime(38, at + 0.55);
-  g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(1.0, at + 0.004); g.gain.exponentialRampToValueAtTime(0.001, at + 0.6);
-  o.connect(g).connect(V.bus);
+  g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(1.5, at + 0.004); g.gain.exponentialRampToValueAtTime(0.001, at + 0.7);
+  o.connect(g).connect(V.loud);
   o.start(at); o.stop(at + 0.65);
 }
 // A small piezo on the flight computer: a square wave, softened.

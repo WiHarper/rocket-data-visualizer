@@ -176,8 +176,9 @@ FV.Env = class {
       const wash = -2.5 * Math.pow(1 - Math.abs(2 * E.fbm(x / 800 + 11, z / 800 + 5, 3) - 1), 10);
       h = near * near * (3 - 2 * near) * (roll + wash);
     }
-    // Gentle micro-relief everywhere except right at the pads.
-    const fl = Math.min(1, Math.max(0, (r - 12) / 40));
+    // Gentle micro-relief, except right at the pads, and faded out by 250 m: further out the mesh is
+    // too coarse for 13 m bumps, which it turned into long streaks.
+    const fl = Math.min(1, Math.max(0, (r - 12) / 40)) * (1 - Math.min(1, Math.max(0, (r - 100) / 150)));
     h += fl * (E.fbm(x / 13 + 3, z / 13 - 7, 3) - 0.5) * 0.35;
     const lm = this.lakeMask(x, z);
     if (lm > 0) h = h + (-1.5 - h) * lm * lm * (3 - 2 * lm);
@@ -328,7 +329,10 @@ FV.Env = class {
         }`,
     });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(100, 64, 32), m);
-    this.sky.renderOrder = -1000;
+    // Drawn after the opaque scenery, depth-tested at the far plane (its depth is pinned there), so
+    // its cloud shader only runs on pixels that actually show sky.
+    this.sky.renderOrder = 1000;
+    this.sky.material.depthTest = true;
     this.sky.frustumCulled = false;
     this.group.add(this.sky);
   }
@@ -387,13 +391,13 @@ FV.Env = class {
           vFvN = normalize(inverseTransformDirection(transformedNormal, viewMatrix));`);
       sh.fragmentShader = sh.fragmentShader
         .replace("#include <common>", "#include <common>\nvarying vec3 vFvW, vFvN;\n" + FV.Env.GLSL + decl)
-        .replace("#include <map_fragment>", `vec3 fvAlb, fvNrm; float fvRough = 1.0, fvAO = 1.0;
+        .replace("#include <map_fragment>", `vec3 fvAlb, fvNrm; float fvRough = 1.0, fvAO = 1.0, fvSh = 1.0;
           { ${body} }
           diffuseColor.rgb *= fvAlb;`)
         .replace("#include <roughnessmap_fragment>", "float roughnessFactor = roughness * fvRough;")
         .replace("#include <normal_fragment_maps>", "normal = normalize((viewMatrix * vec4(fvNrm, 0.0)).xyz);")
         .replace("#include <aomap_fragment>", `reflectedLight.indirectDiffuse *= fvAO; reflectedLight.indirectSpecular *= fvAO;
-          reflectedLight.directDiffuse *= mix(1.0, fvAO, 0.6);`);
+          reflectedLight.directDiffuse *= mix(1.0, fvAO, 0.6) * fvSh; reflectedLight.directSpecular *= fvSh;`);
     };
     mat.customProgramCacheKey = () => cacheKey;
     return mat;
@@ -410,15 +414,16 @@ FV.Env = class {
         pos[3 * k] = x; pos[3 * k + 1] = this.H(x, z); pos[3 * k + 2] = z;
       }
     }
-    const idx = [];
-    for (let j = 0; j < NA; j++) idx.push(0, 1 + ((j + 1) % NA), 1 + j);
+    const idx = new Uint32Array(3 * NA + 6 * (NR - 1) * NA);
+    let w = 0;
+    for (let j = 0; j < NA; j++) { idx[w++] = 0; idx[w++] = 1 + ((j + 1) % NA); idx[w++] = 1 + j; }
     for (let i = 1; i < NR; i++) for (let j = 0; j < NA; j++) {
       const a = 1 + (i - 1) * NA + j, b = 1 + (i - 1) * NA + ((j + 1) % NA), c = a + NA, d = b + NA;
-      idx.push(a, b, c, b, d, c);
+      idx[w++] = a; idx[w++] = b; idx[w++] = c; idx[w++] = b; idx[w++] = d; idx[w++] = c;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    geo.setIndex(idx);
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.computeVertexNormals();
     return geo;
   }
@@ -432,10 +437,44 @@ FV.Env = class {
       tStD: { value: T.stony_diff }, tStN: { value: T.stony_nor }, tStA: { value: T.stony_arm },
       tLakeD: { value: T.lake_diff }, tLakeN: { value: T.lake_nor }, tRockD: { value: T.rock_diff }, tRockN: { value: T.rock_nor },
       uNoise: { value: this.noiseTex }, uMap: { value: map.tex }, uExt: { value: map.EXT },
-      uLake: { value: new THREE.Vector4(L.x, L.z, L.a, L.b) }, uLakeRot: { value: L.rot },
+      uLake: { value: new THREE.Vector4(L.x, L.z, L.a, L.b) }, uLakeRot: { value: L.rot }, uSunW: { value: this.sunDir },
     };
     const decl = `uniform sampler2D tSandD, tSandN, tSandA, tStD, tStN, tStA, tLakeD, tLakeN, tRockD, tRockN, uNoise, uMap;
       uniform float uExt, uLakeRot; uniform vec4 uLake;
+      #ifdef FV_POM
+      // 3D ground (cinematic): parallax occlusion mapping. March the view ray down into the photo's
+      // height map (packed in the ARM texture's unused blue channel) to find which pebble it hits,
+      // then march from there towards the sun to see whether other pebbles shade it.
+      uniform vec3 uSunW;
+      vec2 fvPom(sampler2D H, vec2 uv, vec3 T, vec3 B, vec3 N, float depth, out float sh) {
+        vec3 V = normalize(cameraPosition - vFvW), Vt = vec3(dot(V, T), dot(V, B), dot(V, N));
+        vec2 gx = dFdx(uv), gy = dFdy(uv);
+        const int NS = 48;
+        float layer = 1.0 / float(NS);
+        vec2 d = -Vt.xy / max(Vt.z, 0.18) * depth * layer, p = uv;
+        float cur = 0.0, hd = 1.0 - textureGrad(H, p, gx, gy).b, prev = hd;
+        for (int i = 0; i < NS; i++) {
+          if (cur >= hd) break;
+          p += d; cur += layer; prev = hd;
+          hd = 1.0 - textureGrad(H, p, gx, gy).b;
+        }
+        float a = hd - cur, b = prev - (cur - layer), w = clamp(a / (a - b + 1e-5), 0.0, 1.0);
+        p -= d * w; cur -= layer * w;
+        sh = 1.0;
+        vec3 Lt = vec3(dot(uSunW, T), dot(uSunW, B), dot(uSunW, N));
+        if (Lt.z > 0.02) {
+          vec2 ld = Lt.xy / max(Lt.z, 0.1) * depth / 16.0, q = p;
+          float lc = cur, occ = 0.0;
+          for (int i = 1; i <= 16; i++) {
+            q += ld; lc -= 1.0 / 16.0;
+            if (lc <= 0.0) break;
+            occ = max(occ, clamp((lc - (1.0 - textureGrad(H, q, gx, gy).b)) * 10.0, 0.0, 1.0) * (1.0 - float(i) / 17.0));
+          }
+          sh = 1.0 - 0.85 * occ;
+        }
+        return p;
+      }
+      #endif
       // Large-scale relief for distant slopes: ridged noise (gullies) plus two finer octaves, as a
       // height field whose gradient bends the normal. Smooth at any zoom, nothing repeats visibly.
       float fvRelief(vec2 q){
@@ -478,17 +517,29 @@ FV.Env = class {
       vec3 TA = fvTan(vec3(1.0, 0.0, 0.0), Ng), BA = fvTan(vec3(0.0, 0.0, 1.0), Ng);
       vec3 TB = fvTan(vec3(C, 0.0, -S), Ng), BB = fvTan(vec3(S, 0.0, C), Ng);
       float wB = smoothstep(0.36, 0.64, texture2D(uNoise, p / 29.0).r);
+      float pomK = 0.0, shA = 1.0, shS = 1.0;
+      #ifdef FV_POM
+      pomK = 1.0 - smoothstep(12.0, 26.0, dist);
+      if (pomK > 0.0) { wB *= 1.0 - pomK; uA = fvPom(tSandA, uA, TA, BA, Ng, 0.035 / 2.1 * pomK, shA); }
+      #endif
       vec3 alb = NF(tSandD, mix(texture2D(tSandD, uA).rgb, texture2D(tSandD, uB).rgb, wB));
       vec3 nrm = normalize(mix(fvToW(fvNor(tSandN, uA), TA, BA, Ng), fvToW(fvNor(tSandN, uB), TB, BB, Ng), wB));
       vec3 arm = mix(texture2D(tSandA, uA).rgb, texture2D(tSandA, uB).rgb, wB);
       // Stony patches.
       float ws = smoothstep(0.55, 0.7, texture2D(uNoise, p / 83.0).r + 0.3 * (texture2D(uNoise, p / 13.0).r - 0.5));
       if (ws > 0.001) {
-        vec2 uS = p / 2.7;
-        ws = clamp(ws * 1.6 - 0.6 * (1.0 - dot(texture2D(tStD, uS).rgb, vec3(0.6))), 0.0, 1.0);
-        alb = mix(alb, NF(tStD, texture2D(tStD, uS).rgb), ws);
-        nrm = normalize(mix(nrm, fvToW(fvNor(tStN, uS), TA, BA, Ng), ws));
-        arm = mix(arm, texture2D(tStA, uS).rgb, ws);
+        // Two copies at different scales and angles, blended by noise: one copy repeating every
+        // 2.7 m lines up into a lattice (a honeycomb from above).
+        vec2 uS = p / 2.7, uS2 = vec2(C * p.x - S * p.y, S * p.x + C * p.y) / 4.3 + 0.37;
+        float wS = smoothstep(0.3, 0.7, texture2D(uNoise, p / 17.0 + 0.5).r);
+        #ifdef FV_POM
+        if (pomK > 0.0) { wS *= 1.0 - pomK; uS = fvPom(tStA, uS, TA, BA, Ng, 0.06 / 2.7 * pomK, shS); }
+        #endif
+        vec3 dS = mix(texture2D(tStD, uS).rgb, texture2D(tStD, uS2).rgb, wS);
+        ws = clamp(ws * 1.6 - 0.6 * (1.0 - dot(dS, vec3(0.6))), 0.0, 1.0) * (1.0 - 0.6 * smoothstep(40.0, 220.0, dist));
+        alb = mix(alb, NF(tStD, dS), ws);
+        nrm = normalize(mix(nrm, normalize(mix(fvToW(fvNor(tStN, uS), TA, BA, Ng), fvToW(fvNor(tStN, uS2), TB, BB, Ng), wS)), ws));
+        arm = mix(arm, mix(texture2D(tStA, uS).rgb, texture2D(tStA, uS2).rgb, wS), ws);
       }
       // Lakebed.
       float c = cos(uLakeRot), s = sin(uLakeRot); vec2 dl = p - uLake.xy;
@@ -496,7 +547,8 @@ FV.Env = class {
       if (lake > 0.001) {
         vec2 uL = p / 3.4;
         alb = mix(alb, NF(tLakeD, texture2D(tLakeD, uL).rgb) * vec3(1.12, 1.1, 1.06), lake);
-        nrm = normalize(mix(nrm, fvToW(fvNor(tLakeN, uL), TA, BA, Ng), lake));
+        // (No lakebed normal map: the lake is over 1 km away, where photo normals have faded out,
+        // and the texture unit is needed for the cinematic sky light and flame shadows.)
         arm = mix(arm, vec3(1.0, 0.95, 0.0), lake);
       }
       // Macro tint from the site map and large-scale variation (breaks up repetition far away).
@@ -543,8 +595,10 @@ FV.Env = class {
       fvAlb = alb * mix(0.9, 1.0, fd);
       fvNrm = normalize(mix(mix(Ng, farN, rk), nrm, fd));
       fvAO = mix(aoMean, arm.r, fd);
-      fvRough = mix(arm.g, 1.0, 0.3);`;
+      fvRough = mix(arm.g, 1.0, 0.3);
+      fvSh = mix(shA, shS, ws);`;
     this.groundMat = this.patch(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 }), u, decl, body, "fv-ground");
+    this.groundMat.defines = { FV_CLOUD_SAMPLER: "uNoise" }; // see FV.CLOUD_U: no spare texture unit
     const ground = (this.ground = new THREE.Mesh(geo, this.groundMat));
     ground.receiveShadow = true;
     this.group.add(ground);
@@ -732,8 +786,8 @@ FV.Env = class {
     // a density that thins gently with range, so distant ground isn't bare through a long lens.
     const nearItems = this.scatter(7500, 22, 450).map(([x, y, z]) => mk(x, y, z)).filter((it) => !this.inTripodView(it.p.x, it.p.z));
     const farItems = [...this.scatter(22000, 450, 1400), ...this.scatter(26000, 1400, 3500)].map(([x, y, z]) => mk(x, y, z));
-    this.chunked(near, mat, nearItems, 60);
-    this.chunked(far, mat, farItems, 400, false);
+    this.chunked(near, mat, nearItems, 120);
+    this.chunked(far, mat, farItems, 800, false);
     // Contact shade: a soft dark patch under each bush near the pad.
     const c2 = document.createElement("canvas"); c2.width = c2.height = 64;
     const x2 = c2.getContext("2d"), gr = x2.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -745,7 +799,7 @@ FV.Env = class {
       const s = new THREE.Vector3().setFromMatrixScale(it.m);
       o.position.copy(it.p).y += 0.03; o.rotation.set(0, 0, 0); o.scale.set(s.x, 1, s.z); o.updateMatrix();
       return { p: it.p, m: o.matrix.clone() };
-    }), 60, false);
+    }), 120, false);
   }
 
   // Dry grass tufts near the pads: crossed cards of thin straw blades.
@@ -775,7 +829,7 @@ FV.Env = class {
       o.position.set(X, Y - 0.01, Z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(s, s * (0.7 + this.rnd() * 0.6), s); o.updateMatrix();
       return { p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(0.11 + this.rnd() * 0.03, 0.3, 0.5).multiplyScalar(1.5 + this.rnd() * 0.4) };
     }).filter((it) => !this.inTripodView(it.p.x, it.p.z));
-    this.chunked(geo, mat, items, 40);
+    this.chunked(geo, mat, items, 120);
   }
 
   rockGeometry() {
@@ -811,7 +865,7 @@ FV.Env = class {
             items.push({ p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color(l * (1 + this.rnd() * 0.08), l, l * (0.92 + this.rnd() * 0.06)) });
           }
         }
-        this.chunked(this.rockGeometry(), mat, items.filter((it) => !this.inTripodView(it.p.x, it.p.z)), S.cell, S.s1 < 2);
+        this.chunked(this.rockGeometry(), mat, items.filter((it) => !this.inTripodView(it.p.x, it.p.z)), S.cell * (S.s1 < 2 ? 3.3 : 2.5), S.s1 < 2);
       }
     }
   }
@@ -859,7 +913,7 @@ FV.Env = class {
         o.position.set(x, y - 0.05, z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.setScalar(s); o.updateMatrix();
         return { p: o.position.clone(), m: o.matrix.clone() };
       });
-      this.chunked(this.joshuaGeometry(), mat, items, 400);
+      this.chunked(this.joshuaGeometry(), mat, items, 1300);
     }
   }
 
@@ -944,8 +998,9 @@ FV.Env = class {
     tower.position.set(28, 0, -34);
     this.group.add(tower);
 
-    // Power line along the main road: wooden poles every 60 m with a crossarm and insulators, three
-    // thin sagging wires.
+    // Power line roughly along the main road: wooden poles 55-68 m apart with a crossarm and
+    // insulators, three thin sagging wires. Straight runs with an angle pole every kilometre or so
+    // (a few degrees each), staying within ~50 m of the road, like a real rural line.
     const wood = new THREE.Color(0x5a4636), ins = new THREE.Color(0xb8bcc0), up = new THREE.Vector3(0, 1, 0);
     const unit = this.merge([
       { geo: new THREE.CylinderGeometry(0.11, 0.16, 10, 8).translate(0, 5, 0), m: new THREE.Matrix4(), c: wood },
@@ -955,16 +1010,34 @@ FV.Env = class {
     const items = [], o = new THREE.Object3D(), wire = [];
     const zAt = (x) => -128 - (x + 4100) * (40 / 8200);
     const top = [];
+    let px = -4170, pz = zAt(px) - 12, head = 0, run = 0;
     for (let i = 0; i < 140; i++) {
-      const x = -4170 + i * 60, z = zAt(x), y = this.H(x, z);
+      if (i) {
+        if (--run <= 0) {
+          // Angle pole: turn a few degrees, steering back towards the road if the line has strayed.
+          const off = pz - (zAt(px) - 12);
+          head = Math.max(-0.09, Math.min(0.09, head + (this.rnd() - 0.5) * 0.1 - off * 0.0015));
+          run = 12 + Math.floor(this.rnd() * 10);
+        }
+        const step = 55 + this.rnd() * 13;
+        px += Math.cos(head) * step; pz += Math.sin(head) * step;
+      }
+      if (px > 4300) break;
+      const x = px, z = pz, y = this.H(x, z);
       top.push([x, y, z]);
-      o.position.set(x, y, z); o.rotation.set(0, 0, (this.rnd() - 0.5) * 0.03); o.updateMatrix();
+      // Each pole faces along the line (crossarm across it), leaning a little.
+      const ry = i ? -Math.atan2(z - top[i - 1][2], x - top[i - 1][0]) : 0;
+      o.position.set(x, y, z); o.rotation.set((this.rnd() - 0.5) * 0.03, ry, (this.rnd() - 0.5) * 0.04); o.updateMatrix();
       items.push({ p: o.position.clone(), m: o.matrix.clone() });
-      if (i) for (const dz of [-1.1, 0, 1.1]) {
-        const [x0, y0, z0] = top[i - 1], h = dz ? 9.7 : 10.15;
-        for (let k = 0; k < 12; k++) {
-          const f0 = k / 12, f1 = (k + 1) / 12, Y = (f) => y0 + (y - y0) * f + h - 1.1 * 4 * f * (1 - f);
-          wire.push(x0 + 60 * f0, Y(f0), z0 + (z - z0) * f0 + dz, x0 + 60 * f1, Y(f1), z0 + (z - z0) * f1 + dz);
+      if (i) {
+        const [x0, y0, z0] = top[i - 1], len = Math.hypot(x - x0, z - z0), nx = -(z - z0) / len, nz = (x - x0) / len;
+        const sag = 0.9 + this.rnd() * 0.6;
+        for (const dz of [-1.1, 0, 1.1]) {
+          const h = dz ? 9.7 : 10.15;
+          for (let k = 0; k < 12; k++) {
+            const f0 = k / 12, f1 = (k + 1) / 12, Y = (f) => y0 + (y - y0) * f + h - sag * 4 * f * (1 - f);
+            wire.push(x0 + (x - x0) * f0 + nx * dz, Y(f0), z0 + (z - z0) * f0 + nz * dz, x0 + (x - x0) * f1 + nx * dz, Y(f1), z0 + (z - z0) * f1 + nz * dz);
+          }
         }
       }
     }
@@ -1200,7 +1273,7 @@ FV.Env = class {
   loadCinematic(onStep) {
     if (this.cineReady) return this.cineReady;
     this.cineReady = (async () => {
-      const names = ["sand", "stony", "lake", "rock"];
+      const names = ["sand", "stony", "lake", "rock", "disp"];
       for (let i = 0; i < names.length; i++) {
         onStep?.(`loading 4K ground photos (${i + 1} / ${names.length})`);
         await new Promise((res, rej) => {
@@ -1222,6 +1295,26 @@ FV.Env = class {
         this.texHD[k] = t;
       }));
       delete window.FV_ASSETS_HD; // the data URLs, now decoded
+      // Height maps into the ARM textures' blue channel (metalness, unused on the ground): the
+      // ground shader has no texture unit to spare for them.
+      for (const k of ["sand", "stony"]) {
+        const arm = this.texHD[k + "_arm"], h = this.texHD[k + "_disp"];
+        if (!arm || !h) continue;
+        const W = arm.image.width, c = document.createElement("canvas");
+        c.width = c.height = W;
+        const x = c.getContext("2d", { willReadFrequently: true });
+        x.drawImage(h.image, 0, 0, W, W);
+        const hd = x.getImageData(0, 0, W, W).data;
+        x.drawImage(arm.image, 0, 0, W, W);
+        const id = x.getImageData(0, 0, W, W);
+        for (let i = 0; i < hd.length; i += 4) id.data[i + 2] = hd[i];
+        x.putImageData(id, 0, 0);
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = this.aniso;
+        this.texHD[k + "_arm"] = t;
+        arm.dispose();
+      }
+      for (const k of Object.keys(this.texHD)) if (k.endsWith("_disp")) { this.texHD[k].dispose(); delete this.texHD[k]; }
       onStep?.("building the wider scenery");
       await new Promise((r) => setTimeout(r, 0));
       this.buildCineScenery();
@@ -1249,14 +1342,40 @@ FV.Env = class {
       };
       const open = (it) => !this.inTripodView(it.p.x, it.p.z);
       // Detailed bushes twice as dense near the pad and on out to 1.2 km; cheap ones out to 7 km.
-      this.chunked(B.near, B.mat, this.scatter(15000, 22, 1200).map(([x, y, z]) => bush(x, y, z)).filter(open), 60);
-      this.chunked(B.far, B.mat, [...this.scatter(30000, 1200, 3500), ...this.scatter(40000, 3500, 7000)].map(([x, y, z]) => bush(x, y, z)), 500, false);
+      this.chunked(B.near, B.mat, this.scatter(15000, 22, 1200).map(([x, y, z]) => bush(x, y, z)).filter(open), 120);
+      this.chunked(B.far, B.mat, [...this.scatter(30000, 1200, 3500), ...this.scatter(40000, 3500, 7000)].map(([x, y, z]) => bush(x, y, z)), 1000, false);
       // Grass three times as dense, reaching 600 m.
       this.chunked(this.grass.geo, this.grass.mat, this.scatter(50000, 6, 600).map(([X, Y, Z]) => {
         const s = 0.6 + this.rnd() * 0.9;
         o.position.set(X, Y - 0.01, Z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(s, s * (0.7 + this.rnd() * 0.6), s); o.updateMatrix();
         return { p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(0.11 + this.rnd() * 0.03, 0.3, 0.5).multiplyScalar(1.5 + this.rnd() * 0.4) };
-      }).filter(open), 40);
+      }).filter(open), 120);
+      // Ground cover around the pad and the tripod: real pebbles (which cast shadows) and small dry
+      // weeds, so the ground near the camera has things standing on it.
+      const peb = new THREE.IcosahedronGeometry(1, 1), pp = peb.attributes.position;
+      for (let i = 0; i < pp.count; i++) { const f = 0.8 + 0.4 * FV.Env.hash(i, 7); pp.setXYZ(i, pp.getX(i) * f, Math.max(-0.3, pp.getY(i) * f * 0.55), pp.getZ(i) * f); }
+      peb.computeVertexNormals();
+      const pebMat = this.rockMaterial("fv-pebble", 0.35), spots = [[0, 0, 30, 60000]];
+      for (const P of Object.values(FV.PRESETS)) { const a = P.az + 0.35; spots.push([Math.cos(a) * 40, Math.sin(a) * 40, 12, 15000]); }
+      const pebs = [], weeds = [];
+      for (const [cx, cz, R, n] of spots) {
+        for (let i = 0; i < n; i++) {
+          const r = R * Math.sqrt(this.rnd()), a = this.rnd() * 6.283, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+          if (Math.hypot(x, z) < 0.4) continue;
+          const s = 0.006 + 0.04 * Math.pow(this.rnd(), 3);
+          o.position.set(x, this.H(x, z) - s * 0.2, z); o.rotation.set((this.rnd() - 0.5) * 0.6, this.rnd() * 6.3, (this.rnd() - 0.5) * 0.6);
+          o.scale.set(s * (0.8 + this.rnd() * 0.5), s, s * (0.8 + this.rnd() * 0.5)); o.updateMatrix();
+          const l = 0.75 + this.rnd() * 0.45;
+          pebs.push({ p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color(l * 1.05, l, l * 0.92) });
+          if (i % 12 === 0) {
+            const w = 0.25 + this.rnd() * 0.35;
+            o.position.set(x + 0.3, this.H(x + 0.3, z) - 0.005, z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(w, w * (0.6 + this.rnd() * 0.6), w); o.updateMatrix();
+            weeds.push({ p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(0.1 + this.rnd() * 0.04, 0.3, 0.45).multiplyScalar(1.4) });
+          }
+        }
+      }
+      this.chunked(peb, pebMat, pebs, 15);
+      this.chunked(this.grass.geo, this.grass.mat, weeds, 20);
       this.buildRocks([{ n: 3600, r0: 25, r1: 2500, s0: 0.1, s1: 0.7, cell: 120 }, { n: 1800, r0: 2500, r1: 7000, s0: 1.5, s1: 7, slope: 0.6, cell: 800 }], this.rockMat);
       this.buildJoshuaTrees(260, 70, 4500, this.joshuaMat);
     } finally {
@@ -1273,6 +1392,8 @@ FV.Env = class {
     for (const { uo, k } of this.texSlots) uo.value = on && this.texHD[k] ? this.texHD[k] : this.tex[k];
     this.cineGroup.visible = on;
     this.ground.visible = !on;
+    if (on) this.groundMat.defines.FV_POM = ""; else delete this.groundMat.defines.FV_POM;
+    this.groundMat.needsUpdate = true;
   }
 
   // ------------------------------------------------------------ lighting presets
@@ -1285,6 +1406,8 @@ FV.Env = class {
     const c = Math.cos(rot), s = Math.sin(rot), d = A.sunDir;
     this.sunDir.set(d[0] * c - d[2] * s, d[1], d[0] * s + d[2] * c).normalize();
     const E = A.sunE * this.sunDir.y + A.skyE, G = (3.0 / E) * P.gain;
+    this.skyIrr = A.skyE * G; // sky light on level ground, scene units (cinematic sky light)
+    this.sunIrr = A.sunE * G * this.sunDir.y;
     const u = this.sky.material.uniforms;
     u.uSky.value = this.skyTex[P.sky];
     u.uRot.value = rot;
