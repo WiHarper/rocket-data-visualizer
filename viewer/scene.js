@@ -43,7 +43,7 @@ const LOGD_F = "#include <logdepthbuf_pars_fragment>\n";
 FV.QUALITY = [
   { label: "Low", mul: 0.5, ao: false, bloom: false, shadow: 1024, refine: 6, msaa: 0, plants: "min" },
   { label: "Low", mul: 0.7, ao: false, bloom: false, shadow: 2048, refine: 8, msaa: 2, plants: "light" },
-  { label: "Medium", mul: 1, ao: false, bloom: true, shadow: 4096, refine: 24 },
+  { label: "Medium", mul: 1, ao: false, bloom: true, shadow: 4096, refine: 24, plants: "mid" },
   { label: "High", mul: 1.5, ao: true, bloom: true, shadow: 8192, refine: 48 },
   { label: "High", mul: 2, ao: true, bloom: true, shadow: 8192, refine: 48 },
 ];
@@ -1524,6 +1524,27 @@ FV.Scene = class {
   }
 
   // Quality level (index into FV.QUALITY). Cheap to change: no scene rebuild.
+  // Behind the loading screen: compile every material's shader and draw everything once, also what is
+  // hidden or out of view now (smoke, chute, the far side of the site). Otherwise each one froze the
+  // view for about 0.1 s the first time it appeared in flight.
+  async warm() {
+    const r = this.renderer, rt = this.composer.renderTarget1, old = r.getRenderTarget(), undo = [];
+    r.setRenderTarget(rt); // the shaders differ between this target and the canvas
+    const compiled = r.compileAsync(this.scene, this.camera);
+    r.setRenderTarget(old);
+    await Promise.race([compiled, new Promise((ok) => setTimeout(ok, 8000))]);
+    this.scene.traverse((o) => {
+      if (o.isLight || o === this.env.cineGroup) return; // (lights change every shader)
+      undo.push([o, o.visible, o.frustumCulled]);
+      o.visible = true; o.frustumCulled = false;
+    });
+    r.setRenderTarget(rt);
+    r.render(this.scene, this.camera);
+    r.setRenderTarget(old);
+    for (const [o, v, f] of undo) { o.visible = v; o.frustumCulled = f; }
+    this.version++;
+  }
+
   setQuality(i) {
     const q = (this.q = FV.QUALITY[(this.qi = Math.max(0, Math.min(FV.QUALITY.length - 1, i)))]);
     this.aoPass.enabled = q.ao;
