@@ -434,8 +434,8 @@ FV.Scene = class {
     cyl(R, pay - band, plain, body + cpl + (pay - band) / 2, hi, 256).rotation.y = -Math.PI / 2;
     cyl(R, band, accent, body + cpl + pay - band / 2, hi);
     // Fins: rounded edges (bevelled extrusion), in the model's planform, thicker on a bigger rocket
-    // (1.6 mm on the 2 ft one, about 3 mm on the 4 ft ones).
-    const ft = Math.max(1.6 * mm, R * 0.11), b = ft * 0.3, fy = (M.fin.te || 0) * mm, sh = FV.finShape(M.fin, mm, b, fy);
+    // (about 3 mm on the 2 ft one, 4.5 mm on the 4 ft ones).
+    const ft = Math.max(2 * mm, R * 0.17), b = ft * 0.3, fy = (M.fin.te || 0) * mm, sh = FV.finShape(M.fin, mm, b, fy);
     const fg = new THREE.ExtrudeGeometry(sh, { depth: ft * 0.4, bevelEnabled: true, bevelThickness: ft * 0.3, bevelSize: b, bevelSegments: 6, curveSegments: 4 });
     fg.computeVertexNormals();
     fg.translate(R * 0.96, 0, -ft * 0.2);
@@ -487,10 +487,14 @@ FV.Scene = class {
     const pod = new THREE.Mesh(new THREE.CapsuleGeometry(3.2 * mm, 14 * mm, 4, 16), new THREE.MeshPhysicalMaterial({ color: 0x1d2024, roughness: 0.35, clearcoat: 0.6 }));
     // On the avionics bay, so after separation it moves with the IMU and position data.
     const camY = body + cpl + pay * 0.3;
-    pod.position.copy(out).multiplyScalar(R + 2.6 * mm).setY(camY);
+    // On a short standoff arm, so it sees the fins' faces (and the tabs) at an angle, not edge-on.
+    const podOut = Math.max(2.6 * mm, R * 0.9);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(podOut, 6 * mm, 10 * mm), new THREE.MeshStandardMaterial({ color: 0x2a2c30, metalness: 0.5, roughness: 0.5 }));
+    arm.position.copy(out).multiplyScalar(R + podOut / 2).setY(camY); arm.rotation.y = camA; hi.add(arm);
+    pod.position.copy(out).multiplyScalar(R + podOut).setY(camY);
     hi.add(pod);
     const lens = new THREE.Mesh(new THREE.CylinderGeometry(1.8 * mm, 1.8 * mm, 1 * mm, 20), new THREE.MeshPhysicalMaterial({ color: 0x0a0c10, roughness: 0.05, metalness: 0.2, clearcoat: 1 }));
-    lens.position.copy(out).multiplyScalar(R + 2.6 * mm).setY(camY - 10.2 * mm);
+    lens.position.copy(out).multiplyScalar(R + podOut).setY(camY - 10.2 * mm);
     hi.add(lens);
     // Motor: casing poking out of the tail, nozzle, retainer hook; sized to the airframe (18 mm in a
     // 25 mm tube, scaled up for larger ones).
@@ -543,7 +547,7 @@ FV.Scene = class {
     // The chute and its cords grow with the rocket (sized for a 2 ft rocket at 1).
     this.chuteK = Math.min(2.4, Math.max(1, L / 0.61));
     this.finSpan = M.fin.span * mm;
-    this.camMount = { p: out.clone().multiplyScalar(R + 2.6 * mm).setY(camY - 11 * mm - cgFromTail), out };
+    this.camMount = { p: out.clone().multiplyScalar(R + podOut).setY(camY - 11 * mm - cgFromTail), out };
     this.buildPad(R);
   }
 
@@ -1193,7 +1197,7 @@ FV.Scene = class {
       cam.up.copy(out);
       cam.lookAt(pos.clone().add(look));
       this.controls.target.copy(pos).add(look);
-      if (cam.fov !== 50) { cam.fov = 50; cam.updateProjectionMatrix(); }
+      if (cam.fov !== 20) { cam.fov = 20; cam.updateProjectionMatrix(); }
       this.renderer.toneMappingExposure = 1;
     } else if (this.mode === "ground") {
       const g = this.groundCamAt(t), cam = this.camera;
