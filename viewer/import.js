@@ -464,6 +464,26 @@ FV.Import = (() => {
     const ia = argmax(agl), tApo = tb[ia], apo = agl[ia];
     let ish = null;
     if (!derivedAcc) { let m = Infinity; for (let i = 0; i < ti.length; i++) if (ti[i] >= tApo - 3 && ti[i] <= tApo + 15 && az[i] < m) { m = az[i]; ish = i; } }
+    // The strongest pull against the axis is the chute opening (the lines going taut). When the
+    // ejection charge fired noticeably earlier, it shows before that as a separate jolt: one very short
+    // spike (tens of ms) well above the drag around it. Then the charge is "ejection" and that pull
+    // is the chute opening ("shock").
+    let iej = null;
+    if (ish != null) {
+      let pk = 0, ip = -1;
+      for (let i = 0; i < ish; i++) {
+        if (ti[i] < tApo - 3 || ti[i] > ti[ish] - 0.15) continue;
+        const m = Math.abs(magT[i] - G);
+        if (m > pk) { pk = m; ip = i; }
+      }
+      if (ip >= 0 && pk > 6 * G) {
+        // Short: above half its peak for under 60 ms. Timed at its start.
+        let a = ip, b = ip;
+        while (a > 0 && Math.abs(magT[a - 1] - G) > pk / 2) a--;
+        while (b < ish && Math.abs(magT[b + 1] - G) > pk / 2) b++;
+        if (ti[b] - ti[a] < 0.06) iej = a;
+      }
+    }
     const final = median(Array.from(agl.subarray(upperBound(tb, tb[tb.length - 1] - 5))));
     let tLand = null;
     for (let i = ia + 1; i < tb.length; i++) if (agl[i] <= final + 3) { tLand = tb[i]; break; }
@@ -487,6 +507,7 @@ FV.Import = (() => {
     const derived = [{ t: tLaunch, event: "launch", source: "data" }];
     if (tBurn != null) derived.push({ t: tBurn, event: "burnout", source: "data" });
     derived.push({ t: tApo, event: "apogee", source: "data", value: apo });
+    if (iej != null) derived.push({ t: ti[iej], event: "ejection", source: "data", value: magT[iej] });
     if (ish != null) derived.push({ t: ti[ish], event: "shock", source: "data", value: az[ish] });
     if (tLand != null) derived.push({ t: tLand, event: "landing", source: "data" });
 
@@ -539,6 +560,7 @@ FV.Import = (() => {
       descent_rate_mps: descentRate, boost_s: tBurn != null ? tBurn - tLaunch : null, boost_imu_samples: boostN,
       imu_hz: imuHz, baro_hz: baroHz, imu_gaps: gaps, clipped_samples: clipped,
       t_shock: ish != null ? ti[ish] : null, shock_mps2: ish != null ? az[ish] : null, t_landing: tLand,
+      t_ejection: iej != null ? ti[iej] : null,
     };
     if (hasGyro) { stats.max_spin_dps = maxSpin; stats.gyro_bias_dps = att.bias; stats.pad_tilt_deg = att.padTilt; }
 

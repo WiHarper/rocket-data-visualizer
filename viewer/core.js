@@ -145,10 +145,14 @@ FV.prepare = function (raw) {
     launch: 0,
     burnout: (find("burnout", "data") || find("burnout") || { t: null }).t,
     apogee: F.stats.t_apogee - F.t_launch_abs,
+    // shock: the ejection, or when the charge shows separately (eject), the chute opening.
     shock: F.stats.t_shock != null ? F.stats.t_shock - F.t_launch_abs : null,
+    eject: F.stats.t_ejection != null ? F.stats.t_ejection - F.t_launch_abs : null,
     landing: F.stats.t_landing != null ? F.stats.t_landing - F.t_launch_abs : null,
     pyro: (find("pyro") || { t: null }).t,
   };
+  // Separation: the charge if it was seen on its own, else the (single) ejection shock.
+  F.ev.sep = F.ev.eject ?? F.ev.shock;
   // State runs for the coloured band.
   F.stateRuns = [];
   if (F.status) {
@@ -220,7 +224,7 @@ FV.computeTrack = function (F) {
   F.track = null;
   if (!F.has_gyro) return;
   const imu = F.imu, e = F.ev;
-  const tStop = (e.shock != null && e.shock > e.apogee - 3 ? e.shock : e.apogee + 1) - 0.03;
+  const tStop = (e.sep != null && e.sep > e.apogee - 3 ? e.sep : e.apogee + 1) - 0.03;
   const world = (i) => {
     const f = [imu.ax[i], imu.ay[i], imu.az[i]], [w, x, y, z] = FV.quatAt(imu, imu.t[i]);
     const cx = y * f[2] - z * f[1], cy = z * f[0] - x * f[2], cz = x * f[1] - y * f[0];
@@ -375,7 +379,7 @@ FV.autoFactor = function (F, x) {
   const e = F.ev;
   const zones = [
     [e.launch - 0.6, (e.burnout ?? 1.5) + 0.6, 0.1],
-    [e.shock != null ? e.shock - 0.4 : NaN, e.shock + 0.9, 0.15],
+    [e.sep != null ? e.sep - 0.4 : NaN, e.shock + 0.9, 0.15],
     [e.apogee - 1.2, e.apogee + 0.8, 0.4],
     [e.landing != null ? e.landing - 0.6 : NaN, e.landing + 1.5, 0.4],
   ];

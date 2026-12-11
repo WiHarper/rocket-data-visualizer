@@ -244,7 +244,9 @@ FV.Scene = class {
     this.apo = Math.max(30, F.stats.apogee_agl_m);
     const e = F.ev;
     // Ejection: the shock near apogee if there is one, else a second after apogee.
-    this.tEj = e.shock != null && e.shock > e.apogee - 3 ? e.shock : e.apogee + 1;
+    this.tEj = e.sep != null && e.sep > e.apogee - 3 ? e.sep : e.apogee + 1;
+    // Chute opening: the measured opening if the charge was seen separately, else with the ejection.
+    this.tOpen = e.eject != null && e.shock != null && e.shock > this.tEj ? e.shock : this.tEj;
     this.tBurn = e.burnout ?? 1.6;
     // Sideways estimate (see FV.computeTrack): the rocket weathercocks into the wind, so the
     // decorative wind blows back along the track; ground height where it lands.
@@ -917,7 +919,7 @@ FV.Scene = class {
       else if (t < coast) frameH = 4.5 + 0.45 * alt;
       else if (t < land + 1) frameH = Math.max(4, 0.05 * dist);
       else { want[0] = L[0]; want[1] = this.landY + 0.3; want[2] = L[1]; frameH = 5; }
-      if (t > this.tEj && t < land + 1) want[1] += 0.35; // rocket and chute together
+      if (t > this.tOpen && t < land + 1) want[1] += 0.35; // rocket and chute together
       const d = Math.hypot(want[0] - C.x, want[1] - C.y, want[2] - C.z);
       const wantF = Math.log(Math.min(40, Math.max(0.9, (2 * Math.atan(frameH / 2 / d) * 180) / Math.PI)));
       // Critically damped followers: pan/tilt quick, zoom slower.
@@ -1043,7 +1045,7 @@ FV.Scene = class {
       if (s.chase) anchor.sub(new THREE.Vector3(s.chase[0], s.chase[2], -s.chase[1]));
       // Under the chute: frame rocket and canopy together (aim higher, step back), until it lands.
       const land = F.ev.landing ?? Infinity;
-      const frame = Math.min(1, Math.max(0, (t - this.tEj - 0.2) / 1.2)) * (1 - Math.min(1, Math.max(0, (t - land - 0.5) / 1.5)));
+      const frame = Math.min(1, Math.max(0, (t - this.tOpen - 0.2) / 1.2)) * (1 - Math.min(1, Math.max(0, (t - land - 0.5) / 1.5)));
       const fr = frame * frame * (3 - 2 * frame);
       anchor.y += 0.3 * fr * k;
       const zoom = 1 + 0.8 * fr;
@@ -1134,8 +1136,13 @@ FV.Scene = class {
       return;
     }
     // Phase 1 (0-0.3 s): the nose flies off along the axis. Phase 2: it drops to hang on the cord,
-    // tip down, while the chute pulls out and inflates above.
-    const sep = sm(0, 0.3, dt), hang = sm(0.25, 1.0, dt), infl = sm(0.35, 1.0, dt);
+    // tip down, while the chute pulls out and inflates above. When the chute opened measurably later
+    // than the charge (gap), it trails as a narrow streamer on its lines until then, and inflates
+    // with the opening jolt.
+    const gap = this.tOpen - this.tEj, late = gap > 0.2;
+    const sep = sm(0, 0.3, dt), hang = sm(0.25, late ? gap + 0.6 : 1.0, dt);
+    const infl = late ? 0.12 * sm(0.3, gap, dt) + 0.88 * sm(gap - 0.05, gap + 0.45, dt) : sm(0.35, 1.0, dt);
+    const lineOut = late ? sm(0.2, gap * 0.85, dt) : 0;
     const lying = sm(land + 0.2, land + 1.6, t);
     const cordLen = 0.5 * k;
     const conf = P.pos.clone().addScaledVector(up, cordLen);
@@ -1158,7 +1165,7 @@ FV.Scene = class {
     const canopyBase = conf.clone().addScaledVector(up, 0.2 * k * Math.max(0.3, infl));
     const groundCanopy = new THREE.Vector3(L[0] + 0.55 * k, ly + 0.01, L[1] + 0.4 * k);
     this.canopy.visible = true;
-    this.canopy.position.copy(nosePos.clone().lerp(canopyBase, Math.min(1, infl * 1.4))).lerp(groundCanopy, lying);
+    this.canopy.position.copy(nosePos.clone().lerp(canopyBase, Math.min(1, Math.max(infl * 1.4, lineOut)))).lerp(groundCanopy, lying);
     this.canopy.scale.set(rad * k * (1 - 0.25 * lying), hgt * k * (1 - 0.75 * lying), rad * k * (1 - 0.45 * lying));
     this.canopy.quaternion.identity();
     const flat = lying > 0.5;
