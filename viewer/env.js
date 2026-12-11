@@ -9,8 +9,8 @@
 
 // Sky photo per preset; az = sun azimuth in the scene (rad, three.js x/z), gain = relative exposure.
 FV.PRESETS = {
-  midday: { sky: "midday", az: 0.96, gain: 1.0, clouds: 0.22, fogDensity: 0.85e-4 },
-  golden: { sky: "golden", az: 0.34, gain: 0.85, clouds: 0.18, fogDensity: 1.05e-4 },
+  midday: { sky: "midday", az: 0.96, gain: 1.0, clouds: 0.22, fogDensity: 0.5e-4 },
+  golden: { sky: "golden", az: 0.34, gain: 0.85, clouds: 0.18, fogDensity: 0.62e-4 },
 };
 
 const WHITE = new THREE.Color(1, 1, 1);
@@ -70,7 +70,6 @@ FV.SITE = {
     { cx: 150, cz: -98, hx: 72, hz: 20, rot: -0.005 }, // buildings along the road
     { cx: 330, cz: -82, hx: 50, hz: 30, rot: -0.005 }, // walled compound
     { cx: -150, cz: 120, hx: 16, hz: 14, rot: 0.4 }, // bunker on the north track
-    { cx: -420, cz: -430, hx: 280, hz: 16, rot: 0.6, col: "rgba(238,228,206,0.96)" }, // dirt airstrip
   ],
   roads: [
     [[[-4100, -120], [4100, -160]], 7],
@@ -304,17 +303,46 @@ FV.Env = class {
     // Orange-tan desert (relative to the base, so the photo ground warms up).
     x.fillStyle = "#bc9262";
     x.fillRect(0, 0, N, N);
-    for (let i = 0; i < 900; i++) {
-      const r = px(40 + this.rnd() * 350);
+    // Broad patches, lighter and redder, at random angles (stretched ones all one way read as streaks).
+    for (let i = 0; i < 700; i++) {
+      const r = px(40 + this.rnd() * 300);
       const g = x.createRadialGradient(0, 0, 0, 0, 0, r);
-      const col = this.rnd() < 0.5 ? "128,108,80" : "206,190,156";
-      g.addColorStop(0, `rgba(${col},0.18)`); g.addColorStop(1, `rgba(${col},0)`);
-      x.save(); x.translate(this.rnd() * N, this.rnd() * N); x.scale(1, 0.5 + this.rnd()); x.fillStyle = g;
+      const col = ["128,104,76", "206,188,152", "176,112,70"][Math.floor(this.rnd() * 3)];
+      g.addColorStop(0, `rgba(${col},0.16)`); g.addColorStop(1, `rgba(${col},0)`);
+      x.save(); x.translate(this.rnd() * N, this.rnd() * N); x.rotate(this.rnd() * 6.283); x.scale(1, 0.6 + this.rnd() * 0.5); x.fillStyle = g;
       x.beginPath(); x.arc(0, 0, r, 0, 7); x.fill(); x.restore();
     }
+    // Washes: meandering pale sandy channels, wider ones and many faint ones, and old vehicle tracks.
+    const meander = (x0, z0, a0, len, w, col, wob) => {
+      let a = a0, mx = x0, mz = z0;
+      x.strokeStyle = col; x.lineWidth = Math.max(0.6, px(w)); x.lineCap = "round"; x.beginPath(); x.moveTo(X(mx), X(mz));
+      for (let s = 0; s < len; s += 25) { a += (this.rnd() - 0.5) * wob; mx += Math.cos(a) * 25; mz += Math.sin(a) * 25; x.lineTo(X(mx), X(mz)); }
+      x.stroke();
+    };
+    for (let i = 0; i < 14; i++) meander((this.rnd() - 0.5) * 7000, (this.rnd() - 0.5) * 7000, this.rnd() * 6.28, 1500 + this.rnd() * 3000, 10 + this.rnd() * 14, "rgba(214,196,160,0.35)", 0.5);
+    for (let i = 0; i < 70; i++) meander((this.rnd() - 0.5) * 7000, (this.rnd() - 0.5) * 7000, this.rnd() * 6.28, 400 + this.rnd() * 1500, 3 + this.rnd() * 3, "rgba(212,194,158,0.28)", 0.7);
+    for (let i = 0; i < 40; i++) meander((this.rnd() - 0.5) * 5000, (this.rnd() - 0.5) * 5000, this.rnd() * 6.28, 300 + this.rnd() * 900, 2.5, "rgba(206,188,152,0.22)", 0.15);
+    // Scrub: dense dark specks (bushes and their shade, as in an aerial photo), in patches of
+    // thicker and thinner growth; none on graded ground or roads.
+    {
+      const img = x.getImageData(0, 0, N, N), d = img.data, Ev = FV.Env;
+      for (let i = 0; i < 520000; i++) {
+        const u = this.rnd() * N, v = this.rnd() * N, mx = ((u - N / 2) / N) * EXT, mz = ((v - N / 2) / N) * EXT;
+        const dens = Ev.fbm(mx / 700 + 3, mz / 700 - 1, 3);
+        if (this.rnd() > dens * dens * 2.2) continue;
+        if (Math.hypot(mx, mz) < 600 && this.cleared(mx, mz)) continue;
+        const k = ((v | 0) * N + (u | 0)) * 4, s = 0.62 + this.rnd() * 0.15;
+        d[k] *= s; d[k + 1] *= s; d[k + 2] *= s * 0.97;
+      }
+      x.putImageData(img, 0, 0);
+    }
+    // Painted only beyond 1.5 km: closer, the strips in buildRoads draw them sharp (painted ones
+    // showed as a soft halo around the strips).
     x.strokeStyle = "rgba(222,206,174,0.6)"; x.lineCap = "round"; x.lineJoin = "round";
+    x.save(); x.beginPath(); x.rect(0, 0, N, N); x.arc(X(0), X(0), px(1450), 0, 7, true); x.clip("evenodd");
     const road = (pts, w) => { x.lineWidth = Math.max(1, px(w)); x.beginPath(); pts.forEach(([a, b], i) => (i ? x.lineTo(X(a), X(b)) : x.moveTo(X(a), X(b)))); x.stroke(); };
     for (const [pts, w] of FV.SITE.roads) road(pts, w);
+    x.restore();
     // Graded ground: pale, packed dirt.
     const rect = (R, col) => { x.save(); x.translate(X(R.cx), X(R.cz)); x.rotate(R.rot); x.fillStyle = col; x.fillRect(-px(R.hx), -px(R.hz), 2 * px(R.hx), 2 * px(R.hz)); x.restore(); };
     rect(FV.SITE.graded, "rgba(226,211,178,0.96)");
@@ -738,6 +766,65 @@ FV.Env = class {
     return false;
   }
 
+  // Sun shadows on the ground for props beyond the sun's shadow map (it covers only the pad area, so
+  // the buildings further out stood on the ground without one and looked like toys): each prop's
+  // box (instances one by one) is projected along the sun onto the ground and the outline filled,
+  // dark and see-through. Rebuilt when the sun or the shadow reach changes. Props the map covers
+  // fully get their real shadows instead.
+  bakeShadows() {
+    if (!this.props) return;
+    if (this.shadowMesh) { this.group.remove(this.shadowMesh); this.shadowMesh.geometry.dispose(); }
+    const R = (this.shadowR || 45) * 0.85, s = this.sunDir, el = Math.max(0.08, s.y), k = Math.sqrt(1 - el * el) / el;
+    const dx = -s.x / Math.hypot(s.x, s.z) * k, dz = -s.z / Math.hypot(s.x, s.z) * k;
+    const pos = [], b = new THREE.Box3(), c = new THREE.Vector3();
+    const hull = (P) => { // convex hull (monotone chain) of [x, z] points
+      P.sort((a, q) => a[0] - q[0] || a[1] - q[1]);
+      const cr = (o, a, q) => (a[0] - o[0]) * (q[1] - o[1]) - (a[1] - o[1]) * (q[0] - o[0]);
+      const lo = [], up = [];
+      for (const p of P) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+      for (let i = P.length - 1; i >= 0; i--) { const p = P[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+      return lo.slice(0, -1).concat(up.slice(0, -1));
+    };
+    const cast = (corners) => {
+      let far = 0, g0 = Infinity;
+      for (const p of corners) { far = Math.max(far, Math.hypot(p.x, p.z)); g0 = Math.min(g0, p.y); }
+      if (far < R) return; // inside the real shadow map
+      const P = [];
+      for (const p of corners) { const h = Math.max(0, p.y - g0); P.push([p.x + dx * h, p.z + dz * h]); P.push([p.x, p.z]); }
+      const H = hull(P); if (H.length < 3) return;
+      let cx = 0, cz = 0; for (const [x, z] of H) { cx += x; cz += z; } cx /= H.length; cz /= H.length;
+      const y = (x, z) => this.H(x, z) + 0.06;
+      for (let i = 0; i < H.length; i++) { const [ax, az] = H[i], [bx, bz] = H[(i + 1) % H.length]; pos.push(cx, y(cx, cz), cz, bx, y(bx, bz), bz, ax, y(ax, az), az); }
+    };
+    const boxCorners = (bb) => { const o = []; for (const X of [bb.min.x, bb.max.x]) for (const Y of [bb.min.y, bb.max.y]) for (const Z of [bb.min.z, bb.max.z]) o.push(new THREE.Vector3(X, Y, Z)); return o; };
+    this.props.updateMatrixWorld(true);
+    for (const o of this.props.children) {
+      if (!o.visible) continue;
+      if (o.isInstancedMesh && o.userData.items) {
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        const gb = o.geometry.boundingBox, m = new THREE.Matrix4();
+        o.userData.items.forEach((it, i) => { o.getMatrixAt(i, m); if (m.elements[0] === 0 && m.elements[5] === 0) return; cast(boxCorners(gb).map((p) => p.applyMatrix4(m).applyMatrix4(o.matrixWorld))); });
+        continue;
+      }
+      // Groups: each child mesh on its own (an L-shaped building, a tower's posts), small parts skipped.
+      o.traverse((m) => {
+        if (!m.isMesh || m.material.transparent || !m.castShadow) return;
+        b.setFromObject(m); b.getSize(c);
+        if (c.x * c.y * c.z < 0.02 && Math.max(c.x, c.y, c.z) < 1.5) return;
+        if (m.geometry.boundingBox == null) m.geometry.computeBoundingBox();
+        cast(boxCorners(m.geometry.boundingBox).map((p) => p.applyMatrix4(m.matrixWorld)));
+      });
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    const mat = new THREE.MeshBasicMaterial({ color: 0x2a2018, transparent: true, opacity: 0.42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    // Overlapping shadows must not darken twice: stencil each pixel once.
+    mat.stencilWrite = true; mat.stencilRef = 1; mat.stencilFunc = THREE.NotEqualStencilFunc; mat.stencilZPass = THREE.ReplaceStencilOp;
+    this.shadowMesh = new THREE.Mesh(g, mat);
+    this.shadowMesh.renderOrder = 2;
+    this.group.add(this.shadowMesh);
+  }
+
   // Hide the props within r metres of (x, z) (where a flight lands: no rocket on a roof), showing any
   // hidden for the previous flight again. Instanced ones are hidden one instance at a time.
   keepClear(x, z, r) {
@@ -752,6 +839,7 @@ FV.Env = class {
       v.copy(sph.center);
       o.visible = !(Math.hypot(v.x - x, v.z - z) < r + sph.radius);
     }
+    this.bakeShadows();
   }
 
   // Graded or driven on: no plants or rocks.
@@ -1175,11 +1263,12 @@ FV.Env = class {
     const C = (h) => new THREE.Color(h), M = (x, y, z, ry = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(1, 1, 1));
     const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
     const o = new THREE.Object3D();
-    const place = (x, z, ry, c, y = 0) => { o.position.set(x, this.H(x, z) + y, z); o.rotation.set(0, ry, 0); o.scale.set(1, 1, 1); o.updateMatrix(); return { p: o.position.clone(), m: o.matrix.clone(), c: c ? C(c) : undefined }; };
+    const place = (x, z, ry, c, y = 0, sx = 1) => { o.position.set(x, this.H(x, z) + y, z); o.rotation.set(0, ry, 0); o.scale.set(sx, 1, 1); o.updateMatrix(); return { p: o.position.clone(), m: o.matrix.clone(), c: c ? C(c) : undefined }; };
+    const j = (a) => (this.rnd() - 0.5) * 2 * a; // jitter: nothing out here was placed with a ruler
     const vmat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.05 });
 
     // Office trailer, 12 x 3.6 m: white box on a skirt, windows, a door with steps, a roof cap, AC unit.
-    const white = C(0xffffff), skirt = C(0x8a8478), glass = C(0x1e2328), trim = C(0x6c7078);
+    const white = C(0xd9d6ce), skirt = C(0x7a7468), glass = C(0x1e2328), trim = C(0x6c7078);
     const tParts = [
       { geo: B(12, 2.7, 3.6), m: M(0, 2.05, 0), c: white },
       { geo: B(11.8, 0.7, 3.4), m: M(0, 0.35, 0), c: skirt },
@@ -1192,9 +1281,15 @@ FV.Env = class {
     const trailer = this.merge(tParts);
     const trailers = [];
     // Along the road, south side of the graded square, and in the compound (two rows).
-    for (let i = 0; i < 6; i++) trailers.push(place(95 + i * 15, -104, -0.005 + Math.PI / 2, i % 3 ? 0xf2f2ee : 0xe8e2d4));
-    for (let i = 0; i < 4; i++) trailers.push(place(-78 + i * 4.6, -100 + (i % 2) * 0.4, 0.05 + Math.PI / 2, 0xf4f3ef));
-    for (let r = 0; r < 2; r++) for (let i = 0; i < 6; i++) trailers.push(place(292 + i * 13, -95 + r * 22, -0.005 + (i % 2 ? 0 : 0.02), r ? 0xeeeeea : 0xf6f5f0));
+    const tint = () => [0xf2f2ee, 0xe8e2d4, 0xefe9dc, 0xdfdcd4, 0xf1eee6][Math.floor(this.rnd() * 5)];
+    { let x = 92; for (let i = 0; i < 6; i++) { trailers.push(place(x + j(1.5), -104 + j(2.5), Math.PI / 2 + j(0.08), tint(), 0, 0.75 + this.rnd() * 0.35)); x += 11 + this.rnd() * 9; } }
+    for (let i = 0; i < 4; i++) trailers.push(place(-78 + i * 4.8 + j(0.6), -100 + j(1.5), Math.PI / 2 + 0.05 + j(0.05), tint(), 0, 0.8 + this.rnd() * 0.25));
+    // The compound: trailers parked in loose rows, a few turned, gaps, some shorter.
+    for (let r = 0; r < 3; r++) for (let i = 0; i < 6; i++) {
+      if (this.rnd() < 0.25) continue;
+      const turned = this.rnd() < 0.15;
+      trailers.push(place(292 + i * 13 + j(2.5), -102 + r * 14 + j(2), (turned ? Math.PI / 2 : 0) + j(0.06), tint(), 0, 0.7 + this.rnd() * 0.4));
+    }
     this.chunked(trailer, vmat, trailers, 200, true, this.props);
 
     // Shipping containers: corrugated sides, door bars at one end; each its own paint.
@@ -1203,7 +1298,8 @@ FV.Env = class {
     for (const sz of [-0.6, -0.3, 0.3, 0.6]) cParts.push({ geo: B(0.05, 2.4, 0.05), m: M(3.05, 1.3, sz), c: C(0xb0b0b0) });
     const cont = this.merge(cParts);
     const conts = [[-70, 32, 0.1, 0x8e3b2a], [-73, 27, 0.1, 0x2f5d8a], [205, -110, Math.PI / 2, 0x3f6b45], [212, -110, Math.PI / 2, 0xa7552f],
-      [120, -82, 0, 0xc9b48a], [127, -82, 0, 0x7a2e26], [255, -100, 0.3, 0x2b4f7a], [40, -96, 0.05, 0x9c4a32]].map(([x, z, ry, c]) => place(x, z, ry, c));
+      [120, -82, 0, 0xc9b48a], [127, -82, 0, 0x7a2e26], [255, -100, 0.3, 0x2b4f7a], [40, -96, 0.05, 0x9c4a32],
+      [300, -64, 0.04, 0x4d5e3c], [318, -63, -0.03, 0xa0522d], [352, -61, 1.6, 0x2b4f7a], [368, -96, 0.1, 0x8e3b2a]].map(([x, z, ry, c]) => place(x + j(1), z + j(1), ry + j(0.05), c));
     this.chunked(cont, weathered(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.35 }), { dust: 0.4, grime: 0.6, scratch: 0.3, scale: 0.6 }), conts, 200, true, this.props);
 
     // Sheds with a pitched roof.
@@ -1218,7 +1314,7 @@ FV.Env = class {
       const cx = corr.getContext("2d");
       for (let i = 0; i < 256; i++) { const v = 150 + 90 * Math.sin((i / 256) * Math.PI * 2 * 32); cx.fillStyle = `rgb(${v},${v},${v})`; cx.fillRect(i, 0, 1, 4); }
       const bump = new THREE.CanvasTexture(corr); bump.wrapS = bump.wrapT = THREE.RepeatWrapping; bump.repeat.set(1, 6);
-      const shell = new THREE.Mesh(new THREE.CylinderGeometry(R, R, Lh, 40, 1, true, -Math.PI / 2, Math.PI).rotateZ(Math.PI / 2), std(0xcfd3d6, { metalness: 0.55, roughness: 0.45, bumpMap: bump, bumpScale: 1.5, side: THREE.DoubleSide }));
+      const shell = new THREE.Mesh(new THREE.CylinderGeometry(R, R, Lh, 40, 1, true, -Math.PI / 2, Math.PI).rotateZ(Math.PI / 2), std(0xc4c7c9, { metalness: 0.35, roughness: 0.62, bumpMap: bump, bumpScale: 1.5, side: THREE.DoubleSide }));
       shell.castShadow = shell.receiveShadow = true;
       g.add(shell);
       for (const s of [-1, 1]) {
@@ -1474,7 +1570,7 @@ FV.Env = class {
     }
 
     // 3. More slabs with low blocks and pedestals; black blast posts; a rail rack.
-    for (const [x, z, w, d, ry] of [[14, -27, 3.2, 2.4, -0.1], [-21, 31, 4, 3, 0.3], [52, 9, 3.6, 2.6, 0.15], [-52, -12, 3, 3, 0]]) {
+    for (const [x, z, w, d, ry] of [[14, -27, 3.2, 2.4, -0.1], [-21, 31, 4, 3, 0.3], [56, 4, 3.6, 2.6, 0.15], [-52, -12, 3, 3, 0]]) {
       const g = groupAt(x, z, ry);
       slab(g, w, d);
       box(1.2, 0.35, 0.8, slabMat, w / 2 - 0.9, 0, 0, 0.1, g);
@@ -1512,30 +1608,75 @@ FV.Env = class {
       box(0.9, 0.18, 0.45, std(0x55585c, { metalness: 0.5 }), 0.35, 0, 0, 9.9, lp);
     }
 
-    // 5. Telehandler: teal chassis, cab, four big tyres, a boom with forks.
+    // 5. Telehandler: low chassis with a sloped engine bay on the right, the glass cab on the left, a
+    //    counterweight at the back, four big lug tyres, and a boom from the back over the top with a
+    //    hydraulic ram, a fork carriage and forks.
     {
-      const g = groupAt(52, -40, 2.4), paint = std(0x2c8c93, { roughness: 0.45, metalness: 0.3, wscale: 1.5 });
-      box(4.6, 0.9, 1.6, paint, 0, 0, 0, 0.75, g);
-      box(1.2, 1.5, 1.0, paint, -0.4, -0.35, 0, 1.65, g); // cab
-      box(1.1, 1.0, 0.02, std(0x1b2226, { roughness: 0.05, metalness: 0.2 }), -0.4, 0.16, 0, 2.0, g);
-      const tyre = new THREE.CylinderGeometry(0.62, 0.62, 0.5, 28).rotateX(Math.PI / 2), tmat = std(0x1c1c1c, { roughness: 0.95, wscale: 3 });
-      for (const x of [-1.5, 1.5]) for (const z of [-0.95, 0.95]) add(tyre, tmat, x, 0.62, z, 0, g);
-      const boom = new THREE.Group(); boom.position.set(-1.9, 1.5, 0.45); boom.rotation.z = -0.32; g.add(boom);
-      box(5.2, 0.45, 0.4, paint, 2.6, 0, 0, -0.22, boom);
-      for (const z of [-0.3, 0.3]) box(1.1, 0.06, 0.12, std(0x3a3a3a, { metalness: 0.5 }), 5.6, z, 0, -0.5, boom);
+      const g = groupAt(52, -40, 2.4), paint = std(0x2f8f96, { roughness: 0.42, metalness: 0.3, wscale: 1.5 });
+      const darkM = std(0x2a2c2e, { roughness: 0.6, metalness: 0.4 }), glassM = std(0x22313a, { roughness: 0.05, metalness: 0.3 });
+      box(4.4, 0.35, 1.2, darkM, 0, 0, 0, 0.55, g); // frame
+      box(1.9, 0.75, 0.75, paint, 0.6, 0.55, 0, 0.85, g); // engine bay (right side)
+      box(0.5, 0.95, 2.1, paint, -2.15, 0, 0, 0.7, g); // counterweight
+      // Cab: posts, roof, glass all round.
+      const cx = 0.2, cz = -0.5;
+      for (const [px, pz] of [[-0.45, -0.42], [0.45, -0.42], [-0.45, 0.42], [0.45, 0.42]]) bar(g, V(cx + px, 0.95, cz + pz), V(cx + px, 2.45, cz + pz), 0.06, darkM);
+      box(1.05, 0.08, 1.0, paint, cx, cz, 0, 2.45, g);
+      for (const [px, pz, w, d] of [[0.47, 0, 0.02, 0.8], [-0.47, 0, 0.02, 0.8], [0, -0.44, 0.85, 0.02], [0, 0.44, 0.85, 0.02]]) box(w, 1.3, d, glassM, cx + px, cz + pz, 0, 1.05, g);
+      box(0.6, 0.5, 0.5, darkM, cx - 0.1, cz, 0, 1.0, g); // seat
+      // Tyres: lugged (a ring of lugs on a lathed tyre) on yellow-grey rims.
+      const tyre = new THREE.LatheGeometry([new THREE.Vector2(0.32, -0.25), new THREE.Vector2(0.58, -0.25), new THREE.Vector2(0.62, -0.18), new THREE.Vector2(0.62, 0.18), new THREE.Vector2(0.58, 0.25), new THREE.Vector2(0.32, 0.25)], 36).rotateX(Math.PI / 2);
+      const tm = std(0x1b1b1b, { roughness: 0.95, wscale: 3 }), rim = std(0xb9b39b, { metalness: 0.5, roughness: 0.45 });
+      for (const x of [-1.45, 1.45]) for (const z of [-0.95, 0.95]) {
+        add(tyre, tm, x, 0.62, z, 0, g);
+        add(new THREE.CylinderGeometry(0.32, 0.32, 0.4, 20).rotateX(Math.PI / 2), rim, x, 0.62, z, 0, g);
+        for (let k = 0; k < 14; k++) { const a = (k / 14) * 6.283; const lug = box(0.09, 0.05, 0.22, tm, x + Math.cos(a) * 0.63, z + 0.1 * (k % 2 ? 1 : -1), a + Math.PI / 2, 0.62 + Math.sin(a) * 0.63 - 0.025, g); lug.rotation.set(0, 0, a + Math.PI / 2); }
+      }
+      // Boom: pivot at the back on the right, over the engine bay, out past the front; ram under it.
+      const boom = new THREE.Group(); boom.position.set(-1.7, 1.55, 0.25); boom.rotation.z = -0.12; g.add(boom);
+      box(5.4, 0.42, 0.38, paint, 2.7, 0, 0, -0.21, boom);
+      box(4.0, 0.32, 0.3, paint, 4.6, 0, 0, -0.16, boom); // telescoping section
+      bar(g, V(0.2, 0.9, 0.25), V(1.3, 1.45, 0.25), 0.12, std(0xb7bcc2, { metalness: 0.8, roughness: 0.3 })); // ram
+      const carriage = V(-1.7 + Math.cos(-0.12) * 6.6, 1.55 + Math.sin(-0.12) * 6.6, 0.25);
+      box(0.12, 0.9, 1.2, darkM, carriage.x, carriage.z, 0, carriage.y - 0.75, g);
+      for (const z of [-0.35, 0.35]) box(1.1, 0.05, 0.12, darkM, carriage.x + 0.55, carriage.z + z, 0, carriage.y - 0.78, g);
+      box(0.15, 0.08, 0.3, std(0xffb22e, { roughness: 0.4, emissive: 0x331a00 }), cx, cz, 0, 2.5, g); // beacon
     }
 
     // 7. From the aerial views: long slabs with rails lying on stands (some raised on a pivot), the big
     //    marked circle pad, trailers with solar arrays and a container line along the east edge, a row
     //    of small bermed huts, a bermed bunker in a corner, a fence line, soot under the gantry.
-    for (const [x, z, ry, raise] of [[-40, -30, 0.6, 0], [-58, -28, 0.4, 0.22], [-30, -54, 0.9, 0], [45, -62, -0.5, 0.3], [-62, -50, 0.3, 0], [8, -50, 1.3, 0.15]]) {
+    // Tilt-up rail launchers: a 9 m T-slot rail on a hinge at the blast end, resting on a steel cradle
+    // when lowered for loading, or raised to ~80° on a strut; a deflector plate, a winch post, a
+    // concrete slab under it. Tall (raised) ones only where they stay out of the tripod's view.
+    const railTex = (() => { const c = document.createElement("canvas"); c.width = 64; c.height = 4; const x = c.getContext("2d"); x.fillStyle = "#c9ced3"; x.fillRect(0, 0, 64, 4); x.fillStyle = "#3a3d42"; x.fillRect(27, 0, 10, 4); x.fillStyle = "rgba(255,255,255,0.35)"; x.fillRect(4, 0, 3, 4); x.fillRect(57, 0, 3, 4); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+    const railMat = std(0xffffff, { map: railTex, metalness: 0.8, roughness: 0.35 });
+    for (const [x, z, ry, up] of [[-50, -62, 0.6, 0], [-66, -30, 0.35, 0], [-30, -56, 0.9, 0], [45, -62, -0.5, 1], [-62, -48, 0.25, 0], [52, 22, 0.3, 1], [-22, 46, -0.4, 1]]) {
       const g = groupAt(x, z, ry);
-      slab(g, 10, 1.8);
-      const R = new THREE.Group(); R.position.set(-4.3, 0.45, 0); R.rotation.z = raise; g.add(R);
-      add(new THREE.BoxGeometry(9, 0.045, 0.045), alu, 4.5, 0, 0, 0, R);
-      for (const px of [0.4, 4.5, 8.4]) bar(g, V(-4.3 + px * Math.cos(raise), 0.05, 0), V(-4.3 + px * Math.cos(raise), 0.45 + px * Math.sin(raise) - 0.02, 0), 0.06, raise ? tan : steel);
-      box(0.6, 0.02, 0.6, rust, -4.4, 0, 0.3, 0.1, g);
-      pedestal(x + Math.sin(ry) * 1.6, z + Math.cos(ry) * 1.6, ry);
+      slab(g, 10.5, 2.2);
+      // Hinge end (x = -4.6): two cheek plates, a pin, an angled deflector plate below the rail.
+      for (const s of [-1, 1]) box(0.5, 0.9, 0.04, tan, -4.6, s * 0.16, 0, 0.1, g);
+      add(new THREE.CylinderGeometry(0.035, 0.035, 0.42, 12).rotateX(Math.PI / 2), steel, -4.6, 0.85, 0, 0, g);
+      const defl = box(0.9, 0.02, 0.9, rust, -4.0, 0, 0, 0.35, g); defl.rotation.z = 0.5;
+      const angle = up ? 1.38 : 0.0;
+      const R = new THREE.Group(); R.position.set(-4.6, 0.85, 0); R.rotation.z = angle; g.add(R);
+      const rl = add(new THREE.BoxGeometry(9, 0.0381, 0.0381), railMat, 4.5, 0.03, 0, 0, R);
+      rl.geometry.attributes.uv && rl.geometry.attributes.uv.array.forEach(() => {});
+      add(new THREE.BoxGeometry(9, 0.08, 0.12), tan, 4.5, -0.04, 0, 0, R); // backbone under the rail
+      for (let k = 0; k < 6; k++) bar(R, V(0.4 + k * 1.6, -0.08, 0), V(1.2 + k * 1.6, -0.25, 0), 0.04, tan); // truss
+      bar(R, V(0.2, -0.25, 0), V(8.8, -0.25, 0), 0.05, tan);
+      if (up) {
+        // Strut from the slab to the rail's middle.
+        const top = V(-4.6 + Math.cos(angle) * 3.5 - Math.sin(angle) * 0.25, 0.85 + Math.sin(angle) * 3.5, 0);
+        bar(g, V(-1.6, 0.1, 0), top, 0.07, tan);
+        for (const s of [-1, 1]) bar(g, V(-1.6, 0.1, s * 0.6), V(-1.6, 0.1, 0), 0.06, tan);
+      } else {
+        // Cradles holding it level for loading.
+        for (const cx of [-0.8, 2.6]) { for (const s of [-1, 1]) bar(g, V(cx, 0.1, s * 0.45), V(cx, 0.6, 0), 0.05, tan); bar(g, V(cx, 0.6, -0.2), V(cx, 0.6, 0.2), 0.05, tan); }
+      }
+      // Hand winch post at the hinge end, cable to the rail.
+      bar(g, V(-5.0, 0.1, 0.7), V(-5.0, 1.2, 0.7), 0.08, tan);
+      add(new THREE.CylinderGeometry(0.08, 0.08, 0.18, 14).rotateX(Math.PI / 2), black, -5.0, 1.05, 0.62, 0, g);
+      pedestal(x + Math.sin(ry) * 1.7, z + Math.cos(ry) * 1.7, ry);
     }
     {
       // Circle pad, 10 m: concrete with a painted ring and cross, and anchor bolts.
@@ -1650,8 +1791,8 @@ FV.Env = class {
     }
     x.putImageData(img, 0, 0);
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = this.aniso; tex.wrapT = THREE.RepeatWrapping;
-    const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 0.97, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
-    const pos = [], uv = [], idx = [];
+    const mat = new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, transparent: true, depthWrite: false, roughness: 0.97, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    const pos = [], uv = [], idx = [], col = [];
     for (const [pts, w0] of FV.SITE.roads) {
       const W = w0 * 1.25;
       // Resample the polyline every 3 m, out to 1.5 km.
@@ -1669,7 +1810,12 @@ FV.Env = class {
         let tx = qx - ox, tz = qz - oz; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
         const nx = -tz * W / 2, nz = tx * W / 2, base = pos.length / 3;
         if (i) v += Math.hypot(px - P[i - 1][0], pz - P[i - 1][1]) / (W * 4);
-        for (const s of [-1, 1]) { const X = px + nx * s, Z = pz + nz * s; pos.push(X, this.H(X, Z) + 0.03, Z); uv.push(s < 0 ? 0 : 1, v); }
+        // Ends fade out over 12 m (where a road starts at the graded ground, or leaves the strips' reach).
+        const along = (j) => { let d = 0; for (let k = Math.min(i, j) + 1; k <= Math.max(i, j); k++) d += Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]); return d; };
+        let endD = Math.min(along(0), along(P.length - 1));
+        if (Math.hypot(px, pz) > 1380) endD = Math.min(endD, (1500 - Math.hypot(px, pz)));
+        const fa = Math.max(0, Math.min(1, endD / 12));
+        for (const s of [-1, 1]) { const X = px + nx * s, Z = pz + nz * s; pos.push(X, this.H(X, Z) + 0.03, Z); uv.push(s < 0 ? 0 : 1, v); col.push(1, 1, 1, fa); }
         if (run) idx.push(run, run + 1, base, run + 1, base + 1, base);
         run = base;
       }
@@ -1677,6 +1823,7 @@ FV.Env = class {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 4));
     g.setAttribute("normal", new THREE.Float32BufferAttribute(new Float32Array(pos.length).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
     g.setIndex(idx);
     const m = new THREE.Mesh(g, mat);
@@ -2024,6 +2171,8 @@ FV.Env = class {
   // Cinematic on or off: the 4K photos in place of the 2K ones, and the wider scenery in place of
   // the live terrain. Only after loadCinematic.
   setCinematic(on) {
+    this.shadowR = on ? 100 : 45; // the sun's shadow map reach (scene.js); props beyond get baked shadows
+    this.bakeShadows();
     if (!this.cineGroup) return;
     for (const { uo, k } of this.texSlots) uo.value = on && this.texHD[k] ? this.texHD[k] : this.tex[k];
     this.cineGroup.visible = on;
@@ -2055,6 +2204,7 @@ FV.Env = class {
     u.uCloudAmb.value.set(0.72, 0.78, 0.9).multiplyScalar((A.skyE * G * 0.9) / Math.PI);
     this.haze.setRGB(...A.horizon).multiplyScalar(G * 1.05).multiply(new THREE.Color(1.04, 1.0, 0.94));
     this.buildEnvMap();
+    this.bakeShadows();
     return { sunCol: new THREE.Color(...A.sunCol), sunI: A.sunE * G, fog: this.haze, fogDensity: P.fogDensity, sunSky: A.sunCol };
   }
 
