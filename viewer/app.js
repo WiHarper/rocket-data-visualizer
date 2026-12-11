@@ -34,13 +34,13 @@ class App {
       stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), theme: $("theme"), hbar: $("hbar"), bsound: $("bsound"),
       flight: $("flight"), speed: $("speed"), auto: $("auto"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
-      xview: $("xview"), xq: $("xq"), xres: $("xres"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
+      xview: $("xview"), xq: $("xq"), xres: $("xres"), xspp: $("xspp"), xspprow: $("xspprow"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
       modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mcancel: $("mcancel"),
       quality: $("quality"), qinfo: $("qinfo"), blink: $("blink"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
       xmp4: $("xmp4"),
     };
     this.el.speed = new FV.Seg(this.el.speed);
-    for (const k of ["xview", "xq", "xres", "xfps"]) this.el[k] = new FV.Seg(this.el[k]);
+    for (const k of ["xview", "xq", "xres", "xfps", "xspp"]) this.el[k] = new FV.Seg(this.el[k]);
     this.el.cam = new FV.Seg(this.el.cam);
     if (!$("gate").hidden) return; // phone notice (viewer/gate.js)
     if (!document.createElement("canvas").getContext("webgl2")) {
@@ -360,8 +360,9 @@ class App {
   // Cinematic export settings, or null for the normal (real-time quality) export.
   cineOpts() {
     const el = this.el;
-    // Cinematic: 64 renders averaged per frame for clean edges; no motion blur or depth of field.
-    return el.xq.value === "cine" ? { res: el.xres.value, spp: 64, blur: false, dof: false } : null;
+    // Cinematic: 16 or 64 renders averaged per frame (edges, soft shadows, sky light); no motion blur
+    // or depth of field.
+    return el.xq.value === "cine" ? { res: el.xres.value, spp: +el.xspp.value, blur: false, dof: false } : null;
   }
 
   async runExport(kind) {
@@ -476,8 +477,9 @@ class App {
       const cine = el.xq.value === "cine";
       if (!cine) el.xres.value = "1080p";
       for (const b of el.xres.el.querySelectorAll("button")) b.disabled = !cine;
+      el.xspprow.hidden = !cine;
       el.xqhint.textContent = cine
-        ? "Cinematic adds 4K ground, denser plants out to the horizon, soft shadows and 64 renders per frame. Much slower: minutes per few seconds of video. The first one loads about 60 MB."
+        ? "Cinematic renders a much heavier scene: 3D ground, dense plants to the horizon, sky light and soft shadows, volumetric smoke, cloud shadows. Much slower: minutes per few seconds of video. 64 samples is cleaner than 16, four times slower. The first one loads extra scenery."
         : "Standard renders like the live view, in 1080p.";
     };
     el.xq.onchange = xq;
