@@ -21,6 +21,24 @@ FV.Seg = class {
   }
 };
 
+// Toggle group with the segmented look: each button on or off on its own, at least one always on.
+// .values: the data-v of every button that is on, in button order.
+FV.Toggles = class {
+  constructor(el) {
+    this.el = el;
+    el.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-v]");
+      if (!b) return;
+      if (b.classList.contains("on") && this.values.length === 1) return; // keep one on
+      b.classList.toggle("on");
+      b.setAttribute("aria-pressed", b.classList.contains("on"));
+      if (this.onchange) this.onchange();
+    });
+    for (const b of el.querySelectorAll("button[data-v]")) b.setAttribute("aria-pressed", b.classList.contains("on"));
+  }
+  get values() { return [...this.el.querySelectorAll("button[data-v].on")].map((b) => b.dataset.v); }
+};
+
 const EVENT_MARKS = [
   { ev: "launch", label: "Launch", c: "#ff8a3d" }, { ev: "burnout", label: "Burnout", c: "#4ea1ff" },
   { ev: "apogee", label: "Apogee", c: "#3ccf91" }, { ev: "shock", label: "Ejection", c: "#ff5a6a" },
@@ -40,7 +58,8 @@ class App {
       xmp4: $("xmp4"),
     };
     this.el.speed = new FV.Seg(this.el.speed);
-    for (const k of ["xview", "xq", "xres", "xfps", "xspp"]) this.el[k] = new FV.Seg(this.el[k]);
+    for (const k of ["xq", "xres", "xfps", "xspp"]) this.el[k] = new FV.Seg(this.el[k]);
+    this.el.xview = new FV.Toggles(this.el.xview);
     this.el.cam = new FV.Seg(this.el.cam);
     if (!$("gate").hidden) return; // phone notice (viewer/gate.js)
     if (!document.createElement("canvas").getContext("webgl2")) {
@@ -372,12 +391,18 @@ class App {
     el.modal.hidden = false;
     el.mtext.textContent = "Rendering";
     el.mbar.style.width = "0%";
-    const progress = (f, txt) => { el.mbar.style.width = (f * 100).toFixed(1) + "%"; el.mtext.textContent = `Rendering ${kind.toUpperCase()}: ${txt}`; };
+    // One file per selected shot, one after another.
+    const views = el.xview.values.map((k) => FV.EXPORT_VIEWS[k]);
+    let shot = "";
+    const progress = (f, txt) => { el.mbar.style.width = (f * 100).toFixed(1) + "%"; el.mtext.textContent = `Rendering ${kind.toUpperCase()}${shot}: ${txt}`; };
     try {
       const o = this.cineOpts();
-      const v = FV.EXPORT_VIEWS[el.xview.value];
-      if (kind === "png") await ex.png(o, progress, v);
-      else await ex.mp4(el.xrange.value, +el.xfps.value, progress, o, v);
+      for (let i = 0; i < views.length && !ex.cancel; i++) {
+        const v = views[i];
+        shot = views.length > 1 ? ` (${v.label}, ${i + 1} of ${views.length})` : "";
+        if (kind === "png") await ex.png(o, progress, v);
+        else await ex.mp4(el.xrange.value, +el.xfps.value, progress, o, v);
+      }
     } catch (e) {
       alert("Export failed: " + e.message);
       console.error(e);
@@ -484,7 +509,7 @@ class App {
     };
     el.xq.onchange = xq;
     xq();
-    el.xview.onchange = () => (el.xreadrow.hidden = el.xview.value === "dash");
+    el.xview.onchange = () => (el.xreadrow.hidden = !el.xview.values.some((k) => k !== "dash"));
     // Panels are manual popovers (Firefox closes automatic ones when a dropdown opens): close them on
     // a click outside the panel and its button, and on Esc.
     const panels = [...document.querySelectorAll(".panel[popover]")];

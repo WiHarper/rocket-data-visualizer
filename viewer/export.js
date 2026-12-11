@@ -7,7 +7,7 @@
 FV.EXPORT_VIEWS = {
   dash: { id: "dash", label: "dashboard", full: false, cam: null, tag: "" },
   chase: { id: "chase", label: "3D chase", full: true, cam: "chase", tag: "_3d_chase" },
-  ground: { id: "ground", label: "3D ground", full: true, cam: "ground", tag: "_3d_ground" },
+  ground: { id: "ground", label: "3D tripod", full: true, cam: "ground", tag: "_3d_tripod" },
 };
 
 FV.Exporter = class {
