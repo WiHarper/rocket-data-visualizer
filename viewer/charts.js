@@ -142,6 +142,7 @@ FV.Charts = class {
       cursor: { sync: { key: "fv" }, drag: { x: true, y: false, setScale: false }, points: { show: false }, y: false },
       select: { show: true },
       hooks: {
+        setCursor: [(u) => self.hover(u)],
         drawClear: [(u) => self.drawBands(u)],
         draw: [(u) => self.drawOverlay(u, top)],
         setSelect: [(u) => {
@@ -155,6 +156,16 @@ FV.Charts = class {
   }
 
   wire(u) {
+    const box = document.createElement("div");
+    box.className = "hv"; box.hidden = true;
+    const dots = u._spec.series.map((d) => {
+      const e = document.createElement("div");
+      e.className = "hvdot"; e.hidden = true; e.style.background = FV.T.ser(d.stroke);
+      return e;
+    });
+    u.over.append(...dots, box);
+    u._hover = { box, dots };
+    u.over.addEventListener("mouseenter", () => (this.hoverU = u));
     let down = null;
     u.over.addEventListener("mousedown", (e) => (down = [e.clientX, e.clientY]));
     u.over.addEventListener("mouseup", (e) => {
@@ -165,6 +176,37 @@ FV.Charts = class {
       down = null;
     });
     u.over.addEventListener("dblclick", () => { this.closeRange(); this.app.setChartWindow("full"); });
+  }
+
+  // Values under the mouse: uPlot shares the cursor between the charts, so hovering one calls this for
+  // each. A dot on every line and a small label by the cursor with the nearest sample's values; the
+  // hovered chart's label also has the time. Page elements over the canvas, so exports don't get them.
+  hover(u) {
+    const sp = u._spec, h = u._hover;
+    if (!h) return; // still being built
+    const x = u.cursor.left, data = sp.data[0];
+    const t = x >= 0 ? u.posToVal(x, "x") : NaN;
+    if (!(t >= data[0] && t <= data[data.length - 1])) { h.box.hidden = true; for (const d of h.dots) d.hidden = true; return; }
+    let rows = u === this.hoverU ? `<div class="t">${FV.fmtT(t)}</div>` : "";
+    sp.series.forEach((d, k) => {
+      // The nearest sample this line has (two-rate charts hold gaps where only the other one has data).
+      const v = sp.data[k + 1], has = (j) => v[j] != null && Number.isFinite(v[j]);
+      let a = FV.idx(data, t), b = a + 1;
+      while (a >= 0 && !has(a)) a--;
+      while (b < v.length && !has(b)) b++;
+      const i = a < 0 ? b : b >= v.length || t - data[a] <= data[b] - t ? a : b, dot = h.dots[k];
+      dot.hidden = i < 0 || i >= v.length;
+      if (dot.hidden) return;
+      const px = u.valToPos(data[i], "x"), py = u.valToPos(v[i], d.scale || "y");
+      dot.style.transform = `translate(${px}px, ${py}px)`;
+      const n = v[i].toFixed(d.unit === "g" ? 2 : d.unit === "°/s" ? 0 : 1).replace(/^-(?=[0.]+$)/, "").replace("-", "−");
+      rows += `<div><i style="background:${FV.T.ser(d.stroke)}"></i>${d.label && sp.series.length > 1 ? `<span>${d.label}</span>` : ""}<b>${n}</b>${d.unit[0] === "°" ? "" : " "}${d.unit}</div>`;
+    });
+    h.box.innerHTML = rows;
+    h.box.hidden = false;
+    // Right of the cursor, or left of it near the right edge.
+    const w = h.box.offsetWidth, g = 8 * this.s;
+    h.box.style.left = (x + g + w > u.over.clientWidth ? Math.max(0, x - g - w) : x + g) + "px";
   }
 
   // Range stats: min, max and mean of every line over [a, b], in a box by the selection, with a
