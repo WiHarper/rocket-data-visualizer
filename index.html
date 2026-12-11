@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TinyFC flight viewer</title>
+<title>Burnout</title>
 <meta name="description" content="Replay model rocket flights in 3D with synced charts: altitude, speed, acceleration and attitude from a tiny flight computer. Load your own CSV logs; they never leave your browser.">
 <meta name="theme-color" content="#1c1c1d">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Wilson Harper">
-<meta property="og:title" content="TinyFC flight viewer">
+<meta property="og:title" content="Burnout">
 <meta property="og:description" content="Replay model rocket flights in 3D with synced charts. Load your own CSV logs; they never leave your browser.">
-<meta property="og:url" content="https://visualizer.wilsonharper.net/">
-<meta property="og:image" content="https://visualizer.wilsonharper.net/og.jpg">
+<meta property="og:url" content="https://burnout.wilsonharper.net/">
+<meta property="og:image" content="https://burnout.wilsonharper.net/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
@@ -26,7 +26,7 @@
 <script src="viewer/loading.js"></script>
 
 <div id="gate" hidden>
-  <h1>TinyFC flight viewer</h1>
+  <h1>Burnout</h1>
   <p>This needs a computer: a big screen and a desktop graphics card.</p>
   <p><button id="gatego">Try anyway</button></p>
 </div>
@@ -107,6 +107,7 @@
     <option value="boost">Boost</option><option value="apogee">Apogee and ejection</option><option value="view">Chart zoom range</option>
   </select></div>
   <div class="frow"><span>Frame rate</span><div class="seg" id="xfps"><button data-v="30" class="on">30 fps</button><button data-v="60">60 fps</button></div></div>
+  <div class="frow"><span>Sound</span><label><input type="checkbox" id="xsound" checked> Include sound in the MP4</label></div>
   <div class="frow"><span>Quality</span><div class="seg" id="xq"><button data-v="std" class="on">Standard</button><button data-v="cine">Cinematic</button></div>
     <div class="seg" id="xres"><button data-v="1080p" class="on">1080p</button><button data-v="4k">4K</button></div></div>
   <p class="hint" id="xqhint">Standard renders like the live view, in 1080p.</p>
@@ -115,7 +116,7 @@
 </div>
 
 <div id="pabout" class="panel wide" popover="manual">
-  <h2>TinyFC flight viewer</h2>
+  <h2>Burnout</h2>
   <p>Flights from TinyFC, a 16.8 &times; 12.35 mm rocket flight computer, replayed from its sensor logs. By <a href="https://wilsonharper.net" target="_blank" rel="noopener">Wilson Harper</a>.</p>
   <p>The launch site, smoke and parachute are scenery.</p>
   <h3>This flight</h3>

@@ -54,6 +54,15 @@ FV.Cinematic = class {
   // One sub-render, number k (1-based Halton index), at flight time t with the shutter spread.
   sample(app, t, k, n, shutter, dof) {
     const sc = this.sc, r = sc.renderer, F = app.F, cam = sc.camera;
+    // Soft shadows (cinematic scenery): every 4th sample, move the sun to another point on a disc
+    // 0.6 deg across (a little wider than the real sun's 0.53) and redraw its shadow map. The average
+    // over the frame then has penumbras that widen with distance from the caster, as real ones do.
+    if (sc.cineOn && (k - 1) % 4 === 0) {
+      const d = sc.env.sunDir, [du, dv] = disc(halton(k, 5), halton(k, 7)), a = 0.0052;
+      const u = new THREE.Vector3(0, 1, 0).cross(d).normalize(), v = d.clone().cross(u);
+      sc.sun.position.copy(d).addScaledVector(u, du * a).addScaledVector(v, dv * a).normalize().multiplyScalar(260);
+      r.shadowMap.needsUpdate = true;
+    }
     const ts = Math.max(F.tMin, Math.min(F.tMax, t + shutter * ((k - 1 + halton(k, 7)) / n - 0.5)));
     const s = FV.sample(F, ts);
     if (sc.mode === "chase") s.chase = FV.chaseAt(F, ts, +app.el.chase.value);
@@ -101,7 +110,11 @@ FV.Cinematic = class {
     sc.render(true, seed);
   }
 
-  end() { this.sc.renderer.shadowMap.autoUpdate = true; }
+  end() {
+    const sc = this.sc;
+    sc.renderer.shadowMap.autoUpdate = true;
+    sc.sun.position.copy(sc.env.sunDir).multiplyScalar(sc.cineOn ? 260 : 160);
+  }
 
   // Render the 3D view at flight time t into the canvas. dt = flight time between video frames.
   // o = { spp, blur, dof }. onSub(k, n) is called now and then; return true from it to stop.

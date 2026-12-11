@@ -50,6 +50,7 @@ FV.Env = class {
     this.sunDir = new THREE.Vector3();
     this.wind = new THREE.Vector3(0.8, 0, -0.6).normalize(); // decorative wind (three.js world), 3 m/s
     this.windSpeed = 3;
+    this.swayT = { value: 0 }; // flight time, for plants swaying in the wind (deterministic)
     this.seed = 12345;
     this.aniso = renderer.capabilities.getMaxAnisotropy();
     this.noiseTex = this.makeNoise(256);
@@ -79,6 +80,7 @@ FV.Env = class {
       return tex;
     };
     this.tex = {};
+    this.texSlots = [];
     for (const [k, uri] of Object.entries(A.tex)) this.tex[k] = load(uri, k.endsWith("_diff"));
     // Visible sky and lighting: the photo averaged down to a smooth, high-precision (half-float)
     // map. The 8-bit JPEG itself shows its blocks and brightness steps when the ground camera zooms
@@ -183,9 +185,15 @@ FV.Env = class {
       const ang = Math.atan2(z, x);
       const mask = Math.max(0, Math.min(1, 0.45 + 0.6 * Math.sin(ang * 2 + 0.3) + (E.fbm(Math.cos(ang) * 1.5 + 5, Math.sin(ang) * 1.5 + 5, 3) - 0.5) * 1.8));
       const ramp = Math.min(1, (r - 2300) / 2000), rr = ramp * ramp * (3 - 2 * ramp);
-      const peaks = E.ridged(x / 1400, z / 1400, 6) * (260 + 0.14 * (r - 2300));
-      h += rr * mask * peaks;
-      if (r > 6000) { const f = Math.min(1, (r - 6000) / 3000); h += f * f * 420 * E.ridged(x / 2600 + 3, z / 2600 - 2, 5); }
+      // Beyond 9.5 km (cinematic terrain only) the ranges stop growing and lose their finest
+      // octaves, which the coarser mesh out there would turn into spikes.
+      const far = Math.min(1, Math.max(0, (r - 9500) / 4000));
+      let peaks = E.ridged(x / 1400, z / 1400, 6);
+      if (far > 0) peaks += (E.ridged(x / 1400, z / 1400, 3) - peaks) * far;
+      h += rr * mask * peaks * (260 + 0.14 * (Math.min(r, 9500) - 2300));
+      if (r > 6000) { const f = Math.min(1, (r - 6000) / 3000); let rg = E.ridged(x / 2600 + 3, z / 2600 - 2, 5);
+        if (far > 0) rg += (E.ridged(x / 2600 + 3, z / 2600 - 2, 3) - rg) * far;
+        h += f * f * 420 * rg; }
     }
     return h;
   }
@@ -362,6 +370,10 @@ FV.Env = class {
   // Patch a MeshStandardMaterial so its fragment code below computes albedo (fvAlb), world normal
   // (fvNrm), roughness (fvRough) and occlusion (fvAO) from world position vFvW and normal vFvN.
   patch(mat, uniforms, decl, body, cacheKey) {
+    for (const uo of Object.values(uniforms)) {
+      const k = Object.keys(this.tex).find((k) => this.tex[k] === uo.value);
+      if (k) this.texSlots.push({ uo, k });
+    }
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, uniforms);
       sh.vertexShader = sh.vertexShader
@@ -388,9 +400,8 @@ FV.Env = class {
   }
 
   // ------------------------------------------------------------ terrain
-  buildTerrain() {
-    const map = this.paintMap();
-    const NR = 340, NA = 900, RMAX = 9500;
+  // Polar grid around the pad, rings closer together near the middle.
+  terrainGeometry(NR, NA, RMAX) {
     const n = 1 + NR * NA, pos = new Float32Array(n * 3);
     for (let i = 1; i <= NR; i++) {
       const r = RMAX * Math.pow(i / NR, 2.4);
@@ -409,6 +420,12 @@ FV.Env = class {
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     geo.setIndex(idx);
     geo.computeVertexNormals();
+    return geo;
+  }
+
+  buildTerrain() {
+    const map = this.paintMap();
+    const geo = this.terrainGeometry(340, 900, 9500);
     const L = this.lake, T = this.tex;
     const u = {
       tSandD: { value: T.sand_diff }, tSandN: { value: T.sand_nor }, tSandA: { value: T.sand_arm },
@@ -528,7 +545,7 @@ FV.Env = class {
       fvAO = mix(aoMean, arm.r, fd);
       fvRough = mix(arm.g, 1.0, 0.3);`;
     this.groundMat = this.patch(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 }), u, decl, body, "fv-ground");
-    const ground = new THREE.Mesh(geo, this.groundMat);
+    const ground = (this.ground = new THREE.Mesh(geo, this.groundMat));
     ground.receiveShadow = true;
     this.group.add(ground);
   }
@@ -643,6 +660,32 @@ FV.Env = class {
     return t;
   }
 
+  // Plants sway in the decorative wind (the windsock's): bending more towards the top, in slow
+  // gusts that roll across the ground, plus a quicker flutter. amp: metres of lean per metre^2 of
+  // height. Driven by flight time, so scrubbing and export match.
+  sway(mat, amp) {
+    const u = { uSwayT: this.swayT, uSwayW: { value: this.wind }, uSwayAmp: { value: amp } };
+    mat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, u);
+      sh.vertexShader = "uniform float uSwayT, uSwayAmp; uniform vec3 uSwayW;\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+        {
+          float hgt = max(transformed.y, 0.0);
+          vec3 wp = vec3(0.0), lw = uSwayW;
+          #ifdef USE_INSTANCING
+            wp = instanceMatrix[3].xyz;
+            lw = transpose(mat3(instanceMatrix)) * uSwayW / max(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), 1e-6);
+          #endif
+          float ph = dot(wp.xz, vec2(0.21, 0.17));
+          float gust = 0.55 + 0.45 * sin(uSwayT * 0.6 - dot(wp.xz, uSwayW.xz) * 0.05 + wp.x * 0.003);
+          float s = (0.55 + 0.3 * sin(uSwayT * 1.9 + ph) + 0.15 * sin(uSwayT * 4.3 + ph * 1.7)) * gust;
+          transformed += lw * uSwayAmp * hgt * hgt * s;
+          transformed.xz += vec2(0.6, -0.4) * uSwayAmp * 0.12 * hgt * sin(uSwayT * 11.0 + transformed.y * 17.0 + ph * 5.0);
+        }`);
+    };
+    mat.customProgramCacheKey = () => "sway" + amp;
+    return mat;
+  }
+
   // Creosote: stems from the base, leaf cards in an airy dome. Normals point out from the bush
   // centre, so the cards shade like a volume; darker inside and at the bottom.
   bushGeometry(cards, stems) {
@@ -673,7 +716,9 @@ FV.Env = class {
   buildScrub() {
     const leaf = this.leafTexture();
     const mat = new THREE.MeshStandardMaterial({ map: leaf, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.8 });
+    this.sway(mat, 0.07);
     const near = this.bushGeometry(44, 11), far = this.bushGeometry(9, 0);
+    this.bush = { mat, near, far };
     const o = new THREE.Object3D(), mk = (x, y, z) => {
       const s = 0.5 + this.rnd() * this.rnd() * 1.5;
       o.position.set(x, y - 0.03, z);
@@ -722,6 +767,8 @@ FV.Env = class {
     }
     const geo = this.merge(parts, true);
     const mat = new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.9 });
+    this.sway(mat, 0.9);
+    this.grass = { geo, mat };
     const o = new THREE.Object3D();
     const items = this.scatter(16000, 6, 260).map(([X, Y, Z]) => {
       const s = 0.6 + this.rnd() * 0.9;
@@ -742,11 +789,11 @@ FV.Env = class {
     return g;
   }
 
-  buildRocks() {
-    const mat = this.rockMaterial("fv-rock", 1.4);
+  buildRocks(sets, mat = this.rockMaterial("fv-rock", 1.4)) {
+    this.rockMat = mat;
     const o = new THREE.Object3D();
     // Small rocks in clusters on the desert floor; boulders on the foothills.
-    const sets = [{ n: 1800, r0: 25, r1: 1800, s0: 0.1, s1: 0.7, cell: 120 }, { n: 900, r0: 1800, r1: 4200, s0: 1.5, s1: 7, slope: 0.6, cell: 800 }];
+    sets ||= [{ n: 1800, r0: 25, r1: 1800, s0: 0.1, s1: 0.7, cell: 120 }, { n: 900, r0: 1800, r1: 4200, s0: 1.5, s1: 7, slope: 0.6, cell: 800 }];
     for (const S of sets) {
       for (let v = 0; v < 3; v++) {
         const items = [];
@@ -803,11 +850,11 @@ FV.Env = class {
     return this.merge(parts);
   }
 
-  buildJoshuaTrees() {
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.85 });
+  buildJoshuaTrees(n = 110, r0 = 70, r1 = 2600, mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.85 })) {
+    this.joshuaMat = mat;
     const o = new THREE.Object3D();
     for (let v = 0; v < 4; v++) {
-      const items = this.scatter(110, 70, 2600).map(([x, y, z]) => {
+      const items = this.scatter(n, r0, r1).map(([x, y, z]) => {
         const s = 0.7 + this.rnd() * 0.9;
         o.position.set(x, y - 0.05, z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.setScalar(s); o.updateMatrix();
         return { p: o.position.clone(), m: o.matrix.clone() };
@@ -1146,6 +1193,88 @@ FV.Env = class {
       cap: new THREE.CylinderGeometry(0.045, 0.05, 0.03, 16) };
   }
 
+  // ------------------------------------------------------------ cinematic
+  // Extras for cinematic export, loaded and built on the first one: the 4K ground and rock photos
+  // (vendor/hd, ~60 MB, never loaded for the live view), terrain reaching 25 km on a finer mesh, and
+  // about three times the plants and rocks, reaching further out. onStep(text) reports progress.
+  loadCinematic(onStep) {
+    if (this.cineReady) return this.cineReady;
+    this.cineReady = (async () => {
+      const names = ["sand", "stony", "lake", "rock"];
+      for (let i = 0; i < names.length; i++) {
+        onStep?.(`loading 4K ground photos (${i + 1} / ${names.length})`);
+        await new Promise((res, rej) => {
+          const s = document.createElement("script");
+          s.src = `vendor/hd/${names[i]}.js`;
+          s.onload = res;
+          s.onerror = () => rej(new Error(`Couldn't load vendor/hd/${names[i]}.js`));
+          document.head.appendChild(s);
+        });
+      }
+      onStep?.("decoding 4K ground photos");
+      const loader = new THREE.TextureLoader();
+      this.texHD = {};
+      await Promise.all(Object.entries(window.FV_ASSETS_HD).map(async ([k, uri]) => {
+        const t = await loader.loadAsync(uri);
+        t.colorSpace = k.endsWith("_diff") ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+        t.anisotropy = this.aniso;
+        this.texHD[k] = t;
+      }));
+      delete window.FV_ASSETS_HD; // the data URLs, now decoded
+      onStep?.("building the wider scenery");
+      await new Promise((r) => setTimeout(r, 0));
+      this.buildCineScenery();
+    })();
+    this.cineReady.catch(() => (this.cineReady = null));
+    return this.cineReady;
+  }
+
+  buildCineScenery() {
+    const g = (this.cineGroup = new THREE.Group()), main = this.group, seed = this.seed;
+    g.visible = false;
+    this.seed = 777; // a different random set from the live scenery, which stays as it is
+    this.group = g;
+    try {
+      this.cineGround = new THREE.Mesh(this.terrainGeometry(560, 1600, 25000), this.groundMat);
+      this.cineGround.receiveShadow = true;
+      g.add(this.cineGround);
+      const o = new THREE.Object3D(), B = this.bush;
+      const bush = (x, y, z) => {
+        const s = 0.5 + this.rnd() * this.rnd() * 1.5;
+        o.position.set(x, y - 0.03, z); o.rotation.set(0, this.rnd() * 6.3, 0);
+        o.scale.set(s * (0.8 + this.rnd() * 0.5), s * (0.75 + this.rnd() * 0.35), s * (0.8 + this.rnd() * 0.5)); o.updateMatrix();
+        const h = 0.15 + this.rnd() * 0.06, v = 1.0 + this.rnd() * 0.35;
+        return { p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(h, 0.1 + this.rnd() * 0.12, 0.5).multiplyScalar(v) };
+      };
+      const open = (it) => !this.inTripodView(it.p.x, it.p.z);
+      // Detailed bushes twice as dense near the pad and on out to 1.2 km; cheap ones out to 7 km.
+      this.chunked(B.near, B.mat, this.scatter(15000, 22, 1200).map(([x, y, z]) => bush(x, y, z)).filter(open), 60);
+      this.chunked(B.far, B.mat, [...this.scatter(30000, 1200, 3500), ...this.scatter(40000, 3500, 7000)].map(([x, y, z]) => bush(x, y, z)), 500, false);
+      // Grass three times as dense, reaching 600 m.
+      this.chunked(this.grass.geo, this.grass.mat, this.scatter(50000, 6, 600).map(([X, Y, Z]) => {
+        const s = 0.6 + this.rnd() * 0.9;
+        o.position.set(X, Y - 0.01, Z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(s, s * (0.7 + this.rnd() * 0.6), s); o.updateMatrix();
+        return { p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(0.11 + this.rnd() * 0.03, 0.3, 0.5).multiplyScalar(1.5 + this.rnd() * 0.4) };
+      }).filter(open), 40);
+      this.buildRocks([{ n: 3600, r0: 25, r1: 2500, s0: 0.1, s1: 0.7, cell: 120 }, { n: 1800, r0: 2500, r1: 7000, s0: 1.5, s1: 7, slope: 0.6, cell: 800 }], this.rockMat);
+      this.buildJoshuaTrees(260, 70, 4500, this.joshuaMat);
+    } finally {
+      this.group = main;
+      this.seed = seed;
+    }
+    this.group.add(g);
+  }
+
+  // Cinematic on or off: the 4K photos in place of the 2K ones, and the wider scenery in place of
+  // the live terrain. Only after loadCinematic.
+  setCinematic(on) {
+    if (!this.cineGroup) return;
+    for (const { uo, k } of this.texSlots) uo.value = on && this.texHD[k] ? this.texHD[k] : this.tex[k];
+    this.cineGroup.visible = on;
+    this.ground.visible = !on;
+  }
+
   // ------------------------------------------------------------ lighting presets
   // Sky photo, its sun as a directional light, exposure gain, fog. Values are in units where a white
   // horizontal surface in sun and sky reads ~0.95 before tone mapping.
@@ -1174,6 +1303,7 @@ FV.Env = class {
   update(camera, t = 0) {
     this.sky.position.copy(camera.position);
     this.sky.material.uniforms.uT.value = t;
+    this.swayT.value = t;
     if (this.sock) {
       this.sock.rotation.y = Math.atan2(-this.wind.z, this.wind.x) + 0.12 * Math.sin(t * 1.7) + 0.05 * Math.sin(t * 4.3);
       this.sock.rotation.z = -0.25 + 0.06 * Math.sin(t * 2.9);

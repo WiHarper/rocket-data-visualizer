@@ -20,6 +20,8 @@ FV.QUALITY = [
   { label: "High", mul: 2, ao: true, bloom: true, shadow: 8192, refine: 48 },
 ];
 FV.QUALITY_PRESETS = { low: 1, medium: 2, high: 4 };
+// Haze in cinematic, relative to the live view's (the terrain reaches 25 km instead of 9.5).
+FV.CINE_FOG = 0.6;
 
 FV.Scene = class {
   constructor(canvas) {
@@ -88,6 +90,30 @@ FV.Scene = class {
     C.addPass(ao);
     this.bloom = new THREE.UnrealBloomPass(new THREE.Vector2(4, 4), 0.22, 0.55, 1.6);
     C.addPass(this.bloom);
+    // Sun shafts (cinematic): march from each pixel towards the sun on screen, adding up the sky that
+    // is brighter than a threshold. Smoke, terrain and the rocket are darker, so they block it, and
+    // faint rays show through gaps in the trail. Only while the sun is on or near the screen.
+    this.shafts = new THREE.ShaderPass({
+      uniforms: { tDiffuse: { value: null }, uSun: { value: new THREE.Vector2() }, uStr: { value: 0 }, uTh: { value: 10 }, uAsp: { value: 1 }, uCol: { value: new THREE.Vector3(1, 0.9, 0.75) } },
+      vertexShader: "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uSun; uniform float uStr, uTh, uAsp; uniform vec3 uCol; varying vec2 vUv;
+        float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+        void main(){
+          vec3 c = texture2D(tDiffuse, vUv).rgb;
+          vec2 d = (uSun - vUv) / 72.0, p = vUv + d * h(gl_FragCoord.xy);
+          float acc = 0.0, w = 1.0;
+          for (int i = 0; i < 72; i++) {
+            p += d;
+            if (p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) break;
+            float l = dot(texture2D(tDiffuse, p).rgb, vec3(0.2126, 0.7152, 0.0722));
+            acc += min(max(l - uTh, 0.0), 20.0) * w; w *= 0.975;
+          }
+          vec2 q = (vUv - uSun) * vec2(uAsp, 1.0);
+          gl_FragColor = vec4(c + uCol * (acc / 72.0) * uStr * exp(-dot(q, q) * 5.0), 1.0);
+        }`,
+    });
+    this.shafts.enabled = false;
+    C.addPass(this.shafts);
     // Heat shimmer: ripple the image along the exhaust while the motor burns (screen space).
     this.shimmer = new THREE.ShaderPass({
       uniforms: { tDiffuse: { value: null }, uNoise: { value: this.env.noiseTex }, uA: { value: new THREE.Vector2() }, uB: { value: new THREE.Vector2() },
@@ -147,6 +173,7 @@ FV.Scene = class {
     this.grade.uniforms.uSeed.value = seed;
     this.dither.uniforms.uSeed.value = seed % 97;
     this.renderPass.enabled = !skipScene;
+    this.updateShafts();
     C.render();
     this.renderPass.enabled = true;
   }
@@ -156,9 +183,9 @@ FV.Scene = class {
     this.preset = name;
     this.sun.color.copy(P.sunCol);
     this.sun.intensity = P.sunI;
-    this.sun.position.copy(this.env.sunDir).multiplyScalar(160);
+    this.sun.position.copy(this.env.sunDir).multiplyScalar(this.cineOn ? 260 : 160);
     this.scene.fog.color.copy(P.fog);
-    this.scene.fog.density = P.fogDensity;
+    this.scene.fog.density = P.fogDensity * (this.cineOn ? FV.CINE_FOG : 1);
     this.scene.environment = this.env.envMap;
     this.sunSky = P.sunSky;
     if (this.smokeMat) this.smokeMat.uniforms.uSunCol.value.set(...P.sunSky);
@@ -297,6 +324,8 @@ FV.Scene = class {
     // Payload section: white, with a blue band under the nose.
     const band = Math.min(pay * 0.3, R * 1.8);
     plain.map = this.payloadTexture((pay - band) / mm, R);
+    // Relief from the paint: stickers, pinstripes and seams stand a hair proud of the tube.
+    for (const m of [white, plain]) { m.bumpMap = m.map; m.bumpScale = 0.5; }
     plain.color.set(0xffffff);
     cyl(R, pay - band, plain, body + cpl + (pay - band) / 2).rotation.y = -Math.PI / 2;
     cyl(R, band, blue, body + cpl + pay - band / 2);
@@ -348,19 +377,60 @@ FV.Scene = class {
     this.world.add(this.nose);
     this.noseLen = nose;
 
-    // Launch rod along the rocket axis at T-0, on a blast plate.
-    const s0 = FV.sample(this.F, -0.05);
-    const ax = this.bodyAxis(s0.q);
-    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, metalness: 0.7, roughness: 0.3 });
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(1.5 * mm, 1.5 * mm, 0.9, 8), steel);
-    rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), ax);
-    rod.position.copy(ax.clone().multiplyScalar(0.45)).add(new THREE.Vector3(R + 3.5 * mm, 0, 0));
-    rod.castShadow = true;
-    this.world.add(rod);
-    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.01, 48), new THREE.MeshStandardMaterial({ color: 0x8a8f96, metalness: 0.6, roughness: 0.45 }));
-    plate.position.y = 0.005;
-    plate.receiveShadow = true;
-    this.world.add(plate);
+    this.buildPad(R);
+  }
+
+  // Launch pad: a 3 mm launch rod along the rocket axis at T-0 through a clamp, a sooty square blast
+  // deflector on three splayed legs, and igniter clip leads running off to the launch controller.
+  buildPad(R) {
+    const mm = 0.001, pad = new THREE.Group(), up = new THREE.Vector3(0, 1, 0);
+    const ax = this.bodyAxis(FV.sample(this.F, -0.05).q);
+    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, metalness: 0.75, roughness: 0.3 });
+    const black = new THREE.MeshStandardMaterial({ color: 0x1d1f22, roughness: 0.55, metalness: 0.2 });
+    const mesh = (geo, mat, p, q) => { const m = new THREE.Mesh(geo, mat); if (p) m.position.copy(p); if (q) m.quaternion.copy(q); pad.add(m); return m; };
+    const along = (a, b, r, mat, seg = 10) => {
+      const d = b.clone().sub(a);
+      return mesh(new THREE.CylinderGeometry(r, r, d.length(), seg), mat, a.clone().add(b).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(up, d.normalize()));
+    };
+    // Rod, offset from the body by the launch lug, standing in a clamp collar on the deflector.
+    const foot = new THREE.Vector3(R + 3.5 * mm, 0.004, 0);
+    along(foot, foot.clone().addScaledVector(ax, 0.9), 1.5 * mm, steel, 8);
+    along(foot.clone().addScaledVector(ax, -0.004), foot.clone().addScaledVector(ax, 0.03), 7 * mm, black, 16);
+    // Blast deflector: a 20 cm steel plate, sooty in the middle, on a hub and three legs.
+    const c = document.createElement("canvas"); c.width = c.height = 256;
+    const x = c.getContext("2d");
+    x.fillStyle = "#8d939a"; x.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 400; i++) { x.fillStyle = `rgba(${60 + (i % 40)},${55 + (i % 30)},50,0.05)`; x.fillRect(Math.random() * 256, Math.random() * 256, 2 + Math.random() * 10, 1 + Math.random() * 3); }
+    const g = x.createRadialGradient(128, 128, 4, 128, 128, 120);
+    g.addColorStop(0, "rgba(18,16,14,0.95)"); g.addColorStop(0.35, "rgba(30,26,22,0.7)"); g.addColorStop(1, "rgba(40,34,28,0)");
+    x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    const plateMat = new THREE.MeshStandardMaterial({ map: tex, metalness: 0.55, roughness: 0.6 });
+    mesh(new THREE.BoxGeometry(0.2, 0.004, 0.2), [steel, steel, plateMat, steel, steel, steel], new THREE.Vector3(0, 0.002, 0));
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.5, out = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      along(out.clone().multiplyScalar(0.1).setY(0.004), out.clone().multiplyScalar(0.34).setY(0.004), 4 * mm, black, 8);
+      mesh(new THREE.CylinderGeometry(9 * mm, 10 * mm, 5 * mm, 12), black, out.clone().multiplyScalar(0.34).setY(0.0025));
+    }
+    // Igniter leads: two clips at the nozzle, wires dropping to the ground and running ~6 m away to a
+    // small controller box. They stay behind after launch, as they do.
+    const away = new THREE.Vector3(-0.8, 0, 0.6).normalize();
+    const box = away.clone().multiplyScalar(6);
+    box.y = this.env.H(box.x, box.z);
+    for (const [k, col] of [[-1, 0xc0262b], [1, 0x202226]]) {
+      const side = new THREE.Vector3(-away.z, 0, away.x).multiplyScalar(0.006 * k);
+      const clip = new THREE.Vector3(0, 0.02, 0).add(side.clone().multiplyScalar(2));
+      const pts = [clip, clip.clone().add(away.clone().multiplyScalar(0.05)).setY(0.06), away.clone().multiplyScalar(0.25).add(side).setY(0.008)];
+      for (let s = 1; s <= 6; s++) { const p = away.clone().multiplyScalar(0.25 + s * 0.95).add(side).add(new THREE.Vector3(0.05 * Math.sin(s * 1.7 + k), 0, 0.05 * Math.cos(s * 2.3))); p.y = this.env.H(p.x, p.z) + 0.004; pts.push(p); }
+      const wire = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 80, 1.2 * mm, 6), new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 }));
+      pad.add(wire);
+      mesh(new THREE.BoxGeometry(0.012, 0.006, 0.022), new THREE.MeshStandardMaterial({ color: k < 0 ? 0xd23a30 : 0x2a2c30, roughness: 0.4, metalness: 0.4 }), clip);
+    }
+    mesh(new THREE.BoxGeometry(0.16, 0.07, 0.11), new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.55 }), box.clone().setY(box.y + 0.035), new THREE.Quaternion().setFromAxisAngle(up, Math.atan2(-away.z, away.x)));
+    mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.01, 16), new THREE.MeshStandardMaterial({ color: 0xc81e24, roughness: 0.4 }), box.clone().setY(box.y + 0.074));
+    pad.traverse((o) => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+    this.world.add(pad);
   }
 
   // Flame: two shader cones (hot core, outer plume) with flicker and shock diamonds, plus a glow sprite.
@@ -481,7 +551,8 @@ FV.Scene = class {
 
   // Smoke and dust: deterministic particles (fixed seed, birth times), so scrubbing and export match.
   // Exhaust smoke through the burn, a thin delay-charge trail to ejection, an ejection puff, and a
-  // ground cloud and dust at ignition. They drift with a light wind, grow, and fade.
+  // ground cloud and dust at ignition. They drift with a light wind, grow, and fade; the exhaust
+  // trail hangs in the sky for a minute or more, spreading and drifting downwind.
   buildSmoke() {
     const F = this.F, mm = 0.001;
     let seed = 7;
@@ -498,7 +569,7 @@ FV.Scene = class {
     for (let t = 0.0; t < this.tBurn; t += 1 / 1100) {
       const T = tail(t);
       const v = T.a.clone().multiplyScalar(-(9 + rnd() * 6)).add(sph(1.5));
-      emit(T.p.clone().add(sph(0.005)), v, t, 14 + rnd() * 8, 0.03, 0.26 + rnd() * 0.1, 0.62, 0.12, [0.88, 0.88, 0.87]);
+      emit(T.p.clone().add(sph(0.005)), v, t, 55 + rnd() * 30, 0.07, 0.26 + rnd() * 0.1, 0.62, 0.12, [0.88, 0.88, 0.87]);
     }
     // Ground cloud where the exhaust hits the plate, and dust.
     for (let i = 0; i < 360; i++) {
@@ -510,12 +581,22 @@ FV.Scene = class {
     // Delay-charge smoke: thin and grey, from burnout to ejection.
     for (let t = this.tBurn; t < this.tEj; t += 1 / 650) {
       const T = tail(t);
-      emit(T.p, T.a.clone().multiplyScalar(-1.5).add(sph(0.3)), t, 12 + rnd() * 6, 0.05, 0.17, 0.3, 0.2, grey);
+      emit(T.p, T.a.clone().multiplyScalar(-1.5).add(sph(0.3)), t, 35 + rnd() * 15, 0.05, 0.17, 0.3, 0.2, grey);
     }
     // Ejection puff from the top of the body tube.
     {
       const s = FV.sample(F, this.tEj), P = this.pose(s), top = P.pos.clone().addScaledVector(P.axis, this.topY);
       for (let i = 0; i < 220; i++) emit(top.clone().add(sph(0.02)), sph(1).multiplyScalar(1 + rnd() * 3).addScaledVector(P.axis, 2), this.tEj + rnd() * 0.06, 8 + rnd() * 6, 0.06, 0.5, 0.42, 0.3, [0.8, 0.79, 0.77]);
+    }
+    // Dust kicked up where the rocket lands.
+    const land = F.ev.landing;
+    if (land != null) {
+      const L = this.landXZ;
+      for (let i = 0; i < 140; i++) {
+        const a = rnd() * 6.283, sp = 0.4 + rnd() * 1.6;
+        emit(new THREE.Vector3(L[0] + (rnd() - 0.5) * 0.3, this.landY + 0.03 + rnd() * 0.05, L[1] + (rnd() - 0.5) * 0.3),
+          new THREE.Vector3(Math.cos(a) * sp, 0.2 + rnd() * 0.6, Math.sin(a) * sp), land + rnd() * 0.08, 4 + rnd() * 3, 0.05, 0.2, 0.32, 0.35, dust);
+      }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
@@ -529,9 +610,10 @@ FV.Scene = class {
       uniforms: {
         uT: { value: 0 }, uScale: { value: 1 }, uPx: { value: 500 }, uWind: { value: this.env.wind.clone().multiplyScalar(this.env.windSpeed) },
         uSunV: { value: new THREE.Vector3() }, uSunCol: { value: new THREE.Vector3(...P.sunSky) }, uNoise: { value: this.env.noiseTex },
+        uSunW: { value: this.env.sunDir }, uFlame: { value: new THREE.Vector3() }, uFlameI: { value: 0 }, uFlameR: { value: 1 },
       },
       vertexShader: LOGD_V + `attribute vec3 vel, tint; attribute vec4 prm; attribute vec2 prm2;
-        uniform float uT, uScale, uPx; uniform vec3 uWind; varying float vA; varying vec3 vTint; varying vec2 vSeed;
+        uniform float uT, uScale, uPx, uFlameI, uFlameR; uniform vec3 uWind, uSunW, uFlame; varying float vA, vShade, vFl; varying vec3 vTint; varying vec2 vSeed;
         void main(){
           float age = uT - prm.x;
           if (age < 0.0 || age > prm.y) { gl_PointSize = 0.0; gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -542,8 +624,12 @@ FV.Scene = class {
           vec3 rn = fract(sin(vec3(fid * 12.9898, fid * 78.233, fid * 37.719)) * 43758.5453) * 2.0 - 1.0;
           float shear = 0.45 + 0.55 * clamp(position.y / 60.0, 0.0, 1.6);
           vec3 meander = vec3(sin(position.y * 0.07 + age * 0.15), 0.25 * sin(position.y * 0.11 + 1.3), cos(position.y * 0.05 + age * 0.12)) * 0.22 * age;
+          vec3 spread = rn * vec3(0.22, 0.12, 0.22) * sqrt(age);
           vec3 p = position + vel * tau * (1.0 - exp(-age / tau)) + uWind * age * shear + vec3(0.0, 0.12 * age, 0.0)
-                 + meander + rn * vec3(0.22, 0.12, 0.22) * sqrt(age);
+                 + meander + spread;
+          // Lit by the motor flame: an orange glow falling off with distance from the nozzle.
+          float fd = length(p - uFlame) / uFlameR;
+          vFl = uFlameI / (1.0 + fd * fd * 6.0);
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
           float size = uScale * (prm.z + prm.w * sqrt(age) * (1.0 + 0.04 * age));
@@ -551,17 +637,24 @@ FV.Scene = class {
           float grow = (prm.z + prm.w * sqrt(age)) / prm.z;
           vA = prm2.x * clamp(age * 25.0, 0.0, 1.0) * pow(1.0 - age / prm.y, 1.4) * clamp(4.0 / grow, 0.22, 1.0);
           vTint = tint; vSeed = vec2(fract(float(gl_VertexID) * 0.1234), fract(float(gl_VertexID) * 0.5678));
+          // Self-shadowing: a puff on the far side of the trail from the sun is in the trail's shade,
+          // more so where the smoke is still thick (young), so the trail reads as a column.
+          float side = dot(normalize(spread + rn * 0.02), uSunW);
+          float thick = clamp(vA * 2.2, 0.0, 1.0);
+          vShade = 1.0 - 0.5 * thick * smoothstep(0.3, -0.7, side);
           #include <logdepthbuf_vertex>
         }`,
-      fragmentShader: LOGD_F + `uniform vec3 uSunV, uSunCol; uniform sampler2D uNoise; varying float vA; varying vec3 vTint; varying vec2 vSeed;
+      fragmentShader: LOGD_F + `uniform vec3 uSunV, uSunCol; uniform sampler2D uNoise; varying float vA, vShade, vFl; varying vec3 vTint; varying vec2 vSeed;
         void main(){
           #include <logdepthbuf_fragment>
           vec2 c = gl_PointCoord * 2.0 - 1.0; c.y = -c.y;
           float r2 = dot(c, c); if (r2 > 1.0) discard;
           float n = texture2D(uNoise, gl_PointCoord * 0.5 + vSeed).r;
           vec3 N = vec3(c, sqrt(1.0 - r2));
-          float lit = clamp(dot(N, uSunV) * 0.6 + 0.45, 0.0, 1.0);
-          vec3 col = vTint * (vec3(0.45, 0.48, 0.55) + uSunCol * lit * 0.75);
+          // Thick smoke: darker on the side away from the sun (more contrast than thin wisps).
+          float k = mix(0.6, 0.95, clamp(vA * 2.0, 0.0, 1.0));
+          float lit = clamp(dot(N, uSunV) * k + 0.5 - 0.25 * k, 0.0, 1.0) * vShade;
+          vec3 col = vTint * (vec3(0.45, 0.48, 0.55) * mix(0.75, 1.0, vShade) + uSunCol * lit * 0.75) + vec3(1.0, 0.5, 0.18) * vFl;
           // Soft, ragged puffs that merge into a continuous trail (no hard rims).
           float a = vA * pow(1.0 - r2, 1.6) * mix(0.45, 1.0, smoothstep(0.2, 0.8, n));
           gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
@@ -656,6 +749,18 @@ FV.Scene = class {
     this.gcam = { C, t0, dt, aim, fov };
   }
 
+  // Sound path from the rocket to the listener (see FV.Sound.drive): the tripod in the ground view;
+  // none in the chase view, which flies with the rocket.
+  soundPath(mode = this.mode) {
+    if (mode !== "ground" || !this.gcam) return null;
+    const C = this.gcam.C, F = this.F;
+    return (t) => {
+      const sd = FV.trackAt(F, t), y = FV.interp(F.baro.t, F.baro.aglView, t);
+      const d = Math.hypot(sd[0] - C.x, y - C.y, -sd[1] - C.z);
+      return { delay: d / 343, dist: d };
+    };
+  }
+
   groundCamAt(t) {
     const g = this.gcam, x = Math.max(0, Math.min(g.fov.length - 1.001, (t - g.t0) / g.dt)), i = Math.floor(x), u = x - i;
     const at = (a) => a[i] + (a[i + 1] - a[i]) * u;
@@ -730,11 +835,19 @@ FV.Scene = class {
       cam.lookAt(this.controls.target);
       cam.rotateY(g.dx); cam.rotateX(g.dy);
       if (cam.fov !== g.fov) { cam.fov = g.fov; cam.updateProjectionMatrix(); }
-    } else if (this.camera.fov !== 38) { this.camera.fov = 38; this.camera.updateProjectionMatrix(); }
+      this.renderer.toneMappingExposure = this.groundExposure(t);
+    } else {
+      this.renderer.toneMappingExposure = 1;
+      if (this.camera.fov !== 38) { this.camera.fov = 38; this.camera.updateProjectionMatrix(); }
+    }
 
     const px = this.canvas.height / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
     this.smokeMat.uniforms.uT.value = t;
     this.smokeMat.uniforms.uPx.value = px;
+    const su = this.smokeMat.uniforms;
+    su.uFlame.value.copy(this.glow.position);
+    su.uFlameR.value = 0.9 * k;
+    su.uFlameI.value = burning ? 1.4 * thrust + 2.5 * flash : 0;
     this.sparkMat.uniforms.uT.value = t;
     this.sparkMat.uniforms.uPx.value = px;
     const n = FV.idx(F.baro.t, t) + 1;
@@ -766,6 +879,35 @@ FV.Scene = class {
     this.smokeMat.uniforms.uSunV.value.copy(this.env.sunDir).transformDirection(this.camera.matrixWorldInverse);
     this.env.update(this.camera, t);
     if (!noRender) this.render(false, t);
+  }
+
+  updateShafts() {
+    const sh = this.shafts, cam = this.camera;
+    sh.enabled = false;
+    if (!this.cineOn) return;
+    const p = cam.position.clone().addScaledVector(this.env.sunDir, 1000).project(cam);
+    const v = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    if (v.dot(this.env.sunDir) < 0.05 || p.z > 1) return;
+    const x = p.x * 0.5 + 0.5, y = p.y * 0.5 + 0.5;
+    if (x < -0.6 || x > 1.6 || y < -0.6 || y > 1.6) return;
+    sh.enabled = true;
+    sh.uniforms.uSun.value.set(x, y);
+    sh.uniforms.uAsp.value = cam.aspect;
+    sh.uniforms.uStr.value = 0.12;
+    sh.uniforms.uCol.value.set(...(this.sunSky || [1, 0.9, 0.75]));
+  }
+
+  // Tripod exposure: like a camera on auto, a little brighter while the frame is mostly ground and
+  // darker while it is mostly sky, adapting over about half a second. From the camera path, so
+  // every frame and export is the same.
+  groundExposure(t) {
+    let sum = 0;
+    for (let i = 0; i < 8; i++) {
+      const g = this.groundCamAt(t - i * 0.08), d = g.aim.clone().sub(g.pos);
+      const el = Math.asin(d.y / d.length()), fovV = (g.fov * Math.PI) / 180;
+      sum += Math.min(1, Math.max(0, 0.5 + el / fovV)); // share of the frame above the horizon
+    }
+    return 1 + 0.3 * (0.5 - sum / 8);
   }
 
   // Place the heat-shimmer band on screen: from the nozzle back along the exhaust, ~1.2 m.
@@ -856,6 +998,34 @@ FV.Scene = class {
     }
     cpos.needsUpdate = true;
     this.cord.visible = true;
+  }
+
+  // Cinematic scenery on or off (after env.loadCinematic): 4K ground photos, terrain and plants
+  // reaching much further, a camera range to match with lighter haze, sun shadows over a wider area
+  // from a sharper map, and finer ambient occlusion. Soft shadow edges come from FV.Cinematic, which
+  // moves the sun across its disc between samples.
+  setCinematicScene(on) {
+    if (!!this.cineOn === on) return;
+    this.cineOn = on;
+    this.env.setCinematic(on);
+    this.camera.far = on ? 40000 : 14000;
+    this.camera.updateProjectionMatrix();
+    for (const m of [this.aoPass.gtaoMaterial, this.aoPass.pdMaterial]) m.uniforms.fvFar.value = this.camera.far;
+    this.aoPass.updateGtaoMaterial({ samples: on ? 32 : 16 });
+    // The motor flame casts shadows (rod, deflector, the rocket on the ground) at ignition.
+    const gl = this.glow;
+    gl.castShadow = on;
+    if (on) { gl.shadow.mapSize.set(1024, 1024); gl.shadow.camera.near = 0.02; gl.shadow.camera.far = 25; gl.shadow.bias = -0.003; gl.shadow.radius = 2; }
+    const P = FV.PRESETS[this.preset];
+    this.scene.fog.density = (P?.fogDensity ?? this.scene.fog.density) * (on ? FV.CINE_FOG : 1);
+    const sh = this.sun.shadow, big = on && this.renderer.capabilities.maxTextureSize >= 12288, e = on ? 100 : 45;
+    Object.assign(sh.camera, { left: -e, right: e, top: e, bottom: -e, far: on ? 520 : 340 });
+    sh.camera.updateProjectionMatrix();
+    this.sun.position.copy(this.env.sunDir).multiplyScalar(on ? 260 : 160);
+    const size = big ? 12288 : this.q.shadow;
+    if (sh.mapSize.x !== size) { sh.mapSize.set(size, size); if (sh.map) { sh.map.dispose(); sh.map = null; } }
+    this.renderer.shadowMap.needsUpdate = true;
+    this.version++;
   }
 
   // Quality level (index into FV.QUALITY). Cheap to change: no scene rebuild.

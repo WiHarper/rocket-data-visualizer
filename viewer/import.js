@@ -225,7 +225,9 @@ FV.Import = (() => {
       return j >= 0 ? { file: f, col: j, score: T.n } : null;
     });
     const m = cfg.meta;
-    cfg.title = m.title || tables.map((T) => T.name.replace(/\.[^.]+$/, "")).filter((s) => !/^(imu|baro|status|events)$/i.test(s))[0] || "Your flight";
+    // Title from the file name: no extension, underscores and dashes as spaces ("flight_03.csv" -> "flight 03").
+    const base = tables.map((T) => T.name.replace(/\.[^.]+$/, "")).filter((s) => !/^(imu|baro|status|events)$/i.test(s))[0];
+    cfg.title = m.title || (base && base.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim()) || "Your flight";
     return cfg;
   }
   function unitName(table, v) { return Object.keys(table).find((k) => table[k] === v); }

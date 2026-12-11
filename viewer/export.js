@@ -49,9 +49,12 @@ FV.Exporter = class {
     const app = this.app, sc = app.scene, dpr = devicePixelRatio;
     const oldMode = sc.mode, oldRest = sc.REST, oldQ = sc.qi;
     await sc.env.ready; // photo textures decoded
+    // Cinematic: the 4K photos and wider scenery, loaded and built on the first cinematic export.
+    if (cine) await sc.env.loadCinematic((s) => this.progress?.(0, s));
     app.exporting = true;
     sc.setQuality(FV.QUALITY.length - 1); // exports always at the top quality, whatever the live level
     sc.cinematic = !!cine;
+    if (cine) sc.setCinematicScene(true);
     if (view.cam && view.cam !== oldMode) sc.setMode(view.cam, true);
     app.layout(W / dpr);
     if (view.full) {
@@ -61,6 +64,7 @@ FV.Exporter = class {
     try { return await fn(); }
     finally {
       app.exporting = false; sc.cinematic = false; sc.REST = oldRest;
+      sc.setCinematicScene(false);
       sc.setQuality(oldQ);
       if (sc.mode !== oldMode) sc.setMode(oldMode, true);
       app.layout(); app.render();
@@ -116,6 +120,7 @@ FV.Exporter = class {
   }
 
   async png(o, progress, view = FV.EXPORT_VIEWS.dash) {
+    this.progress = progress;
     const t = this.app.tl.t, [W, H] = this.size(o);
     const ft = this.frameTimes(t, Math.min(this.app.F.tMax, t + 1), 30, 2);
     const dt = ft.length > 1 ? ft[1] - ft[0] : 1 / 30;
@@ -129,6 +134,7 @@ FV.Exporter = class {
   }
 
   async mp4(kind, fps, progress, o, view = FV.EXPORT_VIEWS.dash) {
+    this.progress = progress;
     if (typeof VideoEncoder === "undefined") throw new Error("This browser has no WebCodecs VideoEncoder. Use Chrome or Edge.");
     const [W, H] = this.size(o), k4 = W > 1920;
     // Hardware encoding is ~4x faster than Chrome's software default at 1080p; fall back if unavailable.
@@ -159,7 +165,11 @@ FV.Exporter = class {
     const qOpt = cfg.bitrateMode === "quantizer" ? { avc: { quantizer: QP } } : {};
     const [a, b] = this.range(kind);
     const times = this.frameTimes(a, b, fps);
-    const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: fps }, fastStart: "in-memory", firstTimestampBehavior: "offset" });
+    // Soundtrack: rendered from the same frame times before the video (it takes a second or two).
+    if (this.app.el.xsound.checked) progress(0, "sound");
+    const audio = this.app.el.xsound.checked ? await this.soundtrack(times, fps, view) : null;
+    const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: fps },
+      ...(audio ? { audio: { codec: "opus", numberOfChannels: 2, sampleRate: 48000 } } : {}), fastStart: "in-memory", firstTimestampBehavior: "offset" });
     let err = null, haveConfig = false;
     const output = (ch, meta) => {
       try {
@@ -224,11 +234,58 @@ FV.Exporter = class {
     if (err) throw err;
     if (this.cancel) return;
     if (!haveConfig) throw new Error("The video encoder produced no usable frames.");
+    if (audio) for (const a of audio) muxer.addAudioChunkRaw(a.data, a.type, a.ts, a.dur, a.meta);
     muxer.finalize();
     download(new Blob([muxer.target.buffer], { type: "video/mp4" }), this.name(kind + "_" + fps + "fps" + view.tag + (o ? "_cinematic_" + (k4 ? "4k" : "1080p") : ""), "mp4"));
   }
 
-  name(what, ext) { return `tinyfc_${this.app.F.id}_${what}.${ext}`; }
+  // The video's sound (FV.Sound.render) encoded as Opus, 48 kHz stereo: [{ data, type, ts, dur, meta }],
+  // or null if this browser can't encode it (the video is then silent).
+  async soundtrack(times, fps, view) {
+    const cfg = { codec: "opus", sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 };
+    if (typeof AudioEncoder === "undefined" || typeof OfflineAudioContext === "undefined") return null;
+    try { if (!(await AudioEncoder.isConfigSupported(cfg)).supported) return null; } catch (e) { return null; }
+    const sc = this.app.scene, buf = await FV.Sound.render(this.app.F, times, fps, sc.soundPath(view.cam || sc.mode));
+    const out = [];
+    let err = null;
+    const enc = new AudioEncoder({
+      output: (ch, meta) => { const data = new Uint8Array(ch.byteLength); ch.copyTo(data); out.push({ data, type: ch.type, ts: ch.timestamp, dur: ch.duration || 20000, meta }); },
+      error: (e) => (err ||= e),
+    });
+    enc.configure(cfg);
+    const n = Math.min(buf.length, Math.round((times.length / fps) * 48000)), L = buf.getChannelData(0), R = buf.getChannelData(1), B = 4800;
+    for (let i = 0; i < n; i += B) {
+      const k = Math.min(B, n - i), data = new Float32Array(2 * k);
+      data.set(L.subarray(i, i + k), 0);
+      data.set(R.subarray(i, i + k), k);
+      const ad = new AudioData({ format: "f32-planar", sampleRate: 48000, numberOfFrames: k, numberOfChannels: 2, timestamp: Math.round((i / 48000) * 1e6), data });
+      enc.encode(ad);
+      ad.close();
+    }
+    await enc.flush();
+    enc.close();
+    if (err) throw err;
+    if (!out.length) return null;
+    // Opus in MP4 needs its header (OpusHead): the encoder's, or one built here with a pre-skip of
+    // 312 samples (libopus's look-ahead at 48 kHz).
+    const dc = out.find((c) => c.meta?.decoderConfig?.description)?.meta.decoderConfig;
+    let head = dc && new Uint8Array(dc.description.buffer ?? dc.description, dc.description.byteOffset ?? 0, dc.description.byteLength);
+    if (!head || head.length < 19) {
+      head = new Uint8Array(19);
+      const v = new DataView(head.buffer);
+      head.set([79, 112, 117, 115, 72, 101, 97, 100, 1, 2]); // "OpusHead", version 1, 2 channels
+      v.setUint16(10, 312, true); v.setUint32(12, 48000, true);
+    }
+    out.forEach((c) => (c.meta = undefined));
+    out[0].meta = { decoderConfig: { codec: "opus", sampleRate: 48000, numberOfChannels: 2, description: head } };
+    return out;
+  }
+
+  // burnout_<what>.ext for the built-in flight, burnout_<log name>_<what>.ext for a loaded log.
+  name(what, ext) {
+    const F = this.app.F, slug = F.id === "upload" ? F.title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) : "";
+    return `burnout_${slug ? slug + "_" : ""}${what}.${ext}`;
+  }
 };
 
 // How many frames the encoder holds back for reordering (B-frames): 0 for Chrome, 1 for Firefox.
