@@ -17,6 +17,33 @@ FV.makeLayout = function (W, H) {
 };
 FV.L = FV.makeLayout(1280, 720);
 
+// Canvas colours (HUD and charts) for each theme; the page's CSS has the same palettes.
+// In light mode the data colours are darkened so thin lines read on white.
+FV.THEMES = {
+  dark: {
+    name: "dark", card: "#212529", raised: "#2c3237", line: "#424246", text: "#f2f2f2", muted: "#a0a0a0", faint: "#606368",
+    panel: "24,25,27", ring: "#3a3d42", spoke: "#4a4d52", axis: "#a8a8a8", tick: "#3a3d42", grid: "#2c2f33",
+    labelBg: "rgba(33,37,41,0.88)", zero: "rgba(220,220,220,0.22)", dataEv: "rgba(225,225,225,0.4)", playhead: "rgba(255,255,255,0.85)",
+    keyText: "#bdbdbd", band: 0.11, peak: "#ffcf5c", ser: (c) => c,
+  },
+  light: {
+    name: "light", card: "#ffffff", raised: "#eef0f2", line: "#d5d8dc", text: "#1b1d20", muted: "#5c6166", faint: "#a3a8ae",
+    panel: "250,250,248", ring: "#cdd1d6", spoke: "#bcc1c7", axis: "#50555b", tick: "#d5d8dc", grid: "#eceef1",
+    labelBg: "rgba(255,255,255,0.92)", zero: "rgba(0,0,0,0.25)", dataEv: "rgba(40,40,40,0.35)", playhead: "rgba(20,20,20,0.75)",
+    keyText: "#454a50", band: 0.16, peak: "#c08a00", ser: (c) => shade(c, 0.32),
+  },
+};
+function shade(c, k) {
+  if (!/^#[0-9a-f]{6}$/i.test(c)) return c;
+  const n = parseInt(c.slice(1), 16), f = (v) => Math.round(v * (1 - k)).toString(16).padStart(2, "0");
+  return "#" + f((n >> 16) & 255) + f((n >> 8) & 255) + f(n & 255);
+}
+FV.T = FV.THEMES[document.documentElement.dataset.theme === "light" ? "light" : "dark"];
+
+// Pixel ratio for the live canvases. Pinch-zoom magnifies the page without changing
+// devicePixelRatio, so multiply by the visual viewport's scale to stay sharp (capped).
+FV.pr = () => Math.min(4, devicePixelRatio * (window.visualViewport ? visualViewport.scale : 1));
+
 FV.STATES = [
   { name: "INIT", color: null },
   { name: "PAD", color: "#909090" },

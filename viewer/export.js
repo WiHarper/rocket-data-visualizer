@@ -90,7 +90,7 @@ FV.Exporter = class {
     }
     const st = app.el.stage.getBoundingClientRect();
     const k = out.width / st.width;
-    c.fillStyle = "#212529";
+    c.fillStyle = FV.T.card;
     c.fillRect(0, 0, out.width, out.height);
     const put = (cv) => {
       const r = cv.getBoundingClientRect();

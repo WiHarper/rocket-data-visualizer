@@ -95,7 +95,12 @@ def main():
     shutil.copy(gif / "LICENSE.md", OUT / "LICENSE.gifenc.txt")
 
     up = pkg("uplot")
-    shutil.copy(up / "dist/uPlot.iife.min.js", OUT / "uPlot.iife.min.js")
+    # Patch: let the page choose the canvas pixel ratio (window.uPlotPxRatio) and re-read it
+    # (window.uPlotPxRefresh), so charts stay sharp under pinch-zoom, which leaves
+    # devicePixelRatio unchanged.
+    src = (up / "dist/uPlot.iife.min.js").read_text(encoding="utf-8")
+    assert src.count(UPLOT_PX) == 1, "uPlot changed: update the pixel-ratio patch"
+    (OUT / "uPlot.iife.min.js").write_text(src.replace(UPLOT_PX, UPLOT_PX_PATCHED), encoding="utf-8")
     shutil.copy(up / "dist/uPlot.min.css", OUT / "uPlot.min.css")
     shutil.copy(up / "LICENSE", OUT / "LICENSE.uplot.txt")
 
@@ -128,6 +133,10 @@ vec3 getViewPosition( const in vec2 screenPosition, const in float depth ) {
   }"""
 VIEWZ = "float getViewZ(const in float depth) {"
 VIEWZ_LOG = VIEWZ + "\n  return -(exp2(depth * log2(fvFar + 1.0)) - 1.0);"
+
+UPLOT_PX = "_&&function l(){let e=devicePixelRatio;"
+UPLOT_PX_PATCHED = "_&&function l(){window.uPlotPxRefresh=l;let e=window.uPlotPxRatio?window.uPlotPxRatio():devicePixelRatio;"
+
 
 def post(three):
     """Write vendor/three-post.js: EffectComposer, RenderPass, GTAOPass, UnrealBloomPass, OutputPass."""

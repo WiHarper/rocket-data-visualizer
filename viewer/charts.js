@@ -55,10 +55,14 @@ FV.Charts = class {
     return specs;
   }
 
-  // Lay the charts out inside the stage. s = CSS px per design unit.
-  build(s) {
+  // Lay the charts out inside the stage. s = CSS px per design unit, pr = device px per CSS px.
+  build(s, pr = devicePixelRatio) {
     this.destroy();
     this.s = s;
+    this.pr = pr;
+    // Patched uPlot (tools/vendor.py): canvases at our ratio, not devicePixelRatio (pinch-zoom).
+    window.uPlotPxRatio = () => this.pr;
+    if (window.uPlotPxRefresh) uPlotPxRefresh();
     const L = FV.L.charts, n = this.specs.length, gap = 8;
     const h = (L.h - gap * (n - 1)) / n;
     const font = Math.round(11 * s) + "px Roboto, 'Segoe UI', system-ui, sans-serif";
@@ -78,21 +82,24 @@ FV.Charts = class {
   }
 
   opts(sp, w, h, font, top) {
-    const s = this.s, self = this;
-    const axisBase = { stroke: "#a8a8a8", font, size: 44 * s, gap: 3 * s, ticks: { stroke: "#3a3d42", width: 1, size: 4 * s }, grid: { stroke: "#2c2f33", width: 1 } };
-    const showPts = (u, si, i0, i1) => i0 == null || (i1 - i0) < u.bbox.width / (7 * devicePixelRatio);
-    const series = [{}].concat(sp.series.map((d) => ({
-      label: d.label, stroke: d.alpha ? hexA(d.stroke, d.alpha) : d.stroke, width: d.width * s, dash: d.dash && d.dash.map((v) => v * s),
-      spanGaps: !!d.spanGaps, scale: d.scale || "y",
-      points: { show: d.pts === false ? false : showPts, size: 4.5 * s, width: 1, fill: d.stroke, stroke: d.stroke },
-    })));
+    const s = this.s, self = this, T = FV.T, pr = this.pr;
+    const axisBase = { stroke: T.axis, font, size: 44 * s, gap: 3 * s, ticks: { stroke: T.tick, width: 1, size: 4 * s }, grid: { stroke: T.grid, width: 1 } };
+    const showPts = (u, si, i0, i1) => i0 == null || (i1 - i0) < u.bbox.width / (7 * pr);
+    const series = [{}].concat(sp.series.map((d) => {
+      const c = T.ser(d.stroke);
+      return {
+        label: d.label, stroke: d.alpha ? hexA(c, d.alpha) : c, width: d.width * s, dash: d.dash && d.dash.map((v) => v * s),
+        spanGaps: !!d.spanGaps, scale: d.scale || "y",
+        points: { show: d.pts === false ? false : showPts, size: 4.5 * s, width: 1, fill: c, stroke: c },
+      };
+    }));
     const axes = [
       Object.assign({}, axisBase, { size: 22 * s, values: (u, v) => v.map((x) => (x === 0 ? "T0" : (x > 0 ? "+" : "") + +x.toFixed(3))) }),
     ];
     const scales = { x: { time: false, auto: false } };
     if (sp.dual) {
-      axes.push(Object.assign({}, axisBase, { scale: "deg", stroke: "#5ce1e6" }));
-      axes.push(Object.assign({}, axisBase, { scale: "rps", side: 1, stroke: "#ff6fae", grid: { show: false } }));
+      axes.push(Object.assign({}, axisBase, { scale: "deg", stroke: T.ser("#5ce1e6") }));
+      axes.push(Object.assign({}, axisBase, { scale: "rps", side: 1, stroke: T.ser("#ff6fae"), grid: { show: false } }));
       scales.deg = { auto: true };
       scales.rps = { auto: true, range: (u, a, b) => { const m = Math.max(Math.abs(a), Math.abs(b), 0.5) * 1.1; return [-m, m]; } };
     } else {
@@ -153,7 +160,7 @@ FV.Charts = class {
       if (!c) continue;
       const x0 = u.valToPos(r.a, "x", true), x1 = u.valToPos(r.b, "x", true);
       if (x1 < left || x0 > left + width) continue;
-      ctx.fillStyle = hexA(c, 0.11);
+      ctx.fillStyle = hexA(c, FV.T.band);
       ctx.fillRect(x0, top, x1 - x0, height);
     }
     ctx.restore();
@@ -161,7 +168,7 @@ FV.Charts = class {
 
   // Clip lines, event markers, chart title and series key.
   drawOverlay(u, top) {
-    const F = this.F, sp = u._spec, ctx = u.ctx, s = this.s * devicePixelRatio, { left, top: y0, width, height } = u.bbox;
+    const F = this.F, T = FV.T, sp = u._spec, ctx = u.ctx, s = this.s * this.pr, { left, top: y0, width, height } = u.bbox;
     ctx.save();
     ctx.beginPath();
     ctx.rect(left, y0, width, height);
@@ -177,7 +184,7 @@ FV.Charts = class {
     }
     if (sp.zero) {
       const y = u.valToPos(0, sp.dual ? "deg" : "y", true);
-      ctx.strokeStyle = "rgba(220,220,220,0.22)";
+      ctx.strokeStyle = T.zero;
       ctx.setLineDash([]);
       ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + width, y); ctx.stroke();
     }
@@ -191,7 +198,8 @@ FV.Charts = class {
       if (!st) continue;
       const x = u.valToPos(e.t, "x", true);
       if (x < left - 1 || x > left + width + 1) continue;
-      ctx.strokeStyle = st.color;
+      const ec = st.dash ? T.dataEv : T.ser(st.color);
+      ctx.strokeStyle = ec;
       ctx.lineWidth = (st.bold ? 1.6 : 1) * s;
       ctx.setLineDash(st.dash ? [4 * s, 3 * s] : []);
       ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y0 + height); ctx.stroke();
@@ -203,9 +211,9 @@ FV.Charts = class {
         rows.push({ row, x0: x, x1: x + w });
         const ly = y0 + 4 * s + row * 14 * s;
         ctx.setLineDash([]);
-        ctx.fillStyle = "rgba(33,37,41,0.88)";
+        ctx.fillStyle = T.labelBg;
         ctx.fillRect(x + 2 * s, ly, w - 2 * s, 12.5 * s);
-        ctx.fillStyle = st.color;
+        ctx.fillStyle = ec;
         ctx.fillText(st.label, x + 5 * s, ly + 10 * s);
       }
     }
@@ -214,7 +222,7 @@ FV.Charts = class {
     ctx.save();
     ctx.font = `600 ${11 * s}px 'Geist Mono', ui-monospace, 'Cascadia Mono', monospace`;
     ctx.letterSpacing = "-0.03em";
-    ctx.fillStyle = "#e8e8e8";
+    ctx.fillStyle = T.text;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.fillText(sp.title, left, y0 - 6 * s);
@@ -226,10 +234,10 @@ FV.Charts = class {
       if (!d.label) continue;
       const w = ctx.measureText(d.label).width;
       kx -= w;
-      ctx.fillStyle = "#bdbdbd";
+      ctx.fillStyle = T.keyText;
       ctx.fillText(d.label, kx, y0 - 6 * s);
       kx -= 16 * s;
-      ctx.strokeStyle = d.stroke;
+      ctx.strokeStyle = T.ser(d.stroke);
       ctx.lineWidth = 2 * s;
       ctx.setLineDash(d.dash ? d.dash.map((v) => v * s) : []);
       ctx.beginPath(); ctx.moveTo(kx, y0 - 10 * s); ctx.lineTo(kx + 12 * s, y0 - 10 * s); ctx.stroke();

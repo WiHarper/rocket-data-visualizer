@@ -18,49 +18,49 @@ FV.Hud = class {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.canvas.width, this.canvas.height);
     c.setTransform(s * dpr, 0, 0, s * dpr, 0, 0);
-    const V = FV.L.view;
+    const V = FV.L.view, T = FV.T;
     const font = (w, px, mono) => `${w} ${px}px ${mono ? "'Geist Mono', ui-monospace, 'Cascadia Mono', monospace" : "Roboto, 'Segoe UI', system-ui, sans-serif"}`;
 
     // Header.
-    c.fillStyle = "#212529";
+    c.fillStyle = T.card;
     c.fillRect(0, 0, FV.L.W, FV.L.head);
-    c.fillStyle = "#424246";
+    c.fillStyle = T.line;
     c.fillRect(0, FV.L.head - 1, FV.L.W, 1);
     c.textBaseline = "alphabetic";
-    c.fillStyle = "#f2f2f2";
+    c.fillStyle = T.text;
     c.font = font(600, 19, true);
     c.letterSpacing = "-0.04em";
     if (app.exporting) c.fillText(F.title, 16, 31); // live, the flight picker shows it
     c.letterSpacing = "0px";
     c.textAlign = "right";
-    c.fillStyle = "#f2f2f2";
+    c.fillStyle = T.text;
     c.font = font(600, 26, true);
     c.fillText(FV.fmtT(r.t), FV.L.W - 16, 30);
     const sp = app.tl.cur;
     c.font = font(600, 11);
-    c.fillStyle = sp < 0.99 ? "#ffcf5c" : "#9a9a9a";
-    if ((app.playing || app.exporting) && Math.abs(sp - 1) > 0.01) c.fillText(`${sp < 1 ? "slow motion " + sp.toFixed(2) : sp.toFixed(sp < 10 ? 1 : 0)}×`, FV.L.W - 16, 43);
+    c.fillStyle = sp < 0.99 ? T.peak : T.muted;
+    if ((app.playing || app.exporting) && Math.abs(sp - 1) > 0.01) c.fillText(`${sp < 1 ? "slow motion " + sp.toFixed(2) : sp.toFixed(sp < 10 ? 1 : 0)}x`, FV.L.W - 16, 43);
     c.textAlign = "left";
 
-    c.textAlign = "left";
-
-    // Bottom panel: readouts and dials.
+    // Bottom panel: readouts and dials over the 3D view. Always the dark palette: it sits on the
+    // photo, where a light panel looks washed out.
+    const D = FV.THEMES.dark;
     const P = { x: V.x, y: V.y + V.h - 164, w: V.w, h: 164 };
     const grd = c.createLinearGradient(0, P.y - 30, 0, P.y + P.h);
-    grd.addColorStop(0, "rgba(24,25,27,0)");
-    grd.addColorStop(0.25, "rgba(24,25,27,0.78)");
-    grd.addColorStop(1, "rgba(24,25,27,0.92)");
+    grd.addColorStop(0, `rgba(${D.panel},0)`);
+    grd.addColorStop(0.25, `rgba(${D.panel},0.78)`);
+    grd.addColorStop(1, `rgba(${D.panel},0.92)`);
     c.fillStyle = grd;
     c.fillRect(P.x, P.y - 30, P.w, P.h + 30);
 
     const col = (label, value, sub, x, yy, color) => {
       c.font = font(700, 10);
-      c.fillStyle = "#9a9a9a";
+      c.fillStyle = D.muted;
       c.fillText(label, x, yy);
       c.font = font(700, 25, true);
-      c.fillStyle = color || "#f2f2f2";
+      c.fillStyle = color || D.text;
       c.fillText(value, x, yy + 26);
-      if (sub) { c.font = font(400, 10.5); c.fillStyle = "#9a9a9a"; c.fillText(sub, x, yy + 41); }
+      if (sub) { c.font = font(400, 10.5); c.fillStyle = D.muted; c.fillText(sub, x, yy + 41); }
     };
     col("ALTITUDE AGL", r.agl.toFixed(1) + " m", "max " + r.maxAgl.toFixed(1) + " m", P.x + 16, P.y + 26);
     const arrow = r.vz > 0.5 ? "▲" : r.vz < -0.5 ? "▼" : " ";
@@ -74,13 +74,13 @@ FV.Hud = class {
     dial(c, P.x + 330, P.y + 62, 52, {
       min: -2, max: gMax, value: r.axialG, peak: r.maxAxialG, label: "AXIAL g",
       text: (r.axialG >= 0 ? "+" : "") + r.axialG.toFixed(1), sub: "max " + r.maxAxialG.toFixed(1) + " g",
-      red: F.clip_mps2 ? F.clip_mps2 / FV.G : null, font,
+      red: F.clip_mps2 ? F.clip_mps2 / FV.G : null, font, T: D,
     });
     if (F.has_gyro) {
-      spinDial(c, P.x + 470, P.y + 62, 52, r, font);
+      spinDial(c, P.x + 470, P.y + 62, 52, r, font, D);
     } else {
       c.font = font(600, 11);
-      c.fillStyle = "#8f8f8f";
+      c.fillStyle = D.muted;
       c.textAlign = "center";
       c.fillText("no gyro", P.x + 470, P.y + 64);
       c.textAlign = "left";
@@ -92,7 +92,7 @@ FV.Hud = class {
       const o = u.over.getBoundingClientRect();
       const x = (o.left - stage.left + u.valToPos(r.t, "x")) / s;
       if (x < (o.left - stage.left) / s - 1 || x > (o.right - stage.left) / s + 1) continue;
-      c.strokeStyle = "rgba(255,255,255,0.85)";
+      c.strokeStyle = T.playhead;
       c.lineWidth = 1.2;
       c.beginPath();
       c.moveTo(x, (o.top - stage.top) / s);
@@ -109,23 +109,24 @@ function roundRect(c, x, y, w, h, r) {
 }
 
 function dial(c, cx, cy, R, o) {
+  const T = o.T;
   const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
   const ang = (v) => a0 + ((Math.max(o.min, Math.min(o.max, v)) - o.min) / (o.max - o.min)) * (a1 - a0);
   c.lineCap = "round";
   c.lineWidth = 7;
-  c.strokeStyle = "#2c3237";
+  c.strokeStyle = T.raised;
   c.beginPath(); c.arc(cx, cy, R, a0, a1); c.stroke();
   if (o.red != null) {
     c.strokeStyle = "rgba(255,77,94,0.65)";
     c.beginPath(); c.arc(cx, cy, R, ang(o.red), a1); c.stroke();
   }
-  c.strokeStyle = "#ff9f5a";
+  c.strokeStyle = T.ser("#ff9f5a");
   c.beginPath(); c.arc(cx, cy, R, ang(0), ang(o.value), o.value < 0); c.stroke();
   c.lineCap = "butt";
   // Ticks.
   c.lineWidth = 1;
-  c.strokeStyle = "#606368";
-  c.fillStyle = "#8f8f8f";
+  c.strokeStyle = T.faint;
+  c.fillStyle = T.muted;
   c.font = o.font(400, 8.5);
   c.textAlign = "center";
   const step = o.max - o.min > 12 ? 5 : 1;
@@ -137,7 +138,7 @@ function dial(c, cx, cy, R, o) {
   // Peak marker.
   if (o.peak > 0) {
     const a = ang(o.peak);
-    c.fillStyle = "#ffcf5c";
+    c.fillStyle = T.peak;
     c.beginPath();
     c.moveTo(cx + Math.cos(a) * (R + 6), cy + Math.sin(a) * (R + 6));
     c.lineTo(cx + Math.cos(a + 0.07) * (R + 13), cy + Math.sin(a + 0.07) * (R + 13));
@@ -146,30 +147,30 @@ function dial(c, cx, cy, R, o) {
   }
   // Needle.
   const a = ang(o.value);
-  c.strokeStyle = "#f2f2f2";
+  c.strokeStyle = T.text;
   c.lineWidth = 2;
   c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + Math.cos(a) * (R - 6), cy + Math.sin(a) * (R - 6)); c.stroke();
-  c.fillStyle = "#f2f2f2";
+  c.fillStyle = T.text;
   c.beginPath(); c.arc(cx, cy, 3, 0, 7); c.fill();
   c.font = o.font(700, 15, true);
   c.fillText(o.text, cx, cy + 30);
   c.font = o.font(700, 9.5);
-  c.fillStyle = "#9a9a9a";
+  c.fillStyle = T.muted;
   c.fillText(o.label, cx, cy + R + 14);
   c.font = o.font(400, 9.5);
   c.fillText(o.sub, cx, cy + R + 26);
   c.textAlign = "left";
 }
 
-function spinDial(c, cx, cy, R, r, font) {
+function spinDial(c, cx, cy, R, r, font, T) {
   // A disc that turns with the integrated roll angle (relative), and the spin rate.
   c.lineWidth = 2;
-  c.strokeStyle = "#3a3d42";
+  c.strokeStyle = T.ring;
   c.beginPath(); c.arc(cx, cy, R, 0, 7); c.stroke();
   const a = (-r.roll * Math.PI) / 180 - Math.PI / 2;
   for (let k = 0; k < 3; k++) {
     const b = a + (k * 2 * Math.PI) / 3;
-    c.strokeStyle = k === 0 ? "#ff6fae" : "#4a4d52";
+    c.strokeStyle = k === 0 ? T.ser("#ff6fae") : T.spoke;
     c.lineWidth = k === 0 ? 4 : 2;
     c.beginPath(); c.moveTo(cx + Math.cos(b) * (R * 0.45), cy + Math.sin(b) * (R * 0.45));
     c.lineTo(cx + Math.cos(b) * (R - 3), cy + Math.sin(b) * (R - 3)); c.stroke();
@@ -177,10 +178,10 @@ function spinDial(c, cx, cy, R, r, font) {
   const rps = r.spinDps / 360;
   c.textAlign = "center";
   c.font = font(700, 15, true);
-  c.fillStyle = "#f2f2f2";
+  c.fillStyle = T.text;
   c.fillText((rps >= 0 ? "+" : "") + rps.toFixed(2), cx, cy + 5);
   c.font = font(700, 9.5);
-  c.fillStyle = "#9a9a9a";
+  c.fillStyle = T.muted;
   c.fillText("SPIN rev/s", cx, cy + R + 14);
   c.font = font(400, 9.5);
   c.fillText(Math.abs(r.spinDps).toFixed(0) + " °/s", cx, cy + R + 26);

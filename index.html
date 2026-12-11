@@ -16,17 +16,17 @@
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script src="viewer/theme.js"></script>
 <link rel="stylesheet" href="vendor/fonts.css">
 <link rel="stylesheet" href="vendor/uPlot.min.css">
 <link rel="stylesheet" href="viewer/style.css">
 </head>
 <body>
-<div id="loading"><div class="spin"></div><div id="ltext">Loading the viewer…</div><div class="sub">About 20 MB on the first visit (3D scenery and flight data), cached after that.</div></div>
+<div id="loading"><div class="spin"></div><div id="ltext">Loading</div></div>
 
 <div id="gate" hidden>
   <h1>TinyFC flight viewer</h1>
-  <p>This viewer is made for a computer: it renders a 3D scene beside detailed charts, and needs a large screen and a desktop graphics card.</p>
-  <p>Open <b>visualizer.wilsonharper.net</b> on a laptop or desktop.</p>
+  <p>This needs a computer: a big screen and a desktop graphics card.</p>
   <p><button id="gatego">Try anyway</button></p>
 </div>
 <script src="viewer/gate.js"></script>
@@ -36,30 +36,35 @@
 <div id="stage">
   <canvas id="c3d"></canvas>
   <canvas id="hud"></canvas>
-  <select id="flight" title="Pick a flight, or load your own data" aria-label="Flight"></select>
+  <div id="hbar">
+    <svg class="logo" viewBox="0 0 34 25" aria-label="TinyFC"><rect x="1.5" y="1.5" width="31" height="22" rx="2.5"/><g class="pads"><circle cx="8" cy="1.5" r="1.4"/><circle cx="14" cy="1.5" r="1.4"/><circle cx="20" cy="1.5" r="1.4"/><circle cx="26" cy="1.5" r="1.4"/><circle cx="8" cy="23.5" r="1.4"/><circle cx="14" cy="23.5" r="1.4"/><circle cx="20" cy="23.5" r="1.4"/><circle cx="26" cy="23.5" r="1.4"/></g><rect class="chip" x="12" y="8" width="10" height="9" rx="1"/></svg>
+    <select id="flight" title="Flight" aria-label="Flight"></select>
+    <button id="bload" class="primary" title="Show your own flight log. Files stay on your computer.">Load your data</button>
+    <span class="grow"></span>
+    <button id="btheme" class="quiet" title="Light or dark (T)">Light</button>
+    <button class="quiet" popovertarget="pabout">About</button>
+  </div>
 </div>
 </div>
 
 <div id="controls">
-  <button id="play" class="ico big" title="Play / pause (Space)" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="p" d="M8 5.5v13l11-6.5z"/><path class="z" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
+  <button id="play" class="big" title="Play / pause (Space)" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="p" d="M8 5.5v13l11-6.5z"/><path class="z" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
   <div id="scrubwrap">
     <div id="marks"></div>
     <input id="scrub" type="range" step="any" value="0" aria-label="Flight time">
   </div>
   <div class="seg" id="speed" title="Playback speed">
-    <button data-v="0.25">¼×</button><button data-v="0.5">½×</button><button data-v="1" class="on">1×</button><button data-v="2">2×</button><button data-v="5">5×</button>
+    <button data-v="0.25">0.25x</button><button data-v="0.5">0.5x</button><button data-v="1" class="on">1x</button><button data-v="2">2x</button><button data-v="5">5x</button>
   </div>
   <div class="seg" id="cam" title="Camera (C)">
     <button data-v="chase" class="on">Chase</button><button data-v="ground">Tripod</button>
   </div>
-  <div class="icons">
-    <button id="bload" class="ico" title="Load your own data (CSV). Files stay in your browser." aria-label="Load data"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 15v4h14v-4"/></svg></button>
-    <button id="blink" class="ico" title="Copy a link to this flight, moment and camera" aria-label="Copy link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg></button>
-    <button class="ico" popovertarget="pexp" title="Export PNG, MP4 or GIF" aria-label="Export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-2.5h6L17 7h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
-    <button class="ico" popovertarget="pset" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
-    <button class="ico" popovertarget="phelp" title="Keys and mouse (?)" aria-label="Help"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5v.7M12 17h.01"/></svg></button>
-    <button class="ico" popovertarget="pabout" title="About" aria-label="About"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg></button>
-    <button id="bfull" class="ico" title="Fullscreen (F)" aria-label="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+  <div class="tools">
+    <button class="quiet" popovertarget="pexp">Export</button>
+    <button id="blink" class="quiet" title="Copy a link to this moment">Copy link</button>
+    <button class="quiet" popovertarget="pset">Settings</button>
+    <button class="quiet key" popovertarget="phelp" title="Keys and mouse">?</button>
+    <button id="bfull" class="quiet ico" title="Fullscreen (F)" aria-label="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
   </div>
 </div>
 </div>
@@ -67,34 +72,34 @@
 <div id="phelp" class="panel" popover>
   <h2>Keys and mouse</h2>
   <table class="keys">
-    <tr><td><kbd>Space</kbd></td><td>Play / pause</td></tr>
-    <tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd></td><td>Step one sample; with <kbd>Shift</kbd>, 1 s</td></tr>
+    <tr><td><kbd>Space</kbd></td><td>Play or pause</td></tr>
+    <tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd></td><td>Step one sample (<kbd>Shift</kbd>: 1 s)</td></tr>
     <tr><td><kbd>Home</kbd></td><td>Back to the start</td></tr>
-    <tr><td><kbd>C</kbd></td><td>Switch camera (Chase / Tripod)</td></tr>
+    <tr><td><kbd>C</kbd></td><td>Switch camera</td></tr>
     <tr><td><kbd>W</kbd></td><td>Charts: whole flight</td></tr>
+    <tr><td><kbd>T</kbd></td><td>Light or dark</td></tr>
     <tr><td><kbd>F</kbd></td><td>Fullscreen</td></tr>
-    <tr><td><kbd>?</kbd></td><td>This help</td></tr>
   </table>
-  <p class="hint">Scrubber marks: click to jump to launch, burnout, apogee, ejection or landing.<br>Charts: drag to zoom (all follow), double-click to reset, click to seek.<br>3D (Chase): drag to orbit, scroll to zoom.<br>Drop CSV files anywhere to load your own flight.</p>
+  <p class="hint">Click a mark above the scrubber to jump to it. Drag on a chart to zoom, double-click to reset. Drag the 3D view to orbit.</p>
 </div>
 
 <div id="pset" class="panel" popover>
   <h2>Settings</h2>
-  <label title="Slow down for boost, apogee, ejection and landing; speed up the descent"><input type="checkbox" id="auto"> Auto slow-mo</label>
+  <label title="Slows down for the boost, apogee, ejection and landing">Auto slow-mo <input type="checkbox" id="auto"></label>
   <label>Charts
     <select id="win">
       <option value="full">Whole flight</option><option value="20">Follow 20 s</option><option value="4">Follow 4 s</option>
-      <option value="1">Follow 1 s</option><option value="boost">Boost close-up</option><option value="custom" disabled>Zoomed (drag)</option>
+      <option value="1">Follow 1 s</option><option value="boost">Boost close-up</option><option value="custom" disabled>Zoomed</option>
     </select>
   </label>
-  <label title="How strongly measured acceleration moves the rocket within the frame (Chase camera)">Chase strength
-    <select id="chase"><option value="0.5">0.5&times;</option><option value="1" selected>1&times;</option><option value="2">2&times;</option><option value="3">3&times;</option></select>
+  <label title="How far the rocket moves in the frame under acceleration">Chase strength
+    <select id="chase"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="3">3x</option></select>
   </label>
-  <label>Light <select id="light"><option value="midday">Midday</option><option value="golden">Golden hour</option></select></label>
-  <label title="Live 3D rendering quality. Exports always use the highest.">Quality
+  <label>Time of day <select id="light"><option value="midday">Midday</option><option value="golden">Golden hour</option></select></label>
+  <label title="Exports always render at High">3D quality
     <select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
-    <span id="qinfo" class="hint"></span>
   </label>
+  <p id="qinfo" class="hint"></p>
 </div>
 
 <div id="pexp" class="panel wide" popover>
@@ -107,59 +112,60 @@
     <label>Frame rate <select id="xfps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
   </div>
   <div class="prow">
-    <span title="Each ticked view is exported as its own file, one after another">Views</span>
-    <label title="Charts, 3D view and readouts, with the current camera"><input type="checkbox" id="xvdash" checked> Dashboard</label>
-    <label title="Full-frame 3D, chase camera"><input type="checkbox" id="xvchase"> 3D chase</label>
-    <label title="Full-frame 3D, ground (tripod) camera"><input type="checkbox" id="xvground"> 3D ground</label>
-    <label title="Time, altitude and vertical speed in the corner of full-frame 3D views"><input type="checkbox" id="xread" checked> Readout</label>
+    <span>Views</span>
+    <label><input type="checkbox" id="xvdash" checked> Dashboard</label>
+    <label><input type="checkbox" id="xvchase"> 3D chase</label>
+    <label><input type="checkbox" id="xvground"> 3D tripod</label>
+    <label title="Time, altitude and speed in the corner of 3D-only views"><input type="checkbox" id="xread" checked> Readout</label>
   </div>
   <div class="prow">
-    <label title="Offline, very high quality: each frame averages many renders (anti-aliasing, motion blur, optional depth of field); shadows, ambient occlusion and bloom once per frame. Slower than real time."><input type="checkbox" id="xcine"> Cinematic</label>
+    <label title="Slower, cleaner frames with motion blur"><input type="checkbox" id="xcine"> Cinematic</label>
     <select id="xres" disabled><option value="1080p">1080p</option><option value="4k">4K</option></select>
-    <select id="xspp" disabled title="Renders averaged per frame"><option value="16">16 samples</option><option value="64" selected>64 samples</option></select>
+    <select id="xspp" disabled title="Renders per frame"><option value="16">16 samples</option><option value="64" selected>64 samples</option></select>
     <label><input type="checkbox" id="xblur" checked disabled> Motion blur</label>
     <label><input type="checkbox" id="xdof" disabled> Depth of field</label>
   </div>
   <div class="prow">
-    <button id="xpng">PNG frame</button><button id="xmp4">MP4</button><button id="xgif">GIF (800 px)</button>
+    <button id="xmp4" class="primary">MP4</button><button id="xpng">PNG</button><button id="xgif">GIF</button>
+    <span id="xinfo" class="hint"></span>
   </div>
-  <p id="xinfo" class="hint"></p>
 </div>
 
-<div id="pabout" class="panel wide" popover>
+<div id="pabout" class="panel wide top" popover>
   <h2>TinyFC flight viewer</h2>
-  <p>Replays rocket flights from a tiny (16.8 &times; 12.35 mm) flight computer: the 3D view and the charts run from the logged sensor data. Made by <a href="https://wilsonharper.net" target="_blank" rel="noopener">Wilson Harper</a>.</p>
-  <p>The launch site, smoke, chute and wind are decoration, not a map or a measurement.</p>
+  <p>Flights from TinyFC, a 16.8 &times; 12.35 mm rocket flight computer, replayed from its sensor logs. By <a href="https://wilsonharper.net" target="_blank" rel="noopener">Wilson Harper</a>.</p>
+  <p>The launch site, smoke and parachute are scenery.</p>
   <h3>This flight</h3>
   <ul id="fnotes"></ul>
   <h3>Credits</h3>
-  <p class="hint">three.js, uPlot, mp4-muxer and gifenc (MIT). Sky and ground photos from Poly Haven (CC0). Geist Mono and Roboto fonts (SIL Open Font License 1.1).</p>
+  <p class="hint">three.js, uPlot, mp4-muxer, gifenc (MIT). Poly Haven photos (CC0). Geist Mono, Roboto (OFL).</p>
 </div>
 
 <dialog id="dload">
-  <form method="dialog" class="dhead"><h2>Load your flight data</h2><button value="close" aria-label="Close">&times;</button></form>
-  <p class="hint">Your files are read in this page and never leave your computer. Nothing is uploaded.</p>
+  <form method="dialog" class="dhead"><h2>Load your data</h2><button value="close" aria-label="Close">&times;</button></form>
   <div id="drop">
-    <p>Drop CSV files or a folder here, or</p>
-    <p><button id="pickf">Choose files…</button> <button id="pickd">Choose a folder…</button></p>
+    <p>Drop CSV files or a folder here</p>
+    <p><button id="pickf">Choose files</button> <button id="pickd">Choose a folder</button></p>
+    <p class="hint">Files stay on your computer.</p>
     <input id="ffile" type="file" multiple accept=".csv,.txt,.tsv,.log,.dat,.json" hidden>
     <input id="fdir" type="file" webkitdirectory hidden>
   </div>
-  <details>
-    <summary>What files work?</summary>
-    <p>Most logs work as they are: one combined CSV or separate files, any delimiter, with or without a header. The viewer guesses the columns and units, and you can correct them below before showing the flight. It needs time plus altitude or pressure; an accelerometer and gyro add acceleration and attitude.</p>
-    <p>For an exact match, use this format (what TinyFC writes; times in seconds, any zero point):</p>
+  <div id="found" hidden></div>
+  <details id="adjust" hidden><summary>Adjust columns</summary><div id="map"></div></details>
+  <details id="fmthelp">
+    <summary>Which files work?</summary>
+    <p>Most logs: one CSV or several, any delimiter. It needs a time column and altitude or pressure. Acceleration and gyro columns add more.</p>
+    <p>TinyFC's own format, if you are writing a logger:</p>
     <table class="fmt">
-      <tr><td><code>imu.csv</code></td><td><code>t_s, ax, ay, az</code> in m/s&sup2; (z along the rocket, nose up), optional <code>gx, gy, gz</code> in rad/s</td></tr>
+      <tr><td><code>imu.csv</code></td><td><code>t_s, ax, ay, az</code> (m/s&sup2;, z toward the nose), optional <code>gx, gy, gz</code> (rad/s)</td></tr>
       <tr><td><code>baro.csv</code></td><td><code>t_s, alt_m</code> or <code>t_s, pressure_pa</code></td></tr>
       <tr><td><code>events.csv</code></td><td>optional: <code>t_s, event, value, gate_driven</code></td></tr>
-      <tr><td><code>status.csv</code></td><td>optional: <code>t_s, state, alt_agl_m</code> (0 INIT, 1 PAD, 2 BOOST, 3 COAST, 4 DESCENT, 5 LANDED)</td></tr>
+      <tr><td><code>status.csv</code></td><td>optional: <code>t_s, state, alt_agl_m</code></td></tr>
       <tr><td><code>meta.json</code></td><td>optional: <code>title</code>, <code>subtitle</code>, <code>notes</code></td></tr>
     </table>
   </details>
-  <div id="map" hidden></div>
   <p id="lerr" class="errtxt"></p>
-  <div class="dfoot"><button id="lbuild" disabled>Show flight</button></div>
+  <div class="dfoot"><button id="lbuild" class="primary" disabled>Show flight</button></div>
 </dialog>
 
 <div id="modal" hidden>

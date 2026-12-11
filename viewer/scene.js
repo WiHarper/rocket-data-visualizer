@@ -890,7 +890,7 @@ FV.Scene = class {
     // Live: the quality level's resolution (supersampled at High) on top of MSAA. Cinematic export:
     // output resolution (it jitters instead).
     const m = this.q.mul;
-    this.renderer.setPixelRatio(this.cinematic ? dpr : Math.max(0.5, Math.min(m > 1 ? 3 : dpr, dpr * m)));
+    this.renderer.setPixelRatio(this.cinematic ? dpr : Math.max(0.5, Math.min(3, m > 1 ? 3 : dpr, dpr * m)));
     this.renderer.setSize(wCss, hCss, false);
     const pr = this.renderer.getPixelRatio();
     this.composer.setPixelRatio(pr);

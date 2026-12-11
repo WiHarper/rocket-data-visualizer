@@ -336,7 +336,6 @@ FV.Import = (() => {
   // cfg (from guess, possibly edited) -> raw bundle (same shape as flights/*.js, with typed arrays).
   function build(cfg) {
     const meta = cfg.meta || {}, notes = [];
-    const fname = (f) => cfg.tables[f].name;
     if (!cfg.alt) throw new Error("No altitude or pressure column was found. Pick one under Altitude.");
 
     // Baro.
@@ -355,13 +354,13 @@ FV.Import = (() => {
         if (!(dev > 150 && dev > 3 * spread)) keep.push(i);
       }
       if (keep.length < alt.length) {
-        notes.push(`Dropped ${alt.length - keep.length} altitude glitch sample(s) (more than 150 m off their neighbours).`);
+        notes.push(`Skipped ${alt.length - keep.length} bad altitude reading${alt.length - keep.length > 1 ? "s" : ""}.`);
         tb = Float64Array.from(keep, (i) => tb[i]); alt = Float64Array.from(keep, (i) => alt[i]);
       }
     }
     if (tb.length < 20) throw new Error("Too few altitude samples (fewer than 20).");
     const span = [tb[0], tb[tb.length - 1]];
-    if (B.segs > 1) notes.push(`The log's clock restarted ${B.segs - 1} time(s); using the segment with the flight in it.`);
+    if (B.segs > 1) notes.push("The log's clock restarted; using the part with the flight.");
 
     // IMU.
     let ti, ax, ay, az, gx = null, gy = null, gz = null, derivedAcc = false;
@@ -378,7 +377,6 @@ FV.Import = (() => {
         else {
           const SG = stream(cfg, cfg.gyro.file, cfg.gyro.cols, null, span);
           Gy = cfg.gyro.cols.map((j) => resample(SG.t, SG.col(j), ti).map((v) => v * gs));
-          notes.push(`Gyro (${fname(cfg.gyro.file)}) resampled onto the accelerometer's clock.`);
         }
       }
       // Rocket axis -> body z (nose up). Auto: the axis carrying the boost (largest 0.3 s mean of |a|).
@@ -399,8 +397,8 @@ FV.Import = (() => {
       [ax, ay, az] = three ? remap(A) : [z0, z0, A[2].map((v) => v * sgn)];
       if (Gy) [gx, gy, gz] = remap(Gy);
       const nm = ["x", "y", "z"];
-      if (three && (k !== 2 || sgn < 0)) notes.push(`Rocket axis: the accelerometer's ${sgn < 0 ? "−" : "+"}${nm[k]} axis (it carried the boost).`);
-      if (!three) notes.push("Single-axis accelerometer: taken as the rocket axis; sideways acceleration unknown.");
+      if (three && (k !== 2 || sgn < 0)) notes.push(`Rocket axis: accelerometer ${sgn < 0 ? "-" : "+"}${nm[k]}.`);
+      if (!three) notes.push("One accelerometer axis, so no sideways acceleration.");
     } else {
       // No accelerometer: acceleration derived from the altitude (a + g along the vertical).
       derivedAcc = true;
@@ -408,7 +406,7 @@ FV.Import = (() => {
       const v = localSlope(tb, alt, 0.5), a = localSlope(tb, v.map((x) => (Number.isFinite(x) ? x : 0)), 0.5);
       az = a.map((x) => (Number.isFinite(x) ? x : 0) + G);
       ax = new Float64Array(tb.length); ay = new Float64Array(tb.length);
-      notes.push("No accelerometer in the file: acceleration is derived from the altitude (smoothed twice), so it is rough and lags.");
+      notes.push("No accelerometer: acceleration comes from the altitude, so it's rough.");
     }
     let hasGyro = !!gx;
 
@@ -427,7 +425,7 @@ FV.Import = (() => {
       if (ev) { tLaunch = ev.t; launchFrom = "events"; }
     }
     if (tLaunch == null) throw new Error("No launch found: no 3 g push on the accelerometer and no climb of more than 10 m in the altitude.");
-    if (launchFrom === "altitude" && !derivedAcc) notes.push("Launch found from the altitude (the accelerometer never read 3 g for 50 ms).");
+    if (launchFrom === "altitude" && !derivedAcc) notes.push("Launch found from the altitude.");
 
     // Ground reference: mean altitude over the 5 s before launch.
     let ground;
@@ -435,7 +433,7 @@ FV.Import = (() => {
     else {
       let s = 0, n = 0;
       for (let i = 0; i < tb.length; i++) if (tb[i] >= tLaunch - 5 && tb[i] <= tLaunch - 0.2) { s += alt[i]; n++; }
-      if (n < 3) { ground = alt[0]; notes.push("Less than 0.2 s of altitude before launch: the first sample is taken as ground level."); }
+      if (n < 3) { ground = alt[0]; notes.push("Almost no data before launch: ground level is the first reading."); }
       else ground = s / n;
     }
     let agl = alt.map((v) => v - ground);
@@ -450,7 +448,6 @@ FV.Import = (() => {
       const a = lowerBound(t, t0), b = upperBound(t, t1);
       return arrs.map((x) => (x ? x.slice(a, b) : x));
     };
-    if (tb[0] < t0 - 1 || tb[tb.length - 1] > t1 + 1 || ti[0] < t0 - 1 || ti[ti.length - 1] > t1 + 1) notes.push("Trimmed to 20 s before launch through 20 s after landing.");
     [tb, agl] = cut(tb, [tb, agl]);
     [ti, ax, ay, az, gx, gy, gz] = cut(ti, [ti, ax, ay, az, gx, gy, gz]);
     const magT = Float64Array.from(az, (_, i) => Math.hypot(ax[i], ay[i], az[i]));
@@ -486,7 +483,7 @@ FV.Import = (() => {
       for (let c = 0; c < 3; c++) { gb[c] /= pad.length || 1; bias[c] /= pad.length || 1; }
       if (pad.length < 10 || Math.hypot(...gb) < 0.5 * G) {
         hasGyro = false;
-        notes.push(pad.length < 10 ? "Gyro ignored: less than 2 s of data on the pad to find the starting attitude and gyro bias." : "Gyro ignored: the accelerometer doesn't read gravity on the pad, so the starting attitude is unknown.");
+        notes.push("Gyro not used: not enough data on the pad to start from.");
       } else {
         const q0 = qFromTo(gb, [0, 0, 1]);
         const bx = gx.map((v) => v - bias[0]), by = gy.map((v) => v - bias[1]), bz = gz.map((v) => v - bias[2]);
@@ -525,19 +522,14 @@ FV.Import = (() => {
     };
     if (hasGyro) { stats.max_spin_dps = maxSpin; stats.gyro_bias_dps = att.bias; stats.pad_tilt_deg = att.padTilt; }
 
-    const units = [];
-    if (cfg.acc) units.push(`accel in ${cfg.acc.unit}`);
-    if (cfg.gyro) units.push(`gyro in ${cfg.gyro.unit}`);
-    units.push(cfg.alt.kind === "pressure" ? `pressure in ${cfg.alt.unit} (ISA altitude)` : `altitude in ${cfg.alt.unit}`);
-    notes.unshift(`Loaded from ${cfg.tables.map((T) => T.name).join(", ")}: ${units.join(", ")}.`,
-      `Altitude: minus the mean of the 5 s before launch. Vertical speed: derived, a straight-line fit over ±${vzWin} s.`);
-    if (!hasGyro) notes.push("No gyro: attitude unknown, rocket drawn upright.");
+    notes.unshift(`From ${cfg.tables.map((T) => T.name).join(", ")}.`);
+    if (!hasGyro) notes.push("No gyro, so the rocket is drawn upright.");
 
     const rel = (t) => Float64Array.from(t, (v) => v - tLaunch), f32 = (a) => Float32Array.from(a);
     const bundle = {
       id: "upload", title: cfg.title || meta.title || "Your flight",
       subtitle: meta.subtitle || `${Math.round(imuHz)} Hz ${derivedAcc ? "altitude-derived accel" : "IMU"}, ${Math.round(baroHz)} Hz altitude`,
-      notes: (meta.notes || []).concat(notes), rocket: meta.rocket || DEFAULT_ROCKET, rocket_note: meta.rocket_note || "Rocket drawn with Cosmic Cargo proportions.",
+      notes: (meta.notes || []).concat(notes), rocket: meta.rocket || DEFAULT_ROCKET, rocket_note: meta.rocket_note || "",
       t_launch_abs: tLaunch, clip_mps2: clip, vz_window_s: vzWin, has_gyro: hasGyro, stats,
       validation: validate(meta.expected || {}, stats, tLaunch, tBurn, events),
       imu: { t: rel(ti), ax: f32(ax), ay: f32(ay), az: f32(az), mag: f32(magT) },
