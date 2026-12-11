@@ -85,7 +85,10 @@ FV.Import = (() => {
   }
   const AX = { x: 0, y: 1, z: 2 };
   function role(h) {
-    const { key: k } = normHead(h);
+    const { key: k, unit } = normHead(h);
+    // p, q, r with a rotation-rate unit (p_dps, q [rad/s]): body rates about the sensor's x, y, z.
+    const pqr = k.match(/^([pqr])$/);
+    if (pqr && /dps|deg|rad/.test(unit)) return { r: "gyro", ax: { p: 0, q: 1, r: 2 }[pqr[1]] };
     if (/gps|lat|lon|sat|speed|vel|course|heading|temp|batt|volt|cont|rssi|hdop|max_|_max/.test(k)) {
       if (/^(state|flight_state|phase|mode)$/.test(k)) return { r: "state" };
       if (/^(event|events|event_name)$/.test(k)) return { r: "event" };
@@ -227,7 +230,8 @@ FV.Import = (() => {
     const m = cfg.meta;
     // Title from the file name: no extension, underscores and dashes as spaces ("flight_03.csv" -> "flight 03").
     const base = tables.map((T) => T.name.replace(/\.[^.]+$/, "")).filter((s) => !/^(imu|baro|status|events)$/i.test(s))[0];
-    cfg.title = m.title || (base && base.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim()) || "Your flight";
+    // Brackets get a space around them ("Flight 2(Dec 5th)" -> "Flight 2 (Dec 5th)").
+    cfg.title = m.title || (base && base.replace(/[_-]+/g, " ").replace(/\s*\(\s*/g, " (").replace(/\s*\)\s*/g, ") ").replace(/\s+/g, " ").trim()) || "Your flight";
     return cfg;
   }
   function unitName(table, v) { return Object.keys(table).find((k) => table[k] === v); }
@@ -463,6 +467,17 @@ FV.Import = (() => {
     const final = median(Array.from(agl.subarray(upperBound(tb, tb[tb.length - 1] - 5))));
     let tLand = null;
     for (let i = ia + 1; i < tb.length; i++) if (agl[i] <= final + 3) { tLand = tb[i]; break; }
+    // The touchdown jolt, if the accelerometer caught one near there, marks landing better than the
+    // barometer settling (within a few metres of the ground well before it lands).
+    if (tLand != null && !derivedAcc) {
+      let best = 0, bi = -1;
+      for (let i = 0; i < ti.length; i++) {
+        if (ti[i] < Math.max(tApo + 5, tLand - 4) || ti[i] > tLand + 6) continue;
+        const m = Math.abs(magT[i] - G);
+        if (m > best) { best = m; bi = i; }
+      }
+      if (best > 3 * G) tLand = ti[bi];
+    }
     const descT = [], descA = [];
     for (let i = 0; i < tb.length; i++) if (tb[i] > tApo + 5 && tb[i] < (tLand ?? tb[tb.length - 1]) - 3) { descT.push(tb[i]); descA.push(agl[i]); }
     const descentRate = descT.length > 10 ? linFit(descT, descA) : null;
@@ -483,10 +498,13 @@ FV.Import = (() => {
       const gb = [0, 0, 0], bias = [0, 0, 0];
       for (const i of pad) { gb[0] += ax[i]; gb[1] += ay[i]; gb[2] += az[i]; bias[0] += gx[i]; bias[1] += gy[i]; bias[2] += gz[i]; }
       for (let c = 0; c < 3; c++) { gb[c] /= pad.length || 1; bias[c] /= pad.length || 1; }
-      if (pad.length < 10 || Math.hypot(...gb) < 0.5 * G) {
+      // A few samples are enough for the starting direction (gravity); fewer than 10 make the gyro
+      // bias rougher, so the attitude may drift more.
+      if (pad.length < 3 || Math.hypot(...gb) < 0.5 * G) {
         hasGyro = false;
         notes.push("Gyro not used: not enough data on the pad to start from.");
       } else {
+        if (pad.length < 10) notes.push(`Only ${pad.length} samples on the pad to start the gyro from, so the attitude may drift more than usual.`);
         const q0 = qFromTo(gb, [0, 0, 1]);
         const bx = gx.map((v) => v - bias[0]), by = gy.map((v) => v - bias[1]), bz = gz.map((v) => v - bias[2]);
         const q = integrateAttitude(ti, bx, by, bz, q0, pad[pad.length - 1]);
