@@ -41,7 +41,8 @@ FV.Toggles = class {
 
 const EVENT_MARKS = [
   { ev: "launch", label: "Launch", c: "#ff8a3d" }, { ev: "burnout", label: "Burnout", c: "#4ea1ff" },
-  { ev: "apogee", label: "Apogee", c: "#3ccf91" }, { ev: "shock", label: "Ejection", c: "#ff5a6a" },
+  { ev: "apogee", label: "Apogee", c: "#3ccf91" }, { ev: "eject", label: "Ejection", c: "#ff5a6a" },
+  { ev: "shock", label: "Ejection", open: "Chute open", c: "#ff5a6a" },
   { ev: "landing", label: "Landing", c: "#b38cff" },
 ];
 
@@ -366,7 +367,8 @@ class App {
   jumpTime(ev) {
     const e = this.F.ev;
     return { launch: -0.5, burnout: e.burnout != null ? e.burnout - 0.4 : null, apogee: e.apogee - 1.5,
-      shock: e.shock != null ? e.shock - 0.6 : null, landing: e.landing != null ? e.landing - 2 : null }[ev];
+      eject: e.eject != null ? e.eject - 0.6 : null,
+      shock: e.shock != null ? e.shock - (e.eject != null ? 0.4 : 0.6) : null, landing: e.landing != null ? e.landing - 2 : null }[ev];
   }
 
   updateExportInfo() {
@@ -415,10 +417,12 @@ class App {
   buildMarks() {
     const F = this.F, box = this.el.marks;
     box.replaceChildren();
-    const at = { launch: 0, burnout: F.ev.burnout, apogee: F.ev.apogee, shock: F.ev.shock, landing: F.ev.landing };
+    const at = { launch: 0, burnout: F.ev.burnout, apogee: F.ev.apogee, eject: F.ev.eject, shock: F.ev.shock, landing: F.ev.landing };
     let lastEnd = -Infinity;
     const w = box.clientWidth || 600;
-    for (const m of EVENT_MARKS) {
+    for (const m0 of EVENT_MARKS) {
+      // With the charge seen on its own, the shock is the chute opening.
+      const m = m0.open && F.ev.eject != null ? { ...m0, label: m0.open, c: "#ffb347" } : m0;
       const t = at[m.ev];
       if (t == null || this.jumpTime(m.ev) == null) continue;
       const f = (t - F.tMin) / (F.tMax - F.tMin);

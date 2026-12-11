@@ -1,7 +1,8 @@
 // Sound, synthesized with Web Audio (no files): a quiet desert wind, and flight sounds driven by the
 // data while playing. Motor roar follows the measured axial acceleration while it burns; air rush
 // follows the vertical speed, wobbling at the measured spin rate; a pyro channel firing is a
-// black-powder charge; the ejection shock pops; the chute flutters on the way down. Flight-logic
+// black-powder charge; the ejection pops (a bang when the charge shows on its own in the data, then a
+// fabric snap and whump when the chute catches); the chute flutters on the way down. Flight-logic
 // state changes beep like a piezo, and after landing a recovery beeper repeats. Event sounds fire
 // only when playback crosses them, never on a seek.
 //
@@ -106,7 +107,7 @@ FV.Sound = class {
     set(V.loud.gain, dist > 15 ? Math.max(0.55, Math.pow(15 / dist, 0.25)) : 1, 0.1);
 
     const r = FV.sample(F, clampT(F, te));
-    const ev = F.ev, land = ev.landing ?? Infinity, ej = ev.shock ?? ev.apogee;
+    const ev = F.ev, land = ev.landing ?? Infinity, ej = ev.shock ?? ev.apogee; // ej: chute open
     const burning = playing && te >= 0 && te <= (ev.burnout ?? 2) + 0.05 && r.axialG > 1.5;
     const thrust = Math.min(1, Math.max(0, r.axialG / 12));
     set(V.roar.g.gain, burning ? 0.1 + 0.35 * Math.sqrt(thrust) : 0, burning ? 0.02 : 0.15);
@@ -129,11 +130,14 @@ FV.Sound = class {
     // A pyro channel firing is a black-powder charge. When it falls within a second of the visible
     // ejection (the measured shock), the bang plays at the ejection, so it matches the picture.
     const pyros = F.events.filter((e) => e.source === "flight logic" && e.event.startsWith("pyro")).map((e) => e.t);
-    const synced = ev.shock != null && pyros.some((x) => Math.abs(x - ev.shock) < 1);
-    if (crossed(ev.shock)) {
-      if (synced) charge(V, at(ev.shock));
-      else { burst(V, at(ev.shock), 0.18, 2500, 0.55); thump(V, at(ev.shock), 90, 0.35, 0.7); }
+    // A charge seen in the data on its own (ev.eject) is always a bang; the chute opening after it
+    // is a fabric snap and a low whump.
+    const sep = ev.sep, synced = sep != null && pyros.some((x) => Math.abs(x - sep) < 1);
+    if (crossed(sep)) {
+      if (synced || ev.eject != null) charge(V, at(sep));
+      else { burst(V, at(sep), 0.18, 2500, 0.55); thump(V, at(sep), 90, 0.35, 0.7); }
     }
+    if (ev.eject != null && crossed(ev.shock)) { snap(V, at(ev.shock)); thump(V, at(ev.shock), 70, 0.4, 0.8); }
     if (crossed(land)) thump(V, at(land), 70, 0.25, 0.4);
     // Every flight-logic state change: the same short beep.
     for (const run of F.stateRuns) if (run.s > 1 && crossed(run.a)) beep(V, at(run.a), 1320, 0.09, 0.12);
@@ -196,6 +200,16 @@ function charge(V, at) {
   g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(1.5, at + 0.004); g.gain.exponentialRampToValueAtTime(0.001, at + 0.7);
   o.connect(g).connect(V.loud);
   o.start(at); o.stop(at + 0.65);
+}
+// The chute catching: a short fabric crack and flap (band-passed noise), loud but softer than a charge.
+function snap(V, at) {
+  const C = V.C, src = C.createBufferSource(); src.buffer = V.white;
+  const f = C.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 650; f.Q.value = 1.2;
+  const g = C.createGain();
+  g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.9, at + 0.004); g.gain.exponentialRampToValueAtTime(0.2, at + 0.05);
+  g.gain.linearRampToValueAtTime(0.35, at + 0.09); g.gain.exponentialRampToValueAtTime(0.001, at + 0.35);
+  src.connect(f).connect(g).connect(V.loud);
+  src.start(at, Math.random()); src.stop(at + 0.4);
 }
 // A small piezo on the flight computer: a square wave, softened.
 function beep(V, at, freq, dur, gain) {
