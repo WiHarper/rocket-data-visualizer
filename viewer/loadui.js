@@ -7,6 +7,8 @@ FV.LoadUI = class {
     this.app = app;
     this.dlg = $("dload");
     this.map = $("map");
+    this.found = $("found");
+    this.adjust = $("adjust");
     this.err = $("lerr");
     this.btn = $("lbuild");
     $("bload").onclick = () => this.open();
@@ -41,14 +43,14 @@ FV.LoadUI = class {
     this.err.textContent = "";
     if (!files.length) return;
     try {
-      this.err.textContent = "Reading…";
+      this.err.textContent = "Reading";
       const { tables, meta } = await FV.Import.readFiles(files);
       this.cfg = FV.Import.guess(tables, meta);
       this.err.textContent = "";
       this.render();
     } catch (e) {
       this.err.textContent = e.message;
-      this.map.hidden = true;
+      this.found.hidden = this.adjust.hidden = true;
       this.btn.disabled = true;
     }
   }
@@ -58,7 +60,7 @@ FV.LoadUI = class {
     const c = this.cfg, I = FV.Import, tables = c.tables;
     const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
     const colOpts = (sel, f0) => {
-      let h = `<option value="">—</option>`;
+      let h = `<option value="">none</option>`;
       tables.forEach((T, f) => {
         if (f0 != null && f !== f0) return;
         T.head.forEach((name, j) => {
@@ -73,7 +75,7 @@ FV.LoadUI = class {
     let h = `<p class="files">${tables.map((T) => `${esc(T.name)}: ${T.n.toLocaleString()} rows`).join(" · ")}</p><table>`;
     h += `<tr><td>Title</td><td><input type="text" id="m_title" value="${esc(c.title)}"></td></tr>`;
     tables.forEach((T, f) => {
-      h += `<tr><td>Time${tables.length > 1 ? " (" + esc(T.name) + ")" : ""}</td><td><select id="m_t${f}">${colOpts(f + ":" + c.time[f].col, f).replace('<option value="">—</option>', "")}</select>
+      h += `<tr><td>Time${tables.length > 1 ? " (" + esc(T.name) + ")" : ""}</td><td><select id="m_t${f}">${colOpts(f + ":" + c.time[f].col, f).replace('<option value="">none</option>', "")}</select>
         <select id="m_tu${f}">${opts(I.TIME_UNITS, c.time[f].unit)}</select></td></tr>`;
     });
     h += `<tr><td>Altitude or pressure</td><td><select id="m_alt">${colOpts(c.alt ? c.alt.file + ":" + c.alt.col : "")}</select>
@@ -81,7 +83,7 @@ FV.LoadUI = class {
       <select id="m_altu"></select></td></tr>`;
     h += `<tr><td>Accelerometer</td><td>x <select id="m_a0">${colOpts(fc(c.acc, 0))}</select> y <select id="m_a1">${colOpts(fc(c.acc, 1))}</select> z <select id="m_a2">${colOpts(fc(c.acc, 2))}</select>
       <select id="m_au">${opts(I.ACC_UNITS, c.acc?.unit || "m/s²")}</select></td></tr>`;
-    h += `<tr><td>Rocket axis</td><td><select id="m_axis">${["auto", "+x", "-x", "+y", "-y", "+z", "-z"].map((v) => `<option value="${v}">${v === "auto" ? "Auto" : v.replace("-", "−")}</option>`).join("")}</select>
+    h += `<tr><td>Rocket axis</td><td><select id="m_axis">${["auto", "+x", "-x", "+y", "-y", "+z", "-z"].map((v) => `<option value="${v}">${v === "auto" ? "Auto" : v}</option>`).join("")}</select>
       <span class="hint">Auto picks the axis that carried the boost. With one accelerometer column, put it under z.</span></td></tr>`;
     h += `<tr><td>Gyro</td><td>x <select id="m_g0">${colOpts(fc(c.gyro, 0))}</select> y <select id="m_g1">${colOpts(fc(c.gyro, 1))}</select> z <select id="m_g2">${colOpts(fc(c.gyro, 2))}</select>
       <select id="m_gu">${opts(I.GYRO_UNITS, c.gyro?.unit || "deg/s")}</select></td></tr>`;
@@ -89,7 +91,9 @@ FV.LoadUI = class {
     h += `<tr><td>Events</td><td><select id="m_ev">${colOpts(c.events ? c.events.file + ":" + c.events.col : "")}</select> <span class="hint">optional, a column of names</span></td></tr>`;
     h += `</table>`;
     this.map.innerHTML = h;
-    this.map.hidden = false;
+    this.adjust.hidden = false;
+    this.adjust.open = false;
+    this.summary();
     const $ = (id) => document.getElementById(id);
     const altUnits = () => {
       const p = $("m_altk").value === "pressure", cur = c.alt?.unit;
@@ -98,6 +102,20 @@ FV.LoadUI = class {
     $("m_altk").onchange = altUnits;
     altUnits();
     this.btn.disabled = false;
+  }
+
+  // What was found, in one short table, so most people can just press Show flight.
+  summary() {
+    const c = this.cfg, T = c.tables, esc = (x) => String(x).replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);
+    const col = (f, j) => esc(T[f].head[j]);
+    const rows = [["Time", [...new Set(T.map((_, f) => `${col(f, c.time[f].col)} (${c.time[f].unit})`))].join(", ")]];
+    rows.push(["Altitude", c.alt ? `${col(c.alt.file, c.alt.col)} (${c.alt.kind === "pressure" ? "pressure, " : ""}${c.alt.unit})` : "<b>not found</b>, pick it under Adjust columns"]);
+    rows.push(["Acceleration", c.acc ? `${c.acc.cols.filter((j) => j != null).map((j) => col(c.acc.file, j)).join(", ")} (${c.acc.unit})` : "none, worked out from altitude"]);
+    rows.push(["Gyro", c.gyro ? `${c.gyro.cols.map((j) => col(c.gyro.file, j)).join(", ")} (${c.gyro.unit})` : "none"]);
+    if (c.state || c.events) rows.push(["Flight log", [c.state && "states", c.events && "events"].filter(Boolean).join(" and ")]);
+    this.found.innerHTML = `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>`;
+    this.found.hidden = false;
+    if (!c.alt) this.adjust.open = true;
   }
 
   // Read the form back into the configuration.

@@ -31,7 +31,7 @@ class App {
   constructor() {
     const $ = (id) => document.getElementById(id);
     this.el = {
-      stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"),
+      stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), btheme: $("btheme"),
       flight: $("flight"), speed: $("speed"), auto: $("auto"), win: $("win"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
       xcine: $("xcine"), xvdash: $("xvdash"), xvchase: $("xvchase"), xvground: $("xvground"), xread: $("xread"), xres: $("xres"), xspp: $("xspp"), xblur: $("xblur"), xdof: $("xdof"),
@@ -51,7 +51,7 @@ class App {
   fail(msg) {
     this.el.loading.classList.remove("done");
     this.el.loading.innerHTML = `<div id="ltext"></div><div class="sub"></div>`;
-    this.el.loading.firstChild.textContent = "Can't show the viewer";
+    this.el.loading.firstChild.textContent = "The viewer can't start";
     this.el.loading.lastChild.textContent = msg;
   }
 
@@ -73,7 +73,6 @@ class App {
     }
     const names = { synthetic: "Synthetic TinyFC flight (not real data)", l1: "L1 flight, March 2026" };
     for (const id of list) this.el.flight.add(new Option(names[id] || id, id));
-    this.el.flight.add(new Option("Load your own data…", "__load"));
     const want = new URLSearchParams(location.search).get("flight");
     this.el.flight.value = this.curId = want && list.includes(want) ? want : list.includes("synthetic") ? "synthetic" : list[0];
     this.loader = new FV.LoadUI(this);
@@ -99,7 +98,7 @@ class App {
       this.firstShown();
     };
     if (this.cache[id] || (window.FLIGHTS && window.FLIGHTS[id])) return go();
-    this.el.ltext.textContent = "Loading the flight…";
+    this.el.ltext.textContent = "Loading flight";
     const s = document.createElement("script");
     s.src = "flights/" + id + ".js";
     s.onload = go;
@@ -123,7 +122,7 @@ class App {
   firstShown() {
     if (this.shown) return;
     this.shown = true;
-    this.el.ltext.textContent = "Preparing the scenery…";
+    this.el.ltext.textContent = "Loading scenery";
     this.scene.env.ready.then(() => {
       if (this.qPref === "auto") this.bench();
       this.el.loading.classList.add("done");
@@ -135,7 +134,7 @@ class App {
   setQ(i) {
     this.scene.setQuality(i);
     const q = FV.QUALITY[this.scene.qi];
-    this.el.qinfo.textContent = this.qPref === "auto" ? "now " + q.label : "";
+    this.el.qinfo.textContent = this.qPref === "auto" ? "Auto is using " + q.label : "";
     this.refine = null;
     this.refineKey = null;
   }
@@ -196,7 +195,7 @@ class App {
   async copyLink() {
     const b = this.el.blink, url = this.linkUrl();
     try { await navigator.clipboard.writeText(url); b.textContent = "Copied"; }
-    catch { prompt("Link to this moment:", url); }
+    catch { prompt("Link", url); }
     setTimeout(() => (b.textContent = "Copy link"), 1500);
   }
 
@@ -215,7 +214,7 @@ class App {
     this.el.fnotes.replaceChildren(...[F.subtitle, ...(F.notes || []), F.rocket_note].filter(Boolean).map((n) => Object.assign(document.createElement("li"), { textContent: n })));
     const up = this.el.flight.value === "upload";
     this.el.blink.disabled = up;
-    this.el.blink.title = up ? "Your own data stays in this browser, so it can't be linked" : "Copy a link to this flight, moment and camera";
+    this.el.blink.title = up ? "Your own data isn't uploaded, so it can't be linked" : "Copy a link to this moment";
     this.layout();
     this.updateExportInfo();
   }
@@ -260,11 +259,13 @@ class App {
     const V = FV.L.view;
     this.el.c3d.style.left = V.x * s + "px";
     this.el.c3d.style.top = V.y * s + "px";
-    this.scene.resize(V.w * s, V.h * s, devicePixelRatio);
-    this.hud.resize(cssW, h, devicePixelRatio, s);
-    // Flight picker sits over the header title (the HUD draws the title only in exports).
-    Object.assign(this.el.flight.style, { left: 11 * s + "px", top: 8 * s + "px", height: 32 * s + "px", fontSize: 19 * s + "px" });
-    this.charts.build(s);
+    // Live: sharp under pinch-zoom too (FV.pr). Exports: the plain device ratio, so output size is exact.
+    const pr = this.exporting ? devicePixelRatio : FV.pr();
+    this.lastPr = pr;
+    this.scene.resize(V.w * s, V.h * s, pr);
+    this.hud.resize(cssW, h, pr, s);
+    st.style.setProperty("--s", s); // header controls scale with the stage
+    this.charts.build(s, pr);
     this.buildMarks();
     this.render();
   }
@@ -362,7 +363,7 @@ class App {
     this.pause();
     ex.cancel = false;
     el.modal.hidden = false;
-    el.mtext.textContent = "Rendering…";
+    el.mtext.textContent = "Rendering";
     el.mbar.style.width = "0%";
     const progress = (f, txt) => { el.mbar.style.width = (f * 100).toFixed(1) + "%"; el.mtext.textContent = `Rendering ${kind.toUpperCase()}: ${txt}`; };
     try {
@@ -409,6 +410,16 @@ class App {
     }
   }
 
+  setTheme(name, quiet) {
+    FV.T = FV.THEMES[name];
+    document.documentElement.dataset.theme = name;
+    this.el.btheme.textContent = name === "dark" ? "Light" : "Dark";
+    document.querySelector('meta[name="theme-color"]').content = name === "dark" ? "#1c1c1d" : "#f1f2f3";
+    if (quiet) return;
+    try { localStorage.setItem("fv.theme", name); } catch (e) { /* storage blocked */ }
+    this.layout();
+  }
+
   toggleFullscreen() {
     if (document.fullscreenElement) document.exitFullscreen();
     else document.documentElement.requestFullscreen().catch(() => {});
@@ -429,11 +440,17 @@ class App {
     el.play.onclick = () => (this.playing ? this.pause() : this.play());
     el.scrub.oninput = () => this.seek(+el.scrub.value);
     el.flight.onchange = () => {
-      if (el.flight.value === "__load") { el.flight.value = this.curId; this.loader.open(); }
-      else this.loadFlight(el.flight.value);
+      this.loadFlight(el.flight.value);
       el.flight.blur();
     };
     el.bfull.onclick = () => this.toggleFullscreen();
+    el.btheme.onclick = () => this.setTheme(FV.T.name === "dark" ? "light" : "dark");
+    this.setTheme(FV.T.name, true);
+    // Pinch-zoom: re-render the canvases at the new magnification once the gesture settles.
+    if (window.visualViewport) visualViewport.addEventListener("resize", () => {
+      clearTimeout(this.pinchT);
+      this.pinchT = setTimeout(() => { if (!this.exporting && Math.abs(FV.pr() - this.lastPr) > 0.05) this.layout(); }, 200);
+    });
     document.addEventListener("fullscreenchange", () => {
       document.body.classList.toggle("fs", !!document.fullscreenElement);
       this.layout();
@@ -487,6 +504,7 @@ class App {
       } else if (e.key === "Home") this.seek(this.F.tMin);
       else if (e.key === "w" || e.key === "W") this.setChartWindow("full");
       else if (e.key === "f" || e.key === "F") this.toggleFullscreen();
+      else if (e.key === "t" || e.key === "T") el.btheme.click();
       else if (e.key === "c" || e.key === "C") { el.cam.value = el.cam.value === "chase" ? "ground" : "chase"; el.cam.onchange(); }
       else if (e.key === "?") document.getElementById("phelp").togglePopover();
     });
