@@ -141,11 +141,27 @@ class App {
     };
     if (window.FLIGHTS && window.FLIGHTS[id]) return go();
     this.el.ltext.textContent = "Loading flight";
-    const s = document.createElement("script");
-    s.src = "flights/" + id + ".js";
-    s.onload = go;
-    s.onerror = () => (this.F ? alert("Could not load flights/" + id + ".js") : this.fail("Could not load flights/" + id + ".js. Check your connection and reload."));
-    document.head.appendChild(s);
+    const src = "flights/" + id + ".js";
+    const run = () => {
+      const s = document.createElement("script");
+      s.src = src;
+      s.onload = go;
+      s.onerror = () => (this.F ? alert("Could not load " + src) : this.fail("Could not load " + src + ". Check your connection and reload."));
+      document.head.appendChild(s);
+    };
+    // Download it first with byte progress for the loading bar (the script tag then comes from the
+    // browser cache); from file://, where fetch isn't allowed, straight to the script tag.
+    if (location.protocol === "file:" || !window.ReadableStream) return run();
+    fetch(src).then(async (res) => {
+      const total = +res.headers.get("content-length") || 0, rd = res.body.getReader();
+      let n = 0;
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        n += value.length;
+        if (total && window.fvLoading) fvLoading.part(id + ".js", n / total);
+      }
+    }).catch(() => {}).finally(run);
   }
 
   // A flight built from the user's files (Load data).

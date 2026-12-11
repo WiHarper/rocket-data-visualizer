@@ -39,9 +39,10 @@ const LOGD_F = "#include <logdepthbuf_pars_fragment>\n";
 // Live rendering quality, lowest to highest. mul: render resolution as a multiple of the screen's
 // (above 1 is supersampling); ao: ambient occlusion; shadow: sun shadow map size; refine: sub-renders
 // averaged while the view is still. Exports always render at the top level.
+// msaa: samples of the scene target; plants: env.setDetail level. Low is meant for integrated GPUs.
 FV.QUALITY = [
-  { label: "Low", mul: 0.6, ao: false, bloom: false, shadow: 2048, refine: 8 },
-  { label: "Low", mul: 0.85, ao: false, bloom: false, shadow: 2048, refine: 8 },
+  { label: "Low", mul: 0.5, ao: false, bloom: false, shadow: 1024, refine: 6, msaa: 0, plants: "min" },
+  { label: "Low", mul: 0.7, ao: false, bloom: false, shadow: 2048, refine: 8, msaa: 2, plants: "light" },
   { label: "Medium", mul: 1, ao: false, bloom: true, shadow: 4096, refine: 24 },
   { label: "High", mul: 1.5, ao: true, bloom: true, shadow: 8192, refine: 48 },
   { label: "High", mul: 2, ao: true, bloom: true, shadow: 8192, refine: 48 },
@@ -1527,6 +1528,10 @@ FV.Scene = class {
     const q = (this.q = FV.QUALITY[(this.qi = Math.max(0, Math.min(FV.QUALITY.length - 1, i)))]);
     this.aoPass.enabled = q.ao;
     this.bloom.enabled = q.bloom;
+    this.env.setDetail(q.plants || "full");
+    // Multisampling of the scene target (the depth texture comes along); a change rebuilds the targets.
+    const ms = q.msaa ?? 4, C = this.composer;
+    for (const rt of [C.renderTarget1, C.renderTarget2]) if (rt.samples !== ms) { rt.samples = ms; rt.dispose(); }
     const sh = this.sun.shadow;
     if (sh.mapSize.x !== q.shadow) {
       sh.mapSize.set(q.shadow, q.shadow);

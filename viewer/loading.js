@@ -7,15 +7,21 @@
   const W = { "three.js": 2.2, "three-post.js": 0.1, "polyhaven.js": 5.9, "uPlot.iife.min.js": 0.05, "mp4-muxer.js": 0.05 };
   W[flight + ".js"] = flight === "synthetic" ? 10.2 : 5;
   const total = Object.values(W).reduce((a, b) => a + b, 0) + 1; // + 1 for decoding the scenery
-  const seen = new Set();
+  const seen = new Set(), part = {};
   let got = 0;
   const show = (f) => (bar.style.width = (100 * f).toFixed(1) + "%");
+  const update = () => {
+    let p = got;
+    for (const k in part) if (!seen.has(k)) p += W[k] * part[k];
+    show(Math.min(0.97, p / total));
+  };
   if (window.PerformanceObserver) new PerformanceObserver((list) => {
     for (const e of list.getEntries()) {
       const name = e.name.split("?")[0].split("/").pop();
       if (W[name] && !seen.has(name)) { seen.add(name); got += W[name]; }
     }
-    show(Math.min(0.97, got / total));
+    update();
   }).observe({ type: "resource", buffered: true });
-  window.fvLoading = { done: () => show(1) };
+  // part(name, fraction): a file the app downloads itself, with byte progress (the flight).
+  window.fvLoading = { done: () => show(1), part: (name, f) => { if (W[name] == null) W[name] = 5; part[name] = f; update(); } };
 })();

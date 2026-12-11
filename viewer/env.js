@@ -146,6 +146,7 @@ FV.toLine = (pts, x, z) => {
 FV.Env = class {
   constructor(renderer) {
     this.renderer = renderer;
+    this.kinds = {}; // instanced plants by kind, for the quality levels (setDetail)
     this.group = new THREE.Group();
     this.haze = new THREE.Color();
     this.sunDir = new THREE.Vector3();
@@ -798,7 +799,7 @@ FV.Env = class {
 
   // Instances in square cells of `cell` metres, one InstancedMesh per cell, so each cell is culled on
   // its own (camera and shadow passes) instead of drawing everything everywhere.
-  chunked(geo, mat, items, cell, shadow = true, parent = this.group) {
+  chunked(geo, mat, items, cell, shadow = true, parent = this.group, kind = null) {
     const cells = new Map();
     for (const it of items) {
       const k = Math.floor(it.p.x / cell) + "," + Math.floor(it.p.z / cell);
@@ -811,6 +812,8 @@ FV.Env = class {
       m.castShadow = shadow; m.receiveShadow = true;
       m.computeBoundingSphere();
       m.userData.items = list;
+      m.userData.castShadow0 = shadow;
+      if (kind) (this.kinds[kind] = this.kinds[kind] || []).push(m);
       parent.add(m);
     }
   }
@@ -886,6 +889,15 @@ FV.Env = class {
     this.shadowMesh = new THREE.Mesh(g, mat);
     this.shadowMesh.renderOrder = 2;
     this.group.add(this.shadowMesh);
+  }
+
+  // Plant detail for the quality level: "full", "light" (plants cast no shadows, no grass) or "min"
+  // (also no scrub beyond the near ring).
+  setDetail(level) {
+    const k = this.kinds;
+    for (const m of [...(k.bushNear || []), ...(k.grass || []), ...(k.rockSmall || [])]) m.castShadow = level === "full" && m.userData.castShadow0;
+    for (const m of k.grass || []) m.visible = level === "full";
+    for (const m of k.bushFar || []) m.visible = level !== "min";
   }
 
   // Hide the props within r metres of (x, z) (where a flight lands: no rocket on a roof), showing any
@@ -1026,12 +1038,12 @@ FV.Env = class {
     // a density that thins gently with range, so distant ground isn't bare through a long lens.
     const nearItems = this.scatter(12000, 22, 600).map(([x, y, z]) => mk(x, y, z)).filter((it) => !this.inTripodView(it.p.x, it.p.z));
     const farItems = [...this.scatter(45000, 600, 1600), ...this.scatter(55000, 1600, 3800), ...this.scatter(45000, 3800, 7000)].map(([x, y, z]) => mk(x, y, z));
-    this.chunked(near, mat, nearItems, 120);
+    this.chunked(near, mat, nearItems, 120, true, this.group, "bushNear");
     // Far bushes: solid cards, no alpha test. Alpha-tested leaf cards thin out into nothing in their
     // smaller mipmaps, which is why the scrub seemed to stop a few hundred metres out.
     const farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide, color: 0x8a8a70 });
     this.sway(farMat, 0.07);
-    this.chunked(far, farMat, farItems, 800, false);
+    this.chunked(far, farMat, farItems, 800, false, this.group, "bushFar");
     // Contact shade: a soft dark patch under each bush near the pad.
     const c2 = document.createElement("canvas"); c2.width = c2.height = 64;
     const x2 = c2.getContext("2d"), gr = x2.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -1073,7 +1085,7 @@ FV.Env = class {
       o.position.set(X, Y - 0.01, Z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(s, s * (0.7 + this.rnd() * 0.6), s); o.updateMatrix();
       return { p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(0.11 + this.rnd() * 0.03, 0.3, 0.5).multiplyScalar(1.5 + this.rnd() * 0.4) };
     }).filter((it) => !this.inTripodView(it.p.x, it.p.z));
-    this.chunked(geo, mat, items, 120);
+    this.chunked(geo, mat, items, 120, true, this.group, "grass");
   }
 
   rockGeometry() {
@@ -1109,7 +1121,7 @@ FV.Env = class {
             items.push({ p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color(l * (1 + this.rnd() * 0.08), l, l * (0.92 + this.rnd() * 0.06)) });
           }
         }
-        this.chunked(this.rockGeometry(), mat, items.filter((it) => !this.inTripodView(it.p.x, it.p.z)), S.cell * (S.s1 < 2 ? 3.3 : 2.5), S.s1 < 2);
+        this.chunked(this.rockGeometry(), mat, items.filter((it) => !this.inTripodView(it.p.x, it.p.z)), S.cell * (S.s1 < 2 ? 3.3 : 2.5), S.s1 < 2, this.group, S.s1 < 2 ? "rockSmall" : null);
       }
     }
   }
@@ -1164,8 +1176,8 @@ FV.Env = class {
   // ------------------------------------------------------------ launch site
   buildSite() {
     // Every prop weathered: dust from the ground, grime, and scratches on metal.
-    const std = (color, o = {}) => weathered(new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o }),
-      { dust: 0.35, grime: 0.45, scratch: (o.metalness || 0) > 0.3 ? 0.45 : 0.12, scale: o.wscale || 1 });
+    const std = (color, { wscale, ...o } = {}) => weathered(new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o }),
+      { dust: 0.35, grime: 0.45, scratch: (o.metalness || 0) > 0.3 ? 0.45 : 0.12, scale: wscale || 1 });
     const add = (geo, mat, x, y, z, ry = 0, parent = this.props) => {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(x, y, z); m.rotation.y = ry;
