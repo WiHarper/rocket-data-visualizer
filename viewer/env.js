@@ -84,6 +84,50 @@ FV.SITE = {
     [[[-2600, -110], [-2800, 1800], [-3300, 4100]], 3],
   ],
 };
+// Road centre lines, smoothed (a centripetal Catmull-Rom spline through the plan's points, sampled
+// every ~3 m), so bends are curves, not corners. Cached.
+FV.roadLine = (i) => {
+  FV._roads = FV._roads || [];
+  if (!FV._roads[i]) {
+    const pts = FV.SITE.roads[i][0];
+    if (pts.length < 3) {
+      const out = [], [[ax, az], [bx, bz]] = pts, n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 3));
+      for (let k = 0; k <= n; k++) out.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n]);
+      FV._roads[i] = out;
+    } else {
+      const curve = new THREE.CatmullRomCurve3(pts.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, "centripetal");
+      const n = Math.max(2, Math.ceil(curve.getLength() / 3));
+      FV._roads[i] = curve.getSpacedPoints(n).map((v) => [v.x, v.z]);
+    }
+  }
+  return FV._roads[i];
+};
+// Distance from (x, z) to the nearest smoothed road edge (negative on a road), via a 40 m grid of
+// road segments built once.
+FV.roadDist = (x, z) => {
+  const C = 40;
+  if (!FV._rgrid) {
+    FV._rgrid = new Map();
+    FV.SITE.roads.forEach(([, w], ri) => {
+      const P = FV.roadLine(ri);
+      for (let i = 1; i < P.length; i++) {
+        const [ax, az] = P[i - 1], [bx, bz] = P[i], seg = [ax, az, bx, bz, w / 2];
+        for (let gx = Math.floor((Math.min(ax, bx) - 10) / C); gx <= Math.floor((Math.max(ax, bx) + 10) / C); gx++)
+          for (let gz = Math.floor((Math.min(az, bz) - 10) / C); gz <= Math.floor((Math.max(az, bz) + 10) / C); gz++) {
+            const k = gx + "," + gz; if (!FV._rgrid.has(k)) FV._rgrid.set(k, []); FV._rgrid.get(k).push(seg);
+          }
+      }
+    });
+  }
+  const list = FV._rgrid.get(Math.floor(x / C) + "," + Math.floor(z / C));
+  if (!list) return Infinity;
+  let d = Infinity;
+  for (const [ax, az, bx, bz, hw] of list) {
+    const ux = bx - ax, uz = bz - az, L2 = ux * ux + uz * uz || 1, f = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / L2));
+    d = Math.min(d, Math.hypot(x - ax - ux * f, z - az - uz * f) - hw);
+  }
+  return d;
+};
 FV.inRect = (R, x, z, m = 0) => {
   const c = Math.cos(R.rot), s = Math.sin(R.rot), dx = x - R.cx, dz = z - R.cz;
   return Math.abs(dx * c + dz * s) < R.hx + m && Math.abs(-dx * s + dz * c) < R.hz + m;
@@ -229,14 +273,33 @@ FV.Env = class {
     return d >= 1.05 ? 0 : d <= 0.85 ? 1 : (1.05 - d) / 0.2;
   }
   // Ground height (m) at x, z. Flat around the pads; rolling desert; ranges beyond ~2.5 km.
+  // The graded square and the building lots are levelled: the rolling ground eases to their level
+  // over 25 m around them.
   H(x, z) {
+    let h = this.Hraw(x, z);
+    if (Math.abs(x) > 1200 || Math.abs(z) > 1200) return h;
+    const S = FV.SITE;
+    if (!this._lotBase) this._lotBase = [0, ...S.lots.map((L) => this.Hraw(L.cx, L.cz))];
+    [S.graded, ...S.lots].forEach((L, i) => {
+      const c = Math.cos(L.rot), s = Math.sin(L.rot), dx = x - L.cx, dz = z - L.cz;
+      const d = Math.hypot(Math.max(0, Math.abs(dx * c + dz * s) - L.hx), Math.max(0, Math.abs(-dx * s + dz * c) - L.hz));
+      if (d >= 25) return;
+      const u = d / 25, w = 1 - u * u * (3 - 2 * u);
+      h += (this._lotBase[i] - h) * w; // toward the lot's level
+    });
+    return h;
+  }
+  Hraw(x, z) {
     const E = FV.Env, r = Math.hypot(x, z);
     let h = 0;
-    if (r > 110) {
-      const near = Math.min(1, (r - 110) / 600);
-      const roll = (E.fbm(x / 450, z / 450, 4) - 0.5) * 10 + (E.fbm(x / 90 + 7, z / 90 + 3, 3) - 0.5) * 2;
-      const wash = -2.5 * Math.pow(1 - Math.abs(2 * E.fbm(x / 800 + 11, z / 800 + 5, 3) - 1), 10);
-      h = near * near * (3 - 2 * near) * (roll + wash);
+    if (r > 90) {
+      // Rolling desert from 90 m out: long low swells, smaller undulations, a few low hills, and
+      // shallow washes cut into it.
+      const near = Math.min(1, (r - 90) / 350);
+      const roll = (E.fbm(x / 450, z / 450, 4) - 0.5) * 22 + (E.fbm(x / 150 + 7, z / 150 + 3, 3) - 0.5) * 7 + (E.fbm(x / 45 - 3, z / 45 + 8, 2) - 0.5) * 1.6;
+      const hills = 26 * Math.pow(Math.max(0, E.fbm(x / 900 - 4, z / 900 + 6, 3) - 0.52) * 2.2, 1.6);
+      const wash = -3.5 * Math.pow(1 - Math.abs(2 * E.fbm(x / 800 + 11, z / 800 + 5, 3) - 1), 10);
+      h = near * near * (3 - 2 * near) * (roll + hills + wash);
     }
     // Gentle micro-relief, except right at the pads, and faded out by 250 m: further out the mesh is
     // too coarse for 13 m bumps, which it turned into long streaks.
@@ -319,9 +382,9 @@ FV.Env = class {
       for (let s = 0; s < len; s += 25) { a += (this.rnd() - 0.5) * wob; mx += Math.cos(a) * 25; mz += Math.sin(a) * 25; x.lineTo(X(mx), X(mz)); }
       x.stroke();
     };
-    for (let i = 0; i < 14; i++) meander((this.rnd() - 0.5) * 7000, (this.rnd() - 0.5) * 7000, this.rnd() * 6.28, 1500 + this.rnd() * 3000, 10 + this.rnd() * 14, "rgba(214,196,160,0.35)", 0.5);
-    for (let i = 0; i < 70; i++) meander((this.rnd() - 0.5) * 7000, (this.rnd() - 0.5) * 7000, this.rnd() * 6.28, 400 + this.rnd() * 1500, 3 + this.rnd() * 3, "rgba(212,194,158,0.28)", 0.7);
-    for (let i = 0; i < 40; i++) meander((this.rnd() - 0.5) * 5000, (this.rnd() - 0.5) * 5000, this.rnd() * 6.28, 300 + this.rnd() * 900, 2.5, "rgba(206,188,152,0.22)", 0.15);
+    // (Winding, not straight: long straight pale lines read as artefacts from the air.)
+    for (let i = 0; i < 12; i++) meander((this.rnd() - 0.5) * 7000, (this.rnd() - 0.5) * 7000, this.rnd() * 6.28, 1200 + this.rnd() * 2000, 8 + this.rnd() * 10, "rgba(214,196,160,0.22)", 1.0);
+    for (let i = 0; i < 60; i++) meander((this.rnd() - 0.5) * 7000, (this.rnd() - 0.5) * 7000, this.rnd() * 6.28, 200 + this.rnd() * 600, 3 + this.rnd() * 3, "rgba(212,194,158,0.18)", 1.2);
     // Scrub: dense dark specks (bushes and their shade, as in an aerial photo), in patches of
     // thicker and thinner growth; none on graded ground or roads.
     {
@@ -846,7 +909,7 @@ FV.Env = class {
   cleared(x, z) {
     const S = FV.SITE;
     if (FV.inRect(S.graded, x, z, 2) || S.lots.some((L) => FV.inRect(L, x, z, 2))) return true;
-    for (const [pts, w] of S.roads) if (FV.toLine(pts, x, z) < w / 2 + 1.5) return true;
+    if (FV.roadDist(x, z) < 1.5) return true;
     return false;
   }
 
@@ -1608,39 +1671,8 @@ FV.Env = class {
       box(0.9, 0.18, 0.45, std(0x55585c, { metalness: 0.5 }), 0.35, 0, 0, 9.9, lp);
     }
 
-    // 5. Telehandler: low chassis with a sloped engine bay on the right, the glass cab on the left, a
-    //    counterweight at the back, four big lug tyres, and a boom from the back over the top with a
-    //    hydraulic ram, a fork carriage and forks.
-    {
-      const g = groupAt(52, -40, 2.4), paint = std(0x2f8f96, { roughness: 0.42, metalness: 0.3, wscale: 1.5 });
-      const darkM = std(0x2a2c2e, { roughness: 0.6, metalness: 0.4 }), glassM = std(0x22313a, { roughness: 0.05, metalness: 0.3 });
-      box(4.4, 0.35, 1.2, darkM, 0, 0, 0, 0.55, g); // frame
-      box(1.9, 0.75, 0.75, paint, 0.6, 0.55, 0, 0.85, g); // engine bay (right side)
-      box(0.5, 0.95, 2.1, paint, -2.15, 0, 0, 0.7, g); // counterweight
-      // Cab: posts, roof, glass all round.
-      const cx = 0.2, cz = -0.5;
-      for (const [px, pz] of [[-0.45, -0.42], [0.45, -0.42], [-0.45, 0.42], [0.45, 0.42]]) bar(g, V(cx + px, 0.95, cz + pz), V(cx + px, 2.45, cz + pz), 0.06, darkM);
-      box(1.05, 0.08, 1.0, paint, cx, cz, 0, 2.45, g);
-      for (const [px, pz, w, d] of [[0.47, 0, 0.02, 0.8], [-0.47, 0, 0.02, 0.8], [0, -0.44, 0.85, 0.02], [0, 0.44, 0.85, 0.02]]) box(w, 1.3, d, glassM, cx + px, cz + pz, 0, 1.05, g);
-      box(0.6, 0.5, 0.5, darkM, cx - 0.1, cz, 0, 1.0, g); // seat
-      // Tyres: lugged (a ring of lugs on a lathed tyre) on yellow-grey rims.
-      const tyre = new THREE.LatheGeometry([new THREE.Vector2(0.32, -0.25), new THREE.Vector2(0.58, -0.25), new THREE.Vector2(0.62, -0.18), new THREE.Vector2(0.62, 0.18), new THREE.Vector2(0.58, 0.25), new THREE.Vector2(0.32, 0.25)], 36).rotateX(Math.PI / 2);
-      const tm = std(0x1b1b1b, { roughness: 0.95, wscale: 3 }), rim = std(0xb9b39b, { metalness: 0.5, roughness: 0.45 });
-      for (const x of [-1.45, 1.45]) for (const z of [-0.95, 0.95]) {
-        add(tyre, tm, x, 0.62, z, 0, g);
-        add(new THREE.CylinderGeometry(0.32, 0.32, 0.4, 20).rotateX(Math.PI / 2), rim, x, 0.62, z, 0, g);
-        for (let k = 0; k < 14; k++) { const a = (k / 14) * 6.283; const lug = box(0.09, 0.05, 0.22, tm, x + Math.cos(a) * 0.63, z + 0.1 * (k % 2 ? 1 : -1), a + Math.PI / 2, 0.62 + Math.sin(a) * 0.63 - 0.025, g); lug.rotation.set(0, 0, a + Math.PI / 2); }
-      }
-      // Boom: pivot at the back on the right, over the engine bay, out past the front; ram under it.
-      const boom = new THREE.Group(); boom.position.set(-1.7, 1.55, 0.25); boom.rotation.z = -0.12; g.add(boom);
-      box(5.4, 0.42, 0.38, paint, 2.7, 0, 0, -0.21, boom);
-      box(4.0, 0.32, 0.3, paint, 4.6, 0, 0, -0.16, boom); // telescoping section
-      bar(g, V(0.2, 0.9, 0.25), V(1.3, 1.45, 0.25), 0.12, std(0xb7bcc2, { metalness: 0.8, roughness: 0.3 })); // ram
-      const carriage = V(-1.7 + Math.cos(-0.12) * 6.6, 1.55 + Math.sin(-0.12) * 6.6, 0.25);
-      box(0.12, 0.9, 1.2, darkM, carriage.x, carriage.z, 0, carriage.y - 0.75, g);
-      for (const z of [-0.35, 0.35]) box(1.1, 0.05, 0.12, darkM, carriage.x + 0.55, carriage.z + z, 0, carriage.y - 0.78, g);
-      box(0.15, 0.08, 0.3, std(0xffb22e, { roughness: 0.4, emissive: 0x331a00 }), cx, cz, 0, 2.5, g); // beacon
-    }
+    // 5. A crew pickup parked by the shed.
+    this.truck(52, -40, 2.4, 0xd6d3cc);
 
     // 7. From the aerial views: long slabs with rails lying on stands (some raised on a pivot), the big
     //    marked circle pad, trailers with solar arrays and a container line along the east edge, a row
@@ -1759,7 +1791,7 @@ FV.Env = class {
         const u = (this.rnd() * 2 - 1) * G.hx, v = (this.rnd() * 2 - 1) * G.hz, c = Math.cos(G.rot), s = Math.sin(G.rot);
         const x = G.cx + u * c - v * s, z = G.cz + u * s + v * c;
         if (Math.hypot(x, z) < 6 || this.inTripodView(x, z)) continue;
-        if (FV.SITE.roads.some(([pts, w]) => FV.toLine(pts, x, z) < w / 2 + 1)) continue;
+        if (FV.roadDist(x, z) < 1) continue;
         const sc = 0.35 + this.rnd() * 0.6;
         o.position.set(x, this.H(x, z) - 0.01, z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(sc, sc * (0.6 + this.rnd() * 0.5), sc); o.updateMatrix();
         items.push({ p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(0.12 + this.rnd() * 0.02, 0.35, 0.55).multiplyScalar(1.5) });
@@ -1793,14 +1825,10 @@ FV.Env = class {
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = this.aniso; tex.wrapT = THREE.RepeatWrapping;
     const mat = new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, transparent: true, depthWrite: false, roughness: 0.97, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
     const pos = [], uv = [], idx = [], col = [];
-    for (const [pts, w0] of FV.SITE.roads) {
-      const W = w0 * 1.25;
-      // Resample the polyline every 3 m, out to 1.5 km.
-      const P = [];
-      for (let i = 1; i < pts.length; i++) {
-        const [ax, az] = pts[i - 1], [bx, bz] = pts[i], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / 3));
-        for (let k = i === 1 ? 0 : 1; k <= n; k++) P.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n]);
-      }
+    for (let ri = 0; ri < FV.SITE.roads.length; ri++) {
+      const W = FV.SITE.roads[ri][1] * 1.25;
+      // The smoothed centre line (every ~3 m), out to 1.5 km.
+      const P = FV.roadLine(ri);
       let run = null, v = 0;
       const flush = () => { run = null; };
       for (let i = 0; i < P.length; i++) {

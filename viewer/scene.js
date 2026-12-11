@@ -413,7 +413,9 @@ FV.Scene = class {
     const tubeMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: this.bodyTexture(body / mm, R, M.fin.root, M), ...gloss });
     const plain = new THREE.MeshPhysicalMaterial({ color: 0xffffff, ...gloss });
     const accent = new THREE.MeshPhysicalMaterial({ color: M.accent, roughness: M.accentRough ?? 0.4, metalness: M.accentMetal ?? 0, clearcoat: 0.8, clearcoatRoughness: 0.2 });
-    const finMat = new THREE.MeshPhysicalMaterial({ color: M.finCol ?? M.accent, roughness: M.accentRough ?? 0.4, metalness: M.accentMetal ?? 0, clearcoat: 0.8, clearcoatRoughness: 0.2 });
+    // Fins: painted, with mottled paint, scuffs and a few scratches, and grime towards the tail.
+    const finMat = weathered(new THREE.MeshPhysicalMaterial({ color: M.finCol ?? M.accent, roughness: (M.accentRough ?? 0.4) + 0.05, metalness: M.accentMetal ?? 0, clearcoat: 0.6, clearcoatRoughness: 0.3 }),
+      { dust: 0, grime: 0.32, scratch: 0.12, scale: 14 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.6 });
     const cyl = (r, h, mat, y, parent, seg = 64, open = false) => {
       const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg, 1, open), mat);
@@ -423,15 +425,36 @@ FV.Scene = class {
     };
     // Body tubes are finely divided: seen along the body from the onboard camera, 64 flat facets showed
     // as a zigzag in the painted stripes.
-    cyl(R, body, tubeMat, body / 2, lo, 384).rotation.y = -Math.PI / 2; // texture u = 0 faces +x
-    cyl(R * 1.012, cpl, accent, body + cpl / 2, lo);
+    cyl(R, body, tubeMat, body / 2, lo, 384, true).rotation.y = -Math.PI / 2; // texture u = 0 faces +x
+    cyl(R * 1.012, cpl, accent, body + cpl / 2, lo, 64, true);
+    // Inside (seen at separation, and by the onboard camera): the tube's wall, a bulkhead a little way
+    // down with an eyebolt for the shock cord, and the cord's knot.
+    const inner = new THREE.MeshStandardMaterial({ color: 0x8c7b62, roughness: 0.9, side: THREE.BackSide });
+    const metal = new THREE.MeshStandardMaterial({ color: 0xb8bec6, metalness: 0.85, roughness: 0.3 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0xa88a62, roughness: 0.85 });
+    cyl(R * 0.985, 0.2, inner, body + cpl - 0.1, lo, 64, true);
+    const bh = cyl(R * 0.98, 6 * mm, wood, body + cpl - 0.16, lo, 48);
+    const eye = new THREE.Mesh(new THREE.TorusGeometry(R * 0.18, R * 0.035, 8, 20), metal); eye.position.y = body + cpl - 0.16 + R * 0.2; lo.add(eye);
+    for (const s of [-1, 1]) { const nut = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.07, R * 0.07, 3 * mm, 6), metal); nut.position.set(s * R * 0.12, body + cpl - 0.157, 0); lo.add(nut); }
+    void bh;
     // Upper section (avionics bay): body colour, a band under the nose.
     const band = Math.min(pay * 0.3, R * 1.8);
     plain.map = this.payloadTexture((pay - band) / mm, R, M);
     // Relief from the paint: stickers, pinstripes and seams stand a hair proud of the tube.
     for (const m of [tubeMat, plain]) { m.bumpMap = m.map; m.bumpScale = 0.5; }
     this.bumpMats = [tubeMat, plain];
-    cyl(R, pay - band, plain, body + cpl + (pay - band) / 2, hi, 256).rotation.y = -Math.PI / 2;
+    cyl(R, pay - band, plain, body + cpl + (pay - band) / 2, hi, 256, true).rotation.y = -Math.PI / 2;
+    // The avionics bay's coupler sticks out below the upper section into the booster; its end is a
+    // bulkhead with an eyebolt, two threaded rods and a switch-band screw pattern.
+    {
+      const cl = Math.min(0.1, pay * 0.4), cpm = new THREE.MeshStandardMaterial({ color: 0xc9b48c, roughness: 0.8 });
+      cyl(R * 0.96, cl, cpm, body + cpl - cl / 2 + 0.01, hi, 64, true);
+      cyl(R * 0.955, cl + 0.02, inner, body + cpl - cl / 2 + 0.02, hi, 64, true);
+      const by = body + cpl - cl + 0.012;
+      cyl(R * 0.955, 6 * mm, wood, by, hi, 48);
+      const e2 = new THREE.Mesh(new THREE.TorusGeometry(R * 0.18, R * 0.035, 8, 20), metal); e2.position.y = by - R * 0.2; hi.add(e2);
+      for (const s of [-1, 1]) { const rod = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.04, R * 0.04, 8 * mm, 8), metal); rod.position.set(s * R * 0.45, by - 4 * mm, 0); hi.add(rod); }
+    }
     cyl(R, band, accent, body + cpl + pay - band / 2, hi);
     // Fins: rounded edges (bevelled extrusion), in the model's planform, thicker on a bigger rocket
     // (1.5 cm on the 4 ft ones, about 9 mm on the 2 ft one).
@@ -440,11 +463,11 @@ FV.Scene = class {
     fg.computeVertexNormals();
     fg.translate(R * 0.96, 0, -ft * 0.2);
     this.finTE = 1;
-    // Airfoil-like section: full thickness a quarter of the chord back from a rounded leading edge,
+    // Airfoil-like section: full thickness 40% of the chord back from a rounded leading edge,
     // thinning to a tapered trailing edge (thickness scaled per vertex by its place along the chord).
     if (M.fin.kind === "trap") {
       const p = fg.attributes.position, n = fg.attributes.normal, span = M.fin.span * mm, root = M.fin.root * mm, sweep = M.fin.sweep * mm;
-      const prof = (u) => (u < 0.25 ? 0.3 + 0.7 * Math.sqrt(Math.max(0, u) / 0.25) : 1 - 0.65 * Math.pow((u - 0.25) / 0.75, 1.4));
+      const prof = (u) => (u < 0.4 ? 0.25 + 0.75 * Math.sqrt(Math.max(0, u) / 0.4) : 1 - 0.65 * Math.pow((u - 0.4) / 0.6, 1.4));
       for (let i = 0; i < p.count; i++) {
         const xs = Math.min(span, Math.max(0, p.getX(i) - R * 0.96)), le = fy + root - sweep * (xs / span), c = Math.max(1e-4, le - fy);
         const s = prof(Math.min(1, Math.max(0, (le - p.getY(i)) / c)));
@@ -1208,13 +1231,13 @@ FV.Scene = class {
       // moderate lens, so the fins and their tabs fill the lower frame.
       // Aimed down at the fin can (just inside the body's edge on the camera's side), so the body runs
       // up the lower middle of the frame and the fins and tabs sit in the middle, clear of the readouts.
-      const aim = new THREE.Vector3(0, -this.tailToCg + 0.05, 0).addScaledVector(mt.out, this.R * 0.2).applyMatrix4(lw.matrixWorld);
+      const aim = new THREE.Vector3(0, -this.tailToCg + 0.04, 0).addScaledVector(mt.out, this.R * 0.6 + (this.finSpan || 0.04) * 0.375).applyMatrix4(lw.matrixWorld);
       const look = aim.sub(pos).normalize();
       cam.position.copy(pos);
       cam.up.copy(out);
       cam.lookAt(pos.clone().add(look));
       this.controls.target.copy(pos).add(look);
-      if (cam.fov !== 26) { cam.fov = 26; cam.updateProjectionMatrix(); }
+      if (cam.fov !== 23) { cam.fov = 23; cam.updateProjectionMatrix(); }
       this.renderer.toneMappingExposure = 1;
     } else if (this.mode === "ground") {
       const g = this.groundCamAt(t), cam = this.camera;
@@ -1352,7 +1375,9 @@ FV.Scene = class {
     const joined = rk.position.clone().addScaledVector(P.axis, -0.45 * k * sep);
     // Hanging: its top 0.4 m below the upper section, swinging a little.
     const sw = 0.12 * Math.sin(t * 2.1 + 0.6) * (1 - lying), sw2 = 0.08 * Math.sin(t * 1.7 + 2.1) * (1 - lying);
-    const qh = new THREE.Quaternion().setFromEuler(new THREE.Euler(sw, 0.4 + 0.15 * Math.sin(t * 0.5), sw2));
+    // It turns with the avionics bay above it on the cord (both spin together under the chute), a little behind.
+    const F = this.F, spin = F.has_gyro ? (FV.interp(F.imu.t, F.imu.roll, t - 0.3) * Math.PI) / 180 : 0;
+    const qh = new THREE.Quaternion().setFromEuler(new THREE.Euler(sw, 0.4 + spin + 0.15 * Math.sin(t * 0.5), sw2, "YXZ"));
     const hangTop = P.pos.clone().addScaledVector(up, -(this.upHalf + 0.4 * ck) * k).add(new THREE.Vector3(0.04 * k, 0, 0.03 * k));
     const hangPos = hangTop.clone().sub(new THREE.Vector3(0, this.sepY * k, 0).applyQuaternion(qh));
     const lq = rk.quaternion.clone().slerp(qh, hang);
