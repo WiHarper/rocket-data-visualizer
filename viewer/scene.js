@@ -434,8 +434,8 @@ FV.Scene = class {
     cyl(R, pay - band, plain, body + cpl + (pay - band) / 2, hi, 256).rotation.y = -Math.PI / 2;
     cyl(R, band, accent, body + cpl + pay - band / 2, hi);
     // Fins: rounded edges (bevelled extrusion), in the model's planform, thicker on a bigger rocket
-    // (about 3 mm on the 2 ft one, 4.5 mm on the 4 ft ones).
-    const ft = Math.max(2 * mm, R * 0.17), b = ft * 0.3, fy = (M.fin.te || 0) * mm, sh = FV.finShape(M.fin, mm, b, fy);
+    // (1.5 cm on the 4 ft ones, about 9 mm on the 2 ft one).
+    const ft = Math.max(2 * mm, R * 0.555), b = ft * 0.3, fy = (M.fin.te || 0) * mm, sh = FV.finShape(M.fin, mm, b, fy);
     const fg = new THREE.ExtrudeGeometry(sh, { depth: ft * 0.4, bevelEnabled: true, bevelThickness: ft * 0.3, bevelSize: b, bevelSegments: 6, curveSegments: 4 });
     fg.computeVertexNormals();
     fg.translate(R * 0.96, 0, -ft * 0.2);
