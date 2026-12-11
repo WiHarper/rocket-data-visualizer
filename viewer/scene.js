@@ -439,6 +439,21 @@ FV.Scene = class {
     const fg = new THREE.ExtrudeGeometry(sh, { depth: ft * 0.4, bevelEnabled: true, bevelThickness: ft * 0.3, bevelSize: b, bevelSegments: 6, curveSegments: 4 });
     fg.computeVertexNormals();
     fg.translate(R * 0.96, 0, -ft * 0.2);
+    this.finTE = 1;
+    // Airfoil-like section: full thickness a quarter of the chord back from a rounded leading edge,
+    // thinning to a tapered trailing edge (thickness scaled per vertex by its place along the chord).
+    if (M.fin.kind === "trap") {
+      const p = fg.attributes.position, n = fg.attributes.normal, span = M.fin.span * mm, root = M.fin.root * mm, sweep = M.fin.sweep * mm;
+      const prof = (u) => (u < 0.25 ? 0.3 + 0.7 * Math.sqrt(Math.max(0, u) / 0.25) : 1 - 0.65 * Math.pow((u - 0.25) / 0.75, 1.4));
+      for (let i = 0; i < p.count; i++) {
+        const xs = Math.min(span, Math.max(0, p.getX(i) - R * 0.96)), le = fy + root - sweep * (xs / span), c = Math.max(1e-4, le - fy);
+        const s = prof(Math.min(1, Math.max(0, (le - p.getY(i)) / c)));
+        p.setZ(i, p.getZ(i) * s);
+        const nz = n.getZ(i) / s, l = Math.hypot(n.getX(i), n.getY(i), nz);
+        n.setXYZ(i, n.getX(i) / l, n.getY(i) / l, nz / l);
+      }
+      this.finTE = 0.4; // thickness at the trailing edge, for the tabs
+    }
     // Fillets: a smooth bead of epoxy along each root, either side of the fin.
     const rootLen = M.fin.root * mm, fr = ft * 0.5 + R * 0.06;
     const filletG = new THREE.CapsuleGeometry(fr, Math.max(0.001, rootLen - 2 * fr), 6, 12).scale(0.55, 1, 1).translate(R * 0.99, fy + rootLen / 2, 0);
@@ -455,7 +470,7 @@ FV.Scene = class {
         const tw = (n.s1 - n.s0) * span - 2 * gap, tc = n.chord * mm - gap;
         const pivot = new THREE.Group();
         pivot.position.set(R * 0.96 + ((n.s0 + n.s1) / 2) * span, fy + n.chord * mm, 0);
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(tw, tc, ft), new THREE.MeshPhysicalMaterial({ color: M.tabCol, roughness: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.2 }));
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(tw, tc, ft * (this.finTE || 1)), new THREE.MeshPhysicalMaterial({ color: M.tabCol, roughness: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.2 }));
         plate.position.y = -tc / 2 - gap;
         const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.6 * mm, 0.6 * mm, tw + 2 * gap, 12).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xb8bec6, metalness: 0.8, roughness: 0.3 }));
         pin.position.y = -0.6 * mm;
@@ -1191,13 +1206,15 @@ FV.Scene = class {
       const out = mt.out.clone().applyQuaternion(q), down = new THREE.Vector3(0, -1, 0).applyQuaternion(q);
       // Aimed at the fins' trailing edges beside the camera's line, a little out from the body, with a
       // moderate lens, so the fins and their tabs fill the lower frame.
-      const aim = new THREE.Vector3(0, -this.tailToCg + 0.03, 0).addScaledVector(mt.out, this.R + (this.finSpan || 0.04) * 0.75).applyMatrix4(lw.matrixWorld);
-      const look = aim.sub(pos).normalize().addScaledVector(out, 0.02).normalize();
+      // Aimed down at the fin can (just inside the body's edge on the camera's side), so the body runs
+      // up the lower middle of the frame and the fins and tabs sit in the middle, clear of the readouts.
+      const aim = new THREE.Vector3(0, -this.tailToCg + 0.05, 0).addScaledVector(mt.out, this.R * 0.2).applyMatrix4(lw.matrixWorld);
+      const look = aim.sub(pos).normalize();
       cam.position.copy(pos);
       cam.up.copy(out);
       cam.lookAt(pos.clone().add(look));
       this.controls.target.copy(pos).add(look);
-      if (cam.fov !== 20) { cam.fov = 20; cam.updateProjectionMatrix(); }
+      if (cam.fov !== 26) { cam.fov = 26; cam.updateProjectionMatrix(); }
       this.renderer.toneMappingExposure = 1;
     } else if (this.mode === "ground") {
       const g = this.groundCamAt(t), cam = this.camera;
