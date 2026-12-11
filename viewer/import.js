@@ -27,11 +27,23 @@ FV.Import = (() => {
   }
   const isNum = (s) => s !== "" && isFinite(+s);
 
-  // Text -> { head: [names], cols: [Float64Array], str: [string[] | null], n }.
-  function parseCSV(text, name) {
-    const lines = text.replace(/^﻿/, "").split(/\r\n|\n|\r/);
-    const sample = lines.filter((l) => l.trim() && !/^\s*(#|\/\/)/.test(l)).slice(0, 60);
-    if (!sample.length) throw new Error(`${name}: the file is empty`);
+  // Lines -> { head: [names], cols: [typed arrays], str: [string[] | null], n }. Reads as it goes, so a
+  // log of a gigabyte or more never has to sit in memory as text: lines come from an async iterator.
+  // Time columns (and the first column) keep full precision; the rest are stored as 32-bit floats.
+  async function parseLines(lines, name) {
+    // Header and delimiter from the first rows.
+    const head0 = [];
+    let done = false;
+    for (;;) {
+      const r = await lines.next();
+      if (r.done) { done = true; break; }
+      const l = r.value;
+      if (!l.trim() || /^\s*(#|\/\/)/.test(l)) continue;
+      head0.push(l);
+      if (head0.length >= 300) break;
+    }
+    if (!head0.length) throw new Error(`${name}: the file is empty`);
+    const sample = head0.slice(0, 60);
     // Delimiter: the candidate that gives the most consistent field count over the sample.
     let d = ",", best = -1;
     for (const c of [",", ";", "\t", "|"]) {
@@ -40,30 +52,76 @@ FV.Import = (() => {
       if (score > best) { best = score; d = c; }
     }
     // Header: the last non-numeric line before the first run of numeric rows with the same width.
-    const rows = [];
-    for (const l of lines) if (l.trim() && !/^\s*(#|\/\/)/.test(l)) rows.push(splitLine(l, d).map((s) => s.trim()));
+    const rows = head0.map((l) => splitLine(l, d).map((s) => s.trim()));
     const width = modeOf(rows.slice(0, 200).map((r) => r.length));
     // A data row starts with a number (the time) or is at least half numbers.
     const isData = (r) => r.length === width && (isNum(r[0]) || r.filter(isNum).length >= Math.max(1, width / 2));
-    let first = rows.findIndex((r, i) => isData(r) && rows.slice(i, i + 5).every(isData));
+    const first = rows.findIndex((r, i) => isData(r) && rows.slice(i, i + 5).every(isData));
     if (first < 0) throw new Error(`${name}: could not find rows of numbers`);
     let head = first > 0 && rows[first - 1].length >= width - 1 && !isData(rows[first - 1]) ? rows[first - 1] : null;
     if (!head) head = Array.from({ length: width }, (_, j) => "column " + (j + 1));
     head = head.map((h, j) => h.replace(/^"|"$/g, "") || "column " + (j + 1));
-    const body = rows.slice(first).filter((r) => r.length >= width - 1);
-    const n = body.length, cols = [], str = [];
-    for (let j = 0; j < width; j++) {
-      const v = new Float64Array(n);
-      let nonNum = 0;
-      for (let i = 0; i < n; i++) {
-        const s = body[i][j] ?? "";
-        v[i] = s === "" ? NaN : +s;
-        if (s !== "" && isNaN(v[i])) nonNum++;
+    // Growing columns.
+    let cap = 1 << 16, n = 0;
+    const wide = head.map((h, j) => j === 0 || role(h)?.r === "time");
+    let cols = head.map((_, j) => (wide[j] ? new Float64Array(cap) : new Float32Array(cap)));
+    const str = head.map(() => null);
+    const add = (r) => {
+      if (r.length < width - 1) return;
+      if (n === cap) {
+        cap *= 2;
+        cols = cols.map((c) => { const g = new c.constructor(cap); g.set(c); return g; });
       }
-      cols.push(v);
-      str.push(nonNum > 0 ? body.map((r) => r[j] ?? "") : null);
+      for (let j = 0; j < width; j++) {
+        const s = r[j] ?? "", v = s === "" ? NaN : +s;
+        cols[j][n] = v;
+        if (s !== "" && v !== v) {
+          // First text in this column (event names): keep its strings from here on.
+          if (!str[j]) { str[j] = new Array(n); for (let i = 0; i < n; i++) str[j][i] = Number.isFinite(cols[j][i]) ? String(cols[j][i]) : ""; }
+        }
+        if (str[j]) str[j][n] = s;
+      }
+      n++;
+    };
+    for (let i = first; i < rows.length; i++) add(rows[i]);
+    if (!done) for (;;) {
+      const r = await lines.next();
+      if (r.done) break;
+      const l = r.value;
+      if (!l || (l.charCodeAt(0) === 35 || l.charCodeAt(0) === 47) && /^\s*(#|\/\/)/.test(l)) continue;
+      if (!l.trim()) continue;
+      add(splitLine(l, d));
     }
-    return { name, head, cols, str, n };
+    for (let j = 0; j < width; j++) if (str[j] && str[j].length > n) str[j].length = n;
+    return { name, head, cols: cols.map((c) => c.slice(0, n)), str, n };
+  }
+  // Text (small files, tests) -> the same.
+  async function parseCSV(text, name) {
+    const all = text.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
+    let i = 0;
+    return parseLines({ next: async () => (i < all.length ? { value: all[i++], done: false } : { done: true }) }, name);
+  }
+  // A file's lines, read in chunks. onBytes(read) reports progress.
+  function fileLines(f, onBytes) {
+    const rd = f.stream().getReader(), dec = new TextDecoder();
+    let buf = "", q = [], qi = 0, eof = false, read = 0, first = true;
+    return {
+      async next() {
+        while (qi >= q.length) {
+          if (eof) return { done: true };
+          const r = await rd.read();
+          if (r.done) { eof = true; buf += dec.decode(); q = buf ? [buf] : []; buf = ""; qi = 0; continue; }
+          read += r.value.length;
+          if (onBytes) onBytes(read);
+          buf += dec.decode(r.value, { stream: true });
+          if (first) { buf = buf.replace(/^\uFEFF/, ""); first = false; }
+          const parts = buf.split(/\r\n|\n|\r/);
+          buf = parts.pop(); // may be incomplete (and a \r\n split across chunks leaves an empty line, skipped)
+          q = parts; qi = 0;
+        }
+        return { value: q[qi++], done: false };
+      },
+    };
   }
   function modeOf(a) {
     const m = new Map();
@@ -86,6 +144,8 @@ FV.Import = (() => {
   const AX = { x: 0, y: 1, z: 2 };
   function role(h) {
     const { key: k, unit } = normHead(h);
+    // Fin tab / servo / canard command angle (roll control).
+    if (/(^|_)(tab|tabs|fin_tab|servo|canard|canards|deflect|deflection|fin_angle|fin_cmd)(_|$)/.test(k) && !/time/.test(k)) return { r: "tab" };
     // p, q, r with a rotation-rate unit (p_dps, q [rad/s]): body rates about the sensor's x, y, z.
     const pqr = k.match(/^([pqr])$/);
     if (pqr && /dps|deg|rad/.test(unit)) return { r: "gyro", ax: { p: 0, q: 1, r: 2 }[pqr[1]] };
@@ -172,7 +232,7 @@ FV.Import = (() => {
 
   // Files -> a suggested configuration (everything the dialog lets you change).
   function guess(tables, meta) {
-    const cfg = { tables, meta: meta || {}, time: [], acc: null, gyro: null, alt: null, state: null, events: null, axis: "auto", title: "" };
+    const cfg = { tables, meta: meta || {}, time: [], acc: null, gyro: null, alt: null, state: null, events: null, tab: null, axis: "auto", title: "" };
     tables.forEach((T, f) => {
       const ti = T.head.findIndex((h) => role(h)?.r === "time");
       const tc = ti >= 0 ? ti : 0;
@@ -222,6 +282,10 @@ FV.Import = (() => {
     cfg.state = pick((T, f) => {
       const j = T.head.findIndex((h) => role(h)?.r === "state");
       return j >= 0 && !T.head.some((h) => role(h)?.r === "event") ? { file: f, col: j, score: T.n } : null;
+    });
+    cfg.tab = pick((T, f) => {
+      const j = T.head.findIndex((h) => role(h)?.r === "tab");
+      return j >= 0 ? { file: f, col: j, score: T.n, unit: /rad/.test(normHead(T.head[j]).unit) ? "rad" : "deg" } : null;
     });
     cfg.events = pick((T, f) => {
       const j = T.head.findIndex((h) => role(h)?.r === "event");
@@ -445,19 +509,23 @@ FV.Import = (() => {
     let agl = alt.map((v) => v - ground);
     const vzWin = +(meta.vz_window_s ?? (medianRate(tb) < 40 ? 0.5 : 0.25));
 
-    // Trim long logs to the flight (20 s of pad before launch, 20 s after landing).
+    // Keep only the flight: 5 s of pad before launch to 5 s after landing.
     const iaFull = argmax(agl), finalFull = median(Array.from(agl.subarray(upperBound(tb, tb[tb.length - 1] - 5))));
     let tLandGuess = null;
     for (let i = iaFull; i < tb.length; i++) if (agl[i] <= finalFull + 3) { tLandGuess = tb[i]; break; }
-    const t0 = tLaunch - 20, t1 = (tLandGuess ?? tb[tb.length - 1]) + 20;
+    // (A first cut with room after the barometer's landing; the touchdown jolt found below can be
+    // a few seconds later, and the end is cut again 5 s after it.)
+    const logSpan = [Math.min(tb[0], ti[0]), Math.max(tb[tb.length - 1], ti[ti.length - 1])];
+    const t0 = tLaunch - 5;
+    let t1 = (tLandGuess ?? tb[tb.length - 1]) + 12;
     const cut = (t, arrs) => {
       const a = lowerBound(t, t0), b = upperBound(t, t1);
       return arrs.map((x) => (x ? x.slice(a, b) : x));
     };
     [tb, agl] = cut(tb, [tb, agl]);
     [ti, ax, ay, az, gx, gy, gz] = cut(ti, [ti, ax, ay, az, gx, gy, gz]);
-    const magT = Float64Array.from(az, (_, i) => Math.hypot(ax[i], ay[i], az[i]));
-    const vz = localSlope(tb, agl, vzWin);
+    let magT = Float64Array.from(az, (_, i) => Math.hypot(ax[i], ay[i], az[i]));
+    let vz = localSlope(tb, agl, vzWin);
 
     // Data-derived events.
     let [tBurn] = derivedAcc ? [null] : firstSustained(ti, Array.from(az, (v) => v < 0), 0.05, tLaunch + 0.3);
@@ -497,6 +565,13 @@ FV.Import = (() => {
         if (m > best) { best = m; bi = i; }
       }
       if (best > 3 * G) tLand = ti[bi];
+    }
+    t1 = (tLand ?? tLandGuess ?? tb[tb.length - 1]) + 5;
+    [tb, agl, vz] = cut(tb, [tb, agl, vz]);
+    [ti, ax, ay, az, gx, gy, gz, magT] = cut(ti, [ti, ax, ay, az, gx, gy, gz, magT]);
+    {
+      const cutS = Math.max(0, t0 - logSpan[0]) + Math.max(0, logSpan[1] - t1);
+      if (cutS > 1) notes.push(`Trimmed to 5 s before launch through 5 s after landing (${cutS >= 120 ? (cutS / 60).toFixed(0) + " min" : cutS.toFixed(0) + " s"} of log left out).`);
     }
     const descT = [], descA = [];
     for (let i = 0; i < tb.length; i++) if (tb[i] > tApo + 5 && tb[i] < (tLand ?? tb[tb.length - 1]) - 3) { descT.push(tb[i]); descA.push(agl[i]); }
@@ -579,6 +654,11 @@ FV.Import = (() => {
       status: null,
       events: events.concat(derived).map((e) => Object.assign({}, e, { t: e.t - tLaunch })),
     };
+    if (cfg.tab) {
+      const S = stream(cfg, cfg.tab.file, [cfg.tab.col], null, [t0, t1]), k = cfg.tab.unit === "rad" ? 180 / Math.PI : 1;
+      const a = lowerBound(S.t, t0), b = upperBound(S.t, t1);
+      if (b - a > 1) bundle.tab = { t: rel(S.t.slice(a, b)), deg: f32(S.col(cfg.tab.col).slice(a, b).map((v) => v * k)) };
+    }
     if (hasGyro) {
       const D = 180 / Math.PI;
       Object.assign(bundle.imu, { gx: f32(gx.map((v) => v * D)), gy: f32(gy.map((v) => v * D)), gz: f32(gz.map((v) => v * D)), q: att.q, tilt: att.tilt, spin: att.spin, rate: att.rate });
@@ -635,14 +715,17 @@ FV.Import = (() => {
 
   // ------------------------------------------------------------------ reading dropped files
   // FileList / File[] -> { tables, meta }. Folders dropped from Explorer arrive as files with paths.
-  async function readFiles(files) {
+  async function readFiles(files, onProgress) {
     const tables = [];
     let meta = null;
+    const logs = files.filter((f) => /\.(csv|txt|tsv|log|dat)$/i.test(f.name)), total = logs.reduce((s, f) => s + f.size, 0) || 1;
+    let before = 0;
     for (const f of files) {
       if (/\.json$/i.test(f.name)) { try { meta = JSON.parse(await f.text()); } catch (e) { throw new Error(`${f.name}: not valid JSON (${e.message})`); } continue; }
       if (!/\.(csv|txt|tsv|log|dat)$/i.test(f.name)) continue;
-      if (f.size > 300e6) throw new Error(`${f.name} is ${(f.size / 1e6).toFixed(0)} MB; the limit is 300 MB.`);
-      tables.push(parseCSV(await f.text(), f.name));
+      if (f.size > 4e9) throw new Error(`${f.name} is ${(f.size / 1e9).toFixed(1)} GB; the limit is 4 GB.`);
+      tables.push(await parseLines(fileLines(f, (b) => onProgress && onProgress((before + b) / total)), f.name));
+      before += f.size;
     }
     if (!tables.length) throw new Error("No CSV files found (.csv, .txt, .tsv, .log or .dat).");
     // Known file roles first, so imu.csv / baro.csv / status.csv / events.csv stay in their roles.
@@ -652,5 +735,5 @@ FV.Import = (() => {
     return { tables, meta };
   }
 
-  return { parseCSV, guess, build, readFiles, role, TIME_UNITS, ACC_UNITS, GYRO_UNITS, ALT_UNITS, P_UNITS };
+  return { parseCSV, parseLines, guess, build, readFiles, role, TIME_UNITS, ACC_UNITS, GYRO_UNITS, ALT_UNITS, P_UNITS };
 })();

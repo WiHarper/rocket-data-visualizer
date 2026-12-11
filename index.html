@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Burnout</title>
-<meta name="description" content="Replay model rocket flights in 3D with synced charts: altitude, speed, acceleration and attitude from a tiny flight computer. Load your own CSV logs; they never leave your browser.">
+<meta name="description" content="Burnout replays model rocket flights in 3D with synced charts: altitude, speed, acceleration, attitude and roll. Load your own CSV logs; they never leave your browser.">
 <meta name="theme-color" content="#1c1c1d">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Wilson Harper">
@@ -38,6 +38,7 @@
   <canvas id="c3d"></canvas>
   <canvas id="hud"></canvas>
   <div id="hbar">
+    <span id="brand" title="Burnout, a rocket flight-log viewer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c3 3 4.5 6.5 4.5 10.5 0 1.6-.3 3-.8 4.2l2.3 2.8h-3.4c-.7.9-1.6 1.5-2.6 1.5s-1.9-.6-2.6-1.5H6l2.3-2.8c-.5-1.2-.8-2.6-.8-4.2C7.5 8.5 9 5 12 2z"/></svg>Burnout</span>
     <span id="flight"></span>
     <button id="bload" class="primary" title="Show your own flight log (CSV). Files stay on your computer.">Load data</button>
   </div>
@@ -54,10 +55,12 @@
     <button data-v="0.25">0.25x</button><button data-v="0.5">0.5x</button><button data-v="1" class="on">1x</button><button data-v="2">2x</button><button data-v="5">5x</button>
   </div>
   <div class="seg" id="cam" title="Camera (C)">
-    <button data-v="chase" class="on">Chase</button><button data-v="ground">Tripod</button>
+    <button data-v="chase" class="on">Chase</button><button data-v="ground">Tripod</button><button data-v="onboard">Onboard</button>
   </div>
   <div class="tools">
-    <button id="bsound" class="quiet" title="Sound (M)">Sound on</button>
+    <button id="bsound" class="quiet ico" title="Mute (M)" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+    <button class="quiet" popovertarget="proll" id="broll">Roll</button>
+    <button class="quiet" popovertarget="pev">Events</button>
     <button class="quiet" popovertarget="pexp">Export</button>
     <button id="blink" class="quiet" title="Copy a link to this moment">Copy link</button>
     <button class="quiet" popovertarget="pset">Settings</button>
@@ -77,10 +80,10 @@
     <tr><td><kbd>C</kbd></td><td>Switch camera</td></tr>
     <tr><td><kbd>W</kbd></td><td>Charts: whole flight</td></tr>
     <tr><td><kbd>T</kbd></td><td>Switch light and dark</td></tr>
-    <tr><td><kbd>M</kbd></td><td>Sound on or off</td></tr>
+    <tr><td><kbd>M</kbd></td><td>Mute or unmute</td></tr>
     <tr><td><kbd>F</kbd></td><td>Fullscreen</td></tr>
   </table>
-  <p class="hint">Click a mark above the scrubber to jump to it. Drag on a chart to zoom, double-click to reset. Drag the 3D view to orbit.</p>
+  <p class="hint">Click a mark above the scrubber to jump to it. Drag across a chart for min, max and mean over that stretch (and a button to zoom to it); double-click to show the whole flight. Drag the 3D view to orbit.</p>
 </div>
 
 <div id="pset" class="panel" popover="manual">
@@ -89,6 +92,7 @@
   <label title="How far the rocket moves in the frame under acceleration">Chase strength
     <select id="chase"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="3">3x</option></select>
   </label>
+  <label>Rocket <select id="rocket"><option value="classic">Trapezoid fins</option><option value="delta">Clipped delta fins</option><option value="tabs">Elliptical fins with roll tabs</option></select></label>
   <label>Time of day <select id="light"><option value="golden" selected>Golden hour</option><option value="midday">Midday</option></select></label>
   <label title="T switches">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
   <label title="Exports always render at High">3D quality
@@ -97,10 +101,23 @@
   <p id="qinfo" class="hint"></p>
 </div>
 
+<div id="proll" class="panel" popover="manual">
+  <h2>Roll</h2>
+  <table class="rstats" id="rstats"></table>
+  <p class="hint" id="rhint"></p>
+</div>
+
+<div id="pev" class="panel" popover="manual">
+  <h2>Event times</h2>
+  <p class="hint">Found from the data. Type a time (seconds after launch) to set it yourself; it moves the marks, sounds and animation. Remembered on this computer.</p>
+  <table class="evtab" id="evtab"></table>
+  <p class="prow"><button id="evreset">Reset all</button></p>
+</div>
+
 <div id="pexp" class="panel wide" popover="manual">
   <h2>Export</h2>
   <div class="frow"><span>Shot</span>
-    <div class="seg" id="xview"><button data-v="dash" class="on">Dashboard</button><button data-v="chase">3D chase</button><button data-v="ground">3D tripod</button></div></div>
+    <div class="seg" id="xview"><button data-v="dash" class="on">Dashboard</button><button data-v="chase">3D chase</button><button data-v="ground">3D tripod</button><button data-v="onboard">3D onboard</button></div></div>
   <div class="frow" id="xreadrow" hidden><span></span><label><input type="checkbox" id="xread" checked> Time and altitude in the corner</label></div>
   <div class="frow"><span>Range</span><select id="xrange">
     <option value="flight">Whole flight</option><option value="ascent">Launch to apogee</option>
@@ -112,13 +129,13 @@
     <div class="seg" id="xres"><button data-v="1080p" class="on">1080p</button><button data-v="4k">4K</button></div></div>
   <div class="frow" id="xspprow" hidden><span>Samples</span><div class="seg" id="xspp"><button data-v="16" class="on">16</button><button data-v="64">64</button></div></div>
   <p class="hint" id="xqhint">Standard renders like the live view, in 1080p.</p>
-  <div class="prow"><button id="xmp4" class="primary">Save MP4</button><button id="xpng">Save PNG</button></div>
+  <div class="prow"><button id="xmp4" class="primary">Save MP4</button><button id="xpng">Save PNG</button><button id="xreel" title="One MP4 of the whole flight that cuts between the cameras at launch, burnout, apogee, ejection and landing, with slow motion on the key moments. Uses Quality, Frame rate and Sound above.">Save highlight reel</button></div>
   <p id="xinfo" class="hint"></p>
 </div>
 
 <div id="pabout" class="panel wide" popover="manual">
   <h2>Burnout</h2>
-  <p>Flights from TinyFC, a 16.8 &times; 12.35 mm rocket flight computer, replayed from its sensor logs. By <a href="https://wilsonharper.net" target="_blank" rel="noopener">Wilson Harper</a>.</p>
+  <p>A rocket flight-log viewer: flights replayed in 3D from their sensor logs, with synced charts. By <a href="https://wilsonharper.net" target="_blank" rel="noopener">Wilson Harper</a>.</p>
   <p>The launch site, smoke and parachute are scenery.</p>
   <h3>This flight</h3>
   <ul id="fnotes"></ul>
@@ -140,7 +157,7 @@
   <details id="fmthelp">
     <summary>Which files work?</summary>
     <p>Most logs: one CSV or several, any delimiter. It needs a time column and altitude or pressure. Acceleration and gyro columns add more.</p>
-    <p>TinyFC's own format, if you are writing a logger:</p>
+    <p>An example format, if you are writing a logger:</p>
     <table class="fmt">
       <tr><td><code>imu.csv</code></td><td><code>t_s, ax, ay, az</code> (m/s&sup2;, z toward the nose), optional <code>gx, gy, gz</code> (rad/s)</td></tr>
       <tr><td><code>baro.csv</code></td><td><code>t_s, alt_m</code> or <code>t_s, pressure_pa</code></td></tr>

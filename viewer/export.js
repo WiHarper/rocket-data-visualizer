@@ -8,6 +8,8 @@ FV.EXPORT_VIEWS = {
   dash: { id: "dash", label: "dashboard", full: false, cam: null, tag: "" },
   chase: { id: "chase", label: "3D chase", full: true, cam: "chase", tag: "_3d_chase" },
   ground: { id: "ground", label: "3D tripod", full: true, cam: "ground", tag: "_3d_tripod" },
+  onboard: { id: "onboard", label: "3D onboard", full: true, cam: "onboard", tag: "_3d_onboard" },
+  reel: { id: "reel", label: "highlight reel", full: true, cam: "chase", tag: "_highlight_reel" },
 };
 
 FV.Exporter = class {
@@ -26,6 +28,36 @@ FV.Exporter = class {
       case "ascent": return [-1, e.apogee + 1];
       default: return [Math.max(F.tMin, -2), end];
     }
+  }
+
+  // Highlight reel: the whole flight in one video, cutting between the cameras at the key moments,
+  // slow on the launch and the ejection, quick through the coast and the descent. Returns each frame's
+  // flight time and camera.
+  reelPlan(fps) {
+    const F = this.app.F, e = F.ev, burn = e.burnout ?? 1.6, apo = e.apogee, sep = e.sep ?? apo + 1, open = e.shock ?? sep;
+    const land = e.landing ?? Math.min(F.tMax - 2, open + 20);
+    // [from, to, camera, speed]; speed null: fit the stretch into `fit` seconds of video (at least 1x).
+    const segs = [
+      [-2.2, -0.35, "chase", 1],
+      [-0.35, 0.7, "ground", 0.2],
+      [0.7, burn + 0.6, "onboard", 0.3],
+      [burn + 0.6, apo - 1.6, "chase", null, 2.5],
+      [apo - 1.6, sep - 0.4, "ground", 0.6],
+      [sep - 0.4, open + 0.8, "chase", 0.3],
+      [open + 0.8, open + 4.5, "onboard", 1],
+      [open + 4.5, land - 2, "ground", null, 4],
+      [land - 2, land + 2, "chase", 0.6],
+    ];
+    const times = [], cams = [];
+    let prev = Math.max(F.tMin, -2.2);
+    for (const [a0, b0, cam, sp, fit] of segs) {
+      const a = Math.max(prev, a0, F.tMin), b = Math.min(b0, F.tMax);
+      if (b - a < 0.05) continue;
+      const speed = sp ?? Math.max(1, (b - a) / fit);
+      for (let t = a; t < b; t += speed / fps) { times.push(t); cams.push(cam); }
+      prev = b;
+    }
+    return { times, cams };
   }
 
   // Flight times of each video frame, using the current speed and auto slow-mo settings.
@@ -133,7 +165,8 @@ FV.Exporter = class {
     this.app.seek(t);
   }
 
-  async mp4(kind, fps, progress, o, view = FV.EXPORT_VIEWS.dash) {
+  // plan: { times, cams } (the highlight reel) instead of a range at the current speed.
+  async mp4(kind, fps, progress, o, view = FV.EXPORT_VIEWS.dash, plan = null) {
     this.progress = progress;
     if (typeof VideoEncoder === "undefined") throw new Error("This browser has no WebCodecs VideoEncoder. Use Chrome or Edge.");
     const [W, H] = this.size(o), k4 = W > 1920;
@@ -163,11 +196,11 @@ FV.Exporter = class {
     let nOut = 0;
     const cto = (ts) => (depth ? ts - Math.round(((nOut++ - depth) * 1e6) / fps) : undefined);
     const qOpt = cfg.bitrateMode === "quantizer" ? { avc: { quantizer: QP } } : {};
-    const [a, b] = this.range(kind);
-    const times = this.frameTimes(a, b, fps);
+    const times = plan ? plan.times : this.frameTimes(...this.range(kind), fps);
+    const cams = plan ? plan.cams : null;
     // Soundtrack: rendered from the same frame times before the video (it takes a second or two).
     if (this.app.el.xsound.checked) progress(0, "sound");
-    const audio = this.app.el.xsound.checked ? await this.soundtrack(times, fps, view) : null;
+    const audio = this.app.el.xsound.checked ? await this.soundtrack(times, fps, view, cams) : null;
     const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: fps },
       ...(audio ? { audio: { codec: "opus", numberOfChannels: 2, sampleRate: 48000 } } : {}), fastStart: "in-memory", firstTimestampBehavior: "offset" });
     let err = null, haveConfig = false;
@@ -214,6 +247,7 @@ FV.Exporter = class {
         if (this.cancel || err) break;
         const dt = (times[i + 1] ?? times[i] + (times[i] - (times[i - 1] ?? times[i] - 1 / fps))) - times[i];
         this.app.tl.cur = i ? (times[i] - times[i - 1]) * fps : this.app.tl.cur;
+        if (cams && cams[i] !== this.app.scene.mode) this.app.scene.setMode(cams[i], true); // a cut
         await this.frame(times[i], dt, o, async (k, n) => {
           const f = (i + k / n) / times.length;
           progress(f, `frame ${i + 1} / ${times.length}, sample ${k} / ${n}${eta(f)}`);
@@ -236,16 +270,20 @@ FV.Exporter = class {
     if (!haveConfig) throw new Error("The video encoder produced no usable frames.");
     if (audio) for (const a of audio) muxer.addAudioChunkRaw(a.data, a.type, a.ts, a.dur, a.meta);
     muxer.finalize();
-    download(new Blob([muxer.target.buffer], { type: "video/mp4" }), this.name(kind + "_" + fps + "fps" + view.tag + (o ? "_cinematic_" + (k4 ? "4k" : "1080p") : ""), "mp4"));
+    download(new Blob([muxer.target.buffer], { type: "video/mp4" }), this.name((plan ? "highlights" : kind) + "_" + fps + "fps" + (plan ? "" : view.tag) + (o ? "_cinematic_" + (k4 ? "4k" : "1080p") : ""), "mp4"));
   }
 
   // The video's sound (FV.Sound.render) encoded as Opus, 48 kHz stereo: [{ data, type, ts, dur, meta }],
   // or null if this browser can't encode it (the video is then silent).
-  async soundtrack(times, fps, view) {
+  async soundtrack(times, fps, view, cams) {
     const cfg = { codec: "opus", sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 };
     if (typeof AudioEncoder === "undefined" || typeof OfflineAudioContext === "undefined") return null;
     try { if (!(await AudioEncoder.isConfigSupported(cfg)).supported) return null; } catch (e) { return null; }
-    const sc = this.app.scene, buf = await FV.Sound.render(this.app.F, times, fps, sc.soundPath(view.cam || sc.mode));
+    const sc = this.app.scene;
+    // Per frame with cuts: heard from the tripod in its shots, from the rocket in the others.
+    let path = sc.soundPath(view.cam || sc.mode);
+    if (cams) { const by = {}; path = cams.map((c) => (c in by ? by[c] : (by[c] = sc.soundPath(c)))); }
+    const buf = await FV.Sound.render(this.app.F, times, fps, path);
     const out = [];
     let err = null;
     const enc = new AudioEncoder({

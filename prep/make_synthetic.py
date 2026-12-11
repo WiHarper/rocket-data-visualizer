@@ -1,16 +1,16 @@
-"""Generate a synthetic TinyFC flight on an Estes Cosmic Cargo (C6-5), in the flightviz CSV format.
+"""Generate a synthetic flight on an Estes Cosmic Cargo (C6-5), in the flightviz CSV format.
 
     python prep/make_synthetic.py <out_dir> [--replay <replay.exe>] [--seed 7]
 
-Not real data. It exists so the gyro/attitude features can be built before TinyFC flies.
+Not real data. It exists so the gyro/attitude features can be built before real flights.
 - Ascent: 6-DOF rigid body (thrust curve, drag, normal force, weathercocking into a 3 m/s wind,
   fin-cant roll, small turbulence) launched off a 1 m rod tilted 4 deg.
 - Ejection 1.0 s after apogee (a C6-5 delay chosen by the spec rule), 0.8 s tumble, then hanging under a 12" chute (~4.6 m/s) with a
   damped swing and slow spin; lands, falls over and lies still.
-- Sensors as TinyFC logs them: IMU 960 Hz (120 Hz averaged for the 2 s pre-trigger), +/-32 g and
+- Sensors as the flight computer logs them: IMU 960 Hz (120 Hz averaged for the 2 s pre-trigger), +/-32 g and
   +/-4000 dps int16 quantisation, noise, bias, motor vibration; BMP581 at 100 Hz with noise and
   a small static-port (dynamic pressure) error; status at 10 Hz.
-- Flight-logic states/events: the real TinyFC flight logic, run on this data by replay.exe at
+- Flight-logic states/events: the flight computer's own flight logic, run on this data by replay.exe at
   100 Hz (accel averaged), if found. PYRO_ENABLED = 0, so pyro events say "gate not driven".
 """
 import argparse
@@ -35,7 +35,7 @@ C6 = np.array([(0, 0), (0.031, 0.946), (0.092, 4.826), (0.139, 9.936), (0.192, 1
                (1.86, 0)])
 T_BURN = C6[-1, 0]
 
-M_DRY = 0.068 + 0.013          # rocket + TinyFC + battery + empty motor case, kg
+M_DRY = 0.068 + 0.013          # rocket + flight computer + battery + empty motor case, kg
 M_PROP = 0.0124
 LEN, RAD = 0.424, 0.0124
 AREA = np.pi * RAD ** 2
@@ -359,7 +359,7 @@ def run_flight_logic(replay, out, t, f, tb, mcub, p, t_trig):
     t0 = T_LAUNCH_MCU + t_trig - 2.0
     m = (tr["t_s"] >= t0) & (tr["t_s"] < T_LAUNCH_MCU + t_trig + 120)
     ts, st, agl = tr["t_s"][m], tr["state"][m].astype(int), tr["alt_agl_smoothed"][m]
-    keep = np.r_[True, np.diff(np.floor(ts * 10)) > 0]       # 10 Hz, as TinyFC's status record
+    keep = np.r_[True, np.diff(np.floor(ts * 10)) > 0]       # 10 Hz, as the flight computer's status record
     with open(out / "status.csv", "w", newline="") as fh:
         wr = csv.writer(fh)
         wr.writerow(["t_s", "state", "alt_agl_m", "batt_v", "cont"])
@@ -369,16 +369,16 @@ def run_flight_logic(replay, out, t, f, tb, mcub, p, t_trig):
 
 META = {
     "id": "synthetic",
-    "title": "Synthetic Flight",
+    "title": "Synthetic flight",
     "subtitle": "Simulated flight on a C6-5 motor (not real data)",
     "rocket_note": "",
     "notes": [
-        "SYNTHETIC: a 6-DOF simulation plus modelled TinyFC sensors, for building the viewer before real flights.",
+        "SYNTHETIC: a 6-DOF simulation plus modelled flight-computer sensors, for building the viewer before real flights.",
         "Altitude: simulated BMP581 pressure -> ISA altitude, minus the pad mean. Includes a small static-port error at speed.",
         "Vertical speed: derived from baro (straight-line fit over +/-0.25 s).",
         "Attitude: integrated from the gyro, starting from gravity on the pad. Roll and heading are relative, not absolute, and drift.",
         "Horizontal position: from the IMU (no GPS or magnetometer), so its compass bearing is arbitrary.",
-        "Flight-logic states and events: the real TinyFC flight logic (replay.exe) run on this data at 100 Hz. PYRO_ENABLED = 0: 'would have fired'.",
+        "Flight-logic states and events: the flight computer's own flight logic, run on this data on a PC, at 100 Hz. PYRO_ENABLED = 0: 'would have fired'.",
     ],
 }
 

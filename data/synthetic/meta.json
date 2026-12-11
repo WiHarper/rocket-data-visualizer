@@ -1,15 +1,15 @@
 {
   "id": "synthetic",
-  "title": "Synthetic Flight",
+  "title": "Synthetic flight",
   "subtitle": "Simulated flight on a C6-5 motor (not real data)",
   "rocket_note": "",
   "notes": [
-    "SYNTHETIC: a 6-DOF simulation plus modelled TinyFC sensors, for building the viewer before real flights.",
+    "SYNTHETIC: a 6-DOF simulation plus modelled flight-computer sensors, for building the viewer before real flights.",
     "Altitude: simulated BMP581 pressure -> ISA altitude, minus the pad mean. Includes a small static-port error at speed.",
     "Vertical speed: derived from baro (straight-line fit over +/-0.25 s).",
     "Attitude: integrated from the gyro, starting from gravity on the pad. Roll and heading are relative, not absolute, and drift.",
     "Horizontal position: from the IMU (no GPS or magnetometer), so its compass bearing is arbitrary.",
-    "Flight-logic states and events: the real TinyFC flight logic (replay.exe) run on this data at 100 Hz. PYRO_ENABLED = 0: 'would have fired'."
+    "Flight-logic states and events: the flight computer's own flight logic, run on this data on a PC, at 100 Hz. PYRO_ENABLED = 0: 'would have fired'."
   ],
   "truth": {
     "rod_exit": 61.4527,
