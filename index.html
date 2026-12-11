@@ -38,8 +38,8 @@
   <canvas id="c3d"></canvas>
   <canvas id="hud"></canvas>
   <div id="hbar">
-    <select id="flight" title="Flight" aria-label="Flight"></select>
-    <button id="bload" class="primary" title="Show your own flight log. Files stay on your computer.">Load your data</button>
+    <span id="flight"></span>
+    <button id="bload" class="primary" title="Show your own flight log (CSV). Files stay on your computer.">Load data</button>
   </div>
 </div>
 </div>
@@ -57,6 +57,7 @@
     <button data-v="chase" class="on">Chase</button><button data-v="ground">Tripod</button>
   </div>
   <div class="tools">
+    <button id="bsound" class="quiet" title="Sound (M)">Sound on</button>
     <button class="quiet" popovertarget="pexp">Export</button>
     <button id="blink" class="quiet" title="Copy a link to this moment">Copy link</button>
     <button class="quiet" popovertarget="pset">Settings</button>
@@ -67,7 +68,7 @@
 </div>
 </div>
 
-<div id="phelp" class="panel" popover>
+<div id="phelp" class="panel" popover="manual">
   <h2>Keys and mouse</h2>
   <table class="keys">
     <tr><td><kbd>Space</kbd></td><td>Play or pause</td></tr>
@@ -76,12 +77,13 @@
     <tr><td><kbd>C</kbd></td><td>Switch camera</td></tr>
     <tr><td><kbd>W</kbd></td><td>Charts: whole flight</td></tr>
     <tr><td><kbd>T</kbd></td><td>Switch light and dark</td></tr>
+    <tr><td><kbd>M</kbd></td><td>Sound on or off</td></tr>
     <tr><td><kbd>F</kbd></td><td>Fullscreen</td></tr>
   </table>
   <p class="hint">Click a mark above the scrubber to jump to it. Drag on a chart to zoom, double-click to reset. Drag the 3D view to orbit.</p>
 </div>
 
-<div id="pset" class="panel" popover>
+<div id="pset" class="panel" popover="manual">
   <h2>Settings</h2>
   <label title="Slows down for the boost, apogee, ejection and landing">Auto slow-mo <input type="checkbox" id="auto"></label>
   <label title="How far the rocket moves in the frame under acceleration">Chase strength
@@ -95,43 +97,31 @@
   <p id="qinfo" class="hint"></p>
 </div>
 
-<div id="pexp" class="panel wide" popover>
+<div id="pexp" class="panel wide" popover="manual">
   <h2>Export</h2>
-  <div class="prow">
-    <label>Range <select id="xrange">
-      <option value="flight">Whole flight</option><option value="ascent">Launch to apogee</option>
-      <option value="boost">Boost</option><option value="apogee">Apogee and ejection</option><option value="view">Chart zoom range</option>
-    </select></label>
-    <label>Frame rate <select id="xfps"><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
-  </div>
-  <div class="prow">
-    <span>Views</span>
-    <label><input type="checkbox" id="xvdash" checked> Dashboard</label>
-    <label><input type="checkbox" id="xvchase"> 3D chase</label>
-    <label><input type="checkbox" id="xvground"> 3D tripod</label>
-    <label title="Time, altitude and speed in the corner of 3D-only views"><input type="checkbox" id="xread" checked> Readout</label>
-  </div>
-  <div class="prow">
-    <label title="Slower, cleaner frames with motion blur"><input type="checkbox" id="xcine"> Cinematic</label>
-    <select id="xres" disabled><option value="1080p">1080p</option><option value="4k">4K</option></select>
-    <select id="xspp" disabled title="Renders per frame"><option value="16">16 samples</option><option value="64" selected>64 samples</option></select>
-    <label><input type="checkbox" id="xblur" checked disabled> Motion blur</label>
-    <label><input type="checkbox" id="xdof" disabled> Depth of field</label>
-  </div>
-  <div class="prow">
-    <button id="xmp4" class="primary">MP4</button><button id="xpng">PNG</button><button id="xgif">GIF</button>
-    <span id="xinfo" class="hint"></span>
-  </div>
+  <div class="frow"><span>Shot</span>
+    <div class="seg" id="xview"><button data-v="dash" class="on">Dashboard</button><button data-v="chase">3D chase</button><button data-v="ground">3D tripod</button></div></div>
+  <div class="frow" id="xreadrow" hidden><span></span><label><input type="checkbox" id="xread" checked> Time and altitude in the corner</label></div>
+  <div class="frow"><span>Range</span><select id="xrange">
+    <option value="flight">Whole flight</option><option value="ascent">Launch to apogee</option>
+    <option value="boost">Boost</option><option value="apogee">Apogee and ejection</option><option value="view">Chart zoom range</option>
+  </select></div>
+  <div class="frow"><span>Frame rate</span><div class="seg" id="xfps"><button data-v="30" class="on">30 fps</button><button data-v="60">60 fps</button></div></div>
+  <div class="frow"><span>Quality</span><div class="seg" id="xq"><button data-v="std" class="on">Standard</button><button data-v="cine">Cinematic</button></div>
+    <div class="seg" id="xres"><button data-v="1080p" class="on">1080p</button><button data-v="4k">4K</button></div></div>
+  <p class="hint" id="xqhint">Standard renders like the live view, in 1080p.</p>
+  <div class="prow"><button id="xmp4" class="primary">Save MP4</button><button id="xpng">Save PNG</button></div>
+  <p id="xinfo" class="hint"></p>
 </div>
 
-<div id="pabout" class="panel wide" popover>
+<div id="pabout" class="panel wide" popover="manual">
   <h2>TinyFC flight viewer</h2>
   <p>Flights from TinyFC, a 16.8 &times; 12.35 mm rocket flight computer, replayed from its sensor logs. By <a href="https://wilsonharper.net" target="_blank" rel="noopener">Wilson Harper</a>.</p>
   <p>The launch site, smoke and parachute are scenery.</p>
   <h3>This flight</h3>
   <ul id="fnotes"></ul>
   <h3>Credits</h3>
-  <p class="hint">three.js, uPlot, mp4-muxer, gifenc (MIT). Poly Haven photos (CC0). Geist Mono, Roboto (OFL).</p>
+  <p class="hint">three.js, uPlot, mp4-muxer (MIT). Poly Haven photos (CC0). Geist Mono, Roboto (OFL).</p>
 </div>
 
 <dialog id="dload">
@@ -170,7 +160,6 @@
 <script defer src="vendor/polyhaven.js"></script>
 <script defer src="vendor/uPlot.iife.min.js"></script>
 <script defer src="vendor/mp4-muxer.js"></script>
-<script defer src="vendor/gifenc.js"></script>
 <script defer src="flights/index.js"></script>
 <script defer src="viewer/core.js"></script>
 <script defer src="viewer/env.js"></script>
@@ -181,6 +170,7 @@
 <script defer src="viewer/export.js"></script>
 <script defer src="viewer/import.js"></script>
 <script defer src="viewer/loadui.js"></script>
+<script defer src="viewer/sound.js"></script>
 <script defer src="viewer/app.js"></script>
 </body>
 </html>

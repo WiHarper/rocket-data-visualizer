@@ -191,96 +191,87 @@ FV.Scene = class {
     this.setMode(this.mode, true);
   }
 
-  label(text, color = "#ffffff") {
-    const c = document.createElement("canvas");
-    c.width = 256; c.height = 64;
-    const x = c.getContext("2d");
-    x.font = "600 34px system-ui, Segoe UI, sans-serif";
-    x.textBaseline = "middle";
-    x.lineJoin = "round";
-    x.lineWidth = 7;
-    x.strokeStyle = "rgba(20,24,32,0.75)";
-    x.strokeText(text, 8, 32);
-    x.fillStyle = color;
-    x.fillText(text, 8, 32);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false }));
-    s.center.set(0, 0.5);
-    return s;
-  }
 
+  // The altitude pole (ticks, rings and height labels) was removed; the empty group and label list
+  // stay so setMode and the rest need no special case.
   buildRuler() {
-    // A pole beside the flight axis with ticks every 1 / 10 / 50 m, rings every 50 m and labels every
-    // 10 m (50 m in the wide view). Horizontal decor is scaled per view so it stays visible.
-    const top = Math.ceil((this.apo * 1.1) / 50) * 50, P = -0.5;
     this.decor = new THREE.Group();
     this.world.add(this.decor);
-    const lineMat = new THREE.LineBasicMaterial({ color: 0x26303f, transparent: true, opacity: 0.6 });
-    const ringMat = new THREE.LineBasicMaterial({ color: 0x26303f, transparent: true, opacity: 0.35 });
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.0025, 0.0025, top, 6), new THREE.MeshBasicMaterial({ color: 0x3a4454, transparent: true, opacity: 0.6 }));
-    pole.position.set(P, top / 2, 0);
-    this.decor.add(pole);
-    const tick = [];
-    for (let i = 0; i <= top * 4; i++) {
-      const h = i / 4, len = i % 200 === 0 ? 0.3 : i % 40 === 0 ? 0.16 : i % 4 === 0 ? 0.07 : 0.03;
-      tick.push(new THREE.Vector3(P, h, 0), new THREE.Vector3(P + len, h, 0));
-    }
-    this.decor.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(tick), lineMat));
-    const circle = [];
-    for (let i = 0; i <= 64; i++) circle.push(new THREE.Vector3(Math.cos((i / 64) * 2 * Math.PI) * -P, 0, Math.sin((i / 64) * 2 * Math.PI) * -P));
-    const cg = new THREE.BufferGeometry().setFromPoints(circle);
     this.labels = [];
-    for (let h = 10; h <= top; h += 10) {
-      if (h % 50 === 0) {
-        const ring = new THREE.Line(cg, ringMat);
-        ring.position.y = h;
-        this.decor.add(ring);
-      }
-      const s = this.label(h + " m");
-      s.userData = { h, major: h % 50 === 0 };
-      this.world.add(s);
-      this.labels.push(s);
-    }
-    const ap = this.label("apogee " + this.F.stats.apogee_agl_m.toFixed(1) + " m", "#ffd36b");
-    ap.userData = { h: this.F.stats.apogee_agl_m, right: true, major: true };
-    this.world.add(ap);
-    this.labels.push(ap);
-    const apoRing = new THREE.Line(cg, new THREE.LineBasicMaterial({ color: 0xc98a00, transparent: true, opacity: 0.45 }));
-    apoRing.position.y = this.F.stats.apogee_agl_m;
-    this.decor.add(apoRing);
   }
 
-  // Body tube graphic: white paint, a black roll stripe, "TinyFC" lettering, orange bands, motor soot.
-  bodyTexture(bodyMm, R) {
+  // Paint for a tube section (u around, v up; u = 0 faces +x once the mesh is turned): white with
+  // faint mottling and the spiral seam of a wound paper tube; detail(x, u, v, ppm, W, Hh) adds the rest.
+  tubeTexture(lenMm, R, detail) {
     const circ = 2 * Math.PI * R * 1000, ppm = 6.5;
-    const W = Math.round(circ * ppm), Hh = Math.round(bodyMm * ppm);
+    const W = Math.round(circ * ppm), Hh = Math.round(lenMm * ppm);
     const c = document.createElement("canvas"); c.width = W; c.height = Hh;
     const x = c.getContext("2d");
     x.fillStyle = "#f3f4f6"; x.fillRect(0, 0, W, Hh);
-    // Subtle paint mottling.
-    for (let i = 0; i < 1400; i++) { x.fillStyle = `rgba(${120 + (i % 60)},${120 + (i % 50)},${130},0.025)`; x.fillRect(Math.random() * W, Math.random() * Hh, 2 + Math.random() * 8, 2 + Math.random() * 8); }
-    const v = (mm) => Hh - mm * ppm; // canvas y of a height (mm) up the tube (v=0 at the tail)
-    // Orange bands near the top.
-    x.fillStyle = "#ff7a1a"; x.fillRect(0, v(bodyMm - 6), W, 4 * ppm); x.fillRect(0, v(bodyMm - 13), W, 1.5 * ppm);
-    // Roll stripe (u = 0.25), full length above the fins.
-    x.fillStyle = "#1c2026"; x.fillRect(W * 0.25 - 1.6 * ppm, v(bodyMm - 18), 3.2 * ppm, (bodyMm - 18 - 80) * ppm);
-    // Lettering along the tube, opposite the stripe.
-    x.save(); x.translate(W * 0.75, v(95)); x.rotate(-Math.PI / 2);
-    x.font = `800 ${11 * ppm}px system-ui, Segoe UI, sans-serif`; x.fillStyle = "#1f3b73"; x.textBaseline = "middle";
-    x.fillText("TinyFC", 0, 0);
-    x.font = `600 ${3.2 * ppm}px system-ui, Segoe UI, sans-serif`; x.fillStyle = "#5b6577";
-    x.fillText("FLIGHT COMPUTER TEST VEHICLE", 0, 9 * ppm);
-    x.restore();
-    // Soot from the motor, streaky near the tail.
-    const g = x.createLinearGradient(0, Hh, 0, v(45));
-    g.addColorStop(0, "rgba(40,36,32,0.55)"); g.addColorStop(1, "rgba(40,36,32,0)");
-    x.fillStyle = g; x.fillRect(0, v(45), W, 45 * ppm);
-    for (let i = 0; i < 60; i++) { x.fillStyle = "rgba(40,36,32,0.06)"; x.fillRect(Math.random() * W, v(10 + Math.random() * 50), 1.5 * ppm, (10 + Math.random() * 40) * ppm); }
+    for (let i = 0; i < Math.round(lenMm * 3.3); i++) { x.fillStyle = `rgba(${120 + (i % 60)},${120 + (i % 50)},130,0.025)`; x.fillRect(Math.random() * W, Math.random() * Hh, 2 + Math.random() * 8, 2 + Math.random() * 8); }
+    // Spiral seam: one turn per 70 mm, seen faintly through the paint.
+    x.strokeStyle = "rgba(90,95,105,0.12)"; x.lineWidth = 1.6;
+    for (let y0 = -70 * ppm; y0 < Hh + 70 * ppm; y0 += 70 * ppm) { x.beginPath(); x.moveTo(0, y0); x.lineTo(W, y0 - 70 * ppm); x.stroke(); }
+    const u = (f) => f * W, v = (mm) => Hh - mm * ppm; // canvas x of a fraction around; y of a height (mm) up the section
+    detail(x, u, v, ppm, W, Hh);
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
     return t;
+  }
+
+  // Lower body: soot and scuffs at the tail, an arrow sticker and a warning triangle between two fins
+  // (pictograms only, no text), and shear-pin screws at the top for the coupler.
+  bodyTexture(bodyMm, R, finRootMm) {
+    return this.tubeTexture(bodyMm, R, (x, u, v, ppm, W) => {
+      const BLUE = "#1f5cc4";
+      const g = x.createLinearGradient(0, v(0), 0, v(45));
+      g.addColorStop(0, "rgba(40,36,32,0.55)"); g.addColorStop(1, "rgba(40,36,32,0)");
+      x.fillStyle = g; x.fillRect(0, v(45), W, 45 * ppm);
+      for (let i = 0; i < 60; i++) { x.fillStyle = "rgba(40,36,32,0.06)"; x.fillRect(Math.random() * W, v(10 + Math.random() * 50), 1.5 * ppm, (10 + Math.random() * 40) * ppm); }
+      for (let i = 0; i < 25; i++) { x.fillStyle = "rgba(120,110,100,0.12)"; x.fillRect(Math.random() * W, v(Math.random() * finRootMm * 1.3), (1 + Math.random() * 4) * ppm, 0.4 * ppm); }
+      // Double pinstripe around the body, a third of the way up.
+      x.fillStyle = BLUE;
+      x.fillRect(0, v(bodyMm * 0.36 + 1.4), W, 1.4 * ppm);
+      x.fillRect(0, v(bodyMm * 0.36 - 2.2), W, 0.6 * ppm);
+      const cx = u(0.125), sy = finRootMm + 16;
+      x.save(); x.translate(cx, v(sy)); x.scale(1.6, 1.6); x.translate(-cx, -v(sy));
+      // Arrow sticker: white tag, blue border, an up arrow.
+      x.fillStyle = "#ffffff"; x.strokeStyle = BLUE; x.lineWidth = 0.6 * ppm;
+      x.beginPath(); x.roundRect(cx - 3.5 * ppm, v(sy + 7), 7 * ppm, 13 * ppm, 1 * ppm); x.fill(); x.stroke();
+      x.fillStyle = BLUE;
+      x.fillRect(cx - 0.6 * ppm, v(sy + 3), 1.2 * ppm, 7 * ppm);
+      x.beginPath(); x.moveTo(cx, v(sy + 5.5)); x.lineTo(cx - 2.2 * ppm, v(sy + 2.5)); x.lineTo(cx + 2.2 * ppm, v(sy + 2.5)); x.fill();
+      x.restore();
+      // Warning triangle with an exclamation mark drawn as a bar and a dot.
+      const ty = 16;
+      x.save(); x.translate(cx, v(ty + 3)); x.scale(1.5, 1.5); x.translate(-cx, -v(ty + 3));
+      x.beginPath(); x.moveTo(cx, v(ty + 6)); x.lineTo(cx - 3.6 * ppm, v(ty)); x.lineTo(cx + 3.6 * ppm, v(ty)); x.closePath(); x.fill();
+      x.fillStyle = "#ffffff";
+      x.fillRect(cx - 0.4 * ppm, v(ty + 4.2), 0.8 * ppm, 2.4 * ppm);
+      x.fillRect(cx - 0.4 * ppm, v(ty + 1.3), 0.8 * ppm, 0.8 * ppm);
+      x.restore();
+      // Shear pins (two screws) just below the coupler.
+      for (const f of [0.125, 0.625]) { x.fillStyle = "#9aa1aa"; x.beginPath(); x.arc(u(f), v(bodyMm - 6), 0.9 * ppm, 0, 7); x.fill(); x.fillStyle = "#6b727c"; x.fillRect(u(f) - 0.7 * ppm, v(bodyMm - 6) - 0.12 * ppm, 1.4 * ppm, 0.24 * ppm); }
+    });
+  }
+
+  // Upper section: three static-port holes around the middle and a switch-access sticker near the
+  // bottom (a blue-edged tag with a round port).
+  payloadTexture(lenMm, R) {
+    return this.tubeTexture(lenMm, R, (x, u, v, ppm) => {
+      for (const f of [0.125, 0.458, 0.792]) {
+        x.fillStyle = "#2a2d33"; x.beginPath(); x.arc(u(f), v(lenMm * 0.55), 0.8 * ppm, 0, 7); x.fill();
+        x.strokeStyle = "rgba(60,64,72,0.25)"; x.lineWidth = 0.3 * ppm; x.beginPath(); x.arc(u(f), v(lenMm * 0.55), 1.4 * ppm, 0, 7); x.stroke();
+      }
+      const cx = u(0.625), y = 14;
+      x.save(); x.translate(cx, v(y + 4.5)); x.scale(1.5, 1.5); x.translate(-cx, -v(y + 4.5));
+      x.fillStyle = "#ffffff"; x.strokeStyle = "#1f5cc4"; x.lineWidth = 0.6 * ppm;
+      x.beginPath(); x.roundRect(cx - 3 * ppm, v(y + 9), 6 * ppm, 9 * ppm, 1.2 * ppm); x.fill(); x.stroke();
+      x.fillStyle = "#2a2d33"; x.beginPath(); x.arc(cx, v(y + 6), 1.5 * ppm, 0, 7); x.fill();
+      x.fillStyle = "#1f5cc4"; x.fillRect(cx - 1.8 * ppm, v(y + 2.4), 3.6 * ppm, 0.9 * ppm);
+      x.restore();
+    });
   }
 
   buildRocket(rk) {
@@ -289,8 +280,10 @@ FV.Scene = class {
     const nose = rk.nose_mm * mm, pay = rk.payload_mm * mm, cpl = rk.coupler_mm * mm;
     const body = L - nose - pay - cpl;
     const g = new THREE.Group();
-    const white = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: this.bodyTexture(body / mm, R), roughness: 0.36, clearcoat: 0.8, clearcoatRoughness: 0.15 });
-    const orange = new THREE.MeshPhysicalMaterial({ color: 0xff7a1a, roughness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.2 });
+    // A generic model rocket: white tube, blue nose, band, joint ring and fins.
+    const white = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: this.bodyTexture(body / mm, R, rk.fin_root_mm), roughness: 0.36, clearcoat: 0.8, clearcoatRoughness: 0.15 });
+    const plain = new THREE.MeshPhysicalMaterial({ color: 0xf3f4f6, roughness: 0.36, clearcoat: 0.8, clearcoatRoughness: 0.15 });
+    const blue = new THREE.MeshPhysicalMaterial({ color: 0x1f5cc4, roughness: 0.4, clearcoat: 0.8, clearcoatRoughness: 0.2 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.6 });
     const cyl = (r, h, mat, y, seg = 64, open = false, parent = g) => {
       const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, seg, 1, open), mat);
@@ -300,19 +293,13 @@ FV.Scene = class {
     };
     const tube = cyl(R, body, white, body / 2);
     tube.rotation.y = -Math.PI / 2; // texture u = 0 faces +x
-    cyl(R * 1.012, cpl, dark, body + cpl / 2);
-    // Clear payload bay with the TinyFC board (16.8 x 12.35 mm) and a small LiPo inside.
-    const clear = new THREE.MeshPhysicalMaterial({ color: 0xdff2ff, transparent: true, opacity: 0.18, roughness: 0.04, clearcoat: 1, depthWrite: false });
-    cyl(R, pay, clear, body + cpl + pay / 2, 64, true);
-    const pcb = new THREE.Mesh(new THREE.BoxGeometry(12.35 * mm, 16.8 * mm, 1.0 * mm), new THREE.MeshStandardMaterial({ color: 0x1f8a4c, roughness: 0.6 }));
-    pcb.position.y = body + cpl + pay * 0.62;
-    g.add(pcb);
-    const chip = new THREE.Mesh(new THREE.BoxGeometry(3 * mm, 3 * mm, 1.2 * mm), dark);
-    chip.position.set(0, pcb.position.y + 2 * mm, 0.9 * mm);
-    g.add(chip);
-    const batt = new THREE.Mesh(new THREE.BoxGeometry(12 * mm, 20 * mm, 5 * mm), new THREE.MeshStandardMaterial({ color: 0x9aa4b2, metalness: 0.6, roughness: 0.35 }));
-    batt.position.y = body + cpl + pay * 0.25;
-    g.add(batt);
+    cyl(R * 1.012, cpl, blue, body + cpl / 2);
+    // Payload section: white, with a blue band under the nose.
+    const band = Math.min(pay * 0.3, R * 1.8);
+    plain.map = this.payloadTexture((pay - band) / mm, R);
+    plain.color.set(0xffffff);
+    cyl(R, pay - band, plain, body + cpl + (pay - band) / 2).rotation.y = -Math.PI / 2;
+    cyl(R, band, blue, body + cpl + pay - band / 2);
     // Fins: rounded edges (bevelled extrusion), swept planform.
     const root = rk.fin_root_mm * mm, tip = rk.fin_tip_mm * mm, span = rk.fin_span_mm * mm, sweep = rk.fin_sweep_mm * mm, b = 0.5 * mm;
     const sh = new THREE.Shape();
@@ -322,7 +309,7 @@ FV.Scene = class {
     fg.translate(R * 0.96, 0, -0.3 * mm);
     const nf = rk.fins || 3;
     for (let i = 0; i < nf; i++) {
-      const f = new THREE.Mesh(fg, orange);
+      const f = new THREE.Mesh(fg, blue);
       f.rotation.y = (i / nf) * Math.PI * 2;
       g.add(f);
     }
@@ -349,13 +336,14 @@ FV.Scene = class {
     this.R = R; this.L = L; this.tailToCg = cgFromTail; this.noseToCg = L - cgFromTail;
     this.topY = body + cpl + pay - cgFromTail; // top of the payload bay, body frame
 
-    // Nose cone (separate: it comes off at ejection). Origin at its base; shoulder below.
+    // Nose cone (separate: it comes off at ejection). Origin at its base; shoulder below. Tangent ogive.
     const prof = [new THREE.Vector2(0, -16 * mm), new THREE.Vector2(R * 0.94, -16 * mm), new THREE.Vector2(R * 0.94, 0)];
-    for (let i = 0; i <= 32; i++) {
-      const f = i / 32;
-      prof.push(new THREE.Vector2(R * Math.sqrt(Math.max(0, 1 - f * f)) * (1 - 0.15 * f * f), f * nose));
+    const rho = (R * R + nose * nose) / (2 * R);
+    for (let i = 0; i <= 40; i++) {
+      const y = (i / 40) * nose, sTip = nose - y;
+      prof.push(new THREE.Vector2(Math.max(0, Math.sqrt(Math.max(0, rho * rho - (nose - sTip) ** 2)) + R - rho), y));
     }
-    this.nose = new THREE.Mesh(new THREE.LatheGeometry(prof, 64), orange);
+    this.nose = new THREE.Mesh(new THREE.LatheGeometry(prof, 64), blue);
     this.nose.castShadow = this.nose.receiveShadow = true;
     this.world.add(this.nose);
     this.noseLen = nose;

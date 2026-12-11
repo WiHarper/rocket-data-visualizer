@@ -550,8 +550,8 @@ FV.Import = (() => {
     return bundle;
   }
 
-  const DEFAULT_ROCKET = { name: "Estes Cosmic Cargo (proportions)", diameter_mm: 24.8, length_mm: 424, nose_mm: 73, payload_mm: 81,
-    coupler_mm: 10, fins: 3, fin_root_mm: 70, fin_tip_mm: 35, fin_span_mm: 45, fin_sweep_mm: 35 };
+  const DEFAULT_ROCKET = { name: "Generic model rocket", diameter_mm: 24.8, length_mm: 405, nose_mm: 85, payload_mm: 100,
+    coupler_mm: 4, fins: 4, fin_root_mm: 56, fin_tip_mm: 26, fin_span_mm: 28, fin_sweep_mm: 26 };
 
   function readEvents(cfg) {
     const T = cfg.tables[cfg.events.file], tc = cfg.time[cfg.events.file], s = TIME_UNITS[tc.unit];
