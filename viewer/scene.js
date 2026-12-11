@@ -56,16 +56,16 @@ FV.ROCKETS = {
   // Sizes (mm): about 2 ft for the trapezoid-fin rocket, about 4 ft for the other two.
   classic: { label: "Trapezoid fins", base: "#f3f4f6", stripe: "#1f5cc4", accent: 0x1f5cc4,
     dims: { diameter_mm: 33, length_mm: 610, nose_mm: 115, payload_mm: 150, coupler_mm: 5 },
-    fin: { kind: "trap", root: 80, tip: 36, span: 40, sweep: 38 } },
+    fin: { kind: "trap", root: 105, tip: 45, span: 58, sweep: 52 } },
   delta: { label: "Clipped delta fins", base: "#1b2a4a", stripe: "#c9ced6", accent: 0xc5cad2, accentMetal: 0.75, accentRough: 0.3,
     dims: { diameter_mm: 54, length_mm: 1220, nose_mm: 230, payload_mm: 280, coupler_mm: 8 },
-    fin: { kind: "trap", root: 160, tip: 26, span: 70, sweep: 134 } },
+    fin: { kind: "trap", root: 230, tip: 40, span: 115, sweep: 190 } },
   // Tabs: set into a notch in each fin's trailing edge (flush, the fin's thickness), hinged at the
   // notch's forward edge; s0-s1 of the span, chord mm deep.
   // Fins: a rectangle with a triangular leading edge (straight trailing edge and tip).
   tabs: { label: "Fins with roll tabs", base: "#f3f4f6", stripe: "#1f5cc4", accent: 0x1f5cc4, tabs: true, tabCol: 0xf3f4f6,
     dims: { diameter_mm: 54, length_mm: 1220, nose_mm: 230, payload_mm: 280, coupler_mm: 8 },
-    fin: { kind: "trap", root: 140, tip: 88, span: 70, sweep: 52, te: 0, notch: { s0: 0.313, s1: 0.687, chord: 26 } } },
+    fin: { kind: "trap", root: 210, tip: 130, span: 110, sweep: 80, te: 0, notch: { s0: 0.313, s1: 0.687, chord: 38 } } },
 };
 // Fin planform in the fin's plane: x out from the body (span), y along the axis; b = edge rounding.
 FV.finShape = function (f, mm, b, y0) {
@@ -376,8 +376,6 @@ FV.Scene = class {
       x.fillRect(cx - 0.4 * ppm, v(ty + 4.2), 0.8 * ppm, 2.4 * ppm);
       x.fillRect(cx - 0.4 * ppm, v(ty + 1.3), 0.8 * ppm, 0.8 * ppm);
       x.restore();
-      // Camera pod port (the onboard view looks down from here).
-      x.fillStyle = "rgba(20,22,26,0.5)"; x.beginPath(); x.arc(u(0.375), v(bodyMm * 0.5), 1.2 * ppm, 0, 7); x.fill();
       // Shear pins (two screws) just below the coupler.
       for (const f of [0.125, 0.625]) { x.fillStyle = "#9aa1aa"; x.beginPath(); x.arc(u(f), v(bodyMm - 6), 0.9 * ppm, 0, 7); x.fill(); x.fillStyle = "#6b727c"; x.fillRect(u(f) - 0.7 * ppm, v(bodyMm - 6) - 0.12 * ppm, 1.4 * ppm, 0.24 * ppm); }
     }, M.base);
@@ -487,11 +485,13 @@ FV.Scene = class {
     // Onboard camera pod: between two fins (not the lug's), halfway up, lens looking aft.
     const camA = 3 * Math.PI / nf, out = new THREE.Vector3(Math.cos(camA), 0, -Math.sin(camA));
     const pod = new THREE.Mesh(new THREE.CapsuleGeometry(3.2 * mm, 14 * mm, 4, 16), new THREE.MeshPhysicalMaterial({ color: 0x1d2024, roughness: 0.35, clearcoat: 0.6 }));
-    pod.position.copy(out).multiplyScalar(R + 2.6 * mm).setY(body * 0.5);
-    lo.add(pod);
+    // On the avionics bay, so after separation it moves with the IMU and position data.
+    const camY = body + cpl + pay * 0.3;
+    pod.position.copy(out).multiplyScalar(R + 2.6 * mm).setY(camY);
+    hi.add(pod);
     const lens = new THREE.Mesh(new THREE.CylinderGeometry(1.8 * mm, 1.8 * mm, 1 * mm, 20), new THREE.MeshPhysicalMaterial({ color: 0x0a0c10, roughness: 0.05, metalness: 0.2, clearcoat: 1 }));
-    lens.position.copy(out).multiplyScalar(R + 2.6 * mm).setY(body * 0.5 - 10.2 * mm);
-    lo.add(lens);
+    lens.position.copy(out).multiplyScalar(R + 2.6 * mm).setY(camY - 10.2 * mm);
+    hi.add(lens);
     // Motor: casing poking out of the tail, nozzle, retainer hook; sized to the airframe (18 mm in a
     // 25 mm tube, scaled up for larger ones).
     cyl(R * 0.98, 2 * mm, dark, 1 * mm, lo, 48);
@@ -542,7 +542,8 @@ FV.Scene = class {
     this.lowC = (body + cpl) / 2 - cgFromTail;
     // The chute and its cords grow with the rocket (sized for a 2 ft rocket at 1).
     this.chuteK = Math.min(2.4, Math.max(1, L / 0.61));
-    this.camMount = { p: out.clone().multiplyScalar(R + 2.6 * mm).setY(body * 0.5 - 11 * mm - cgFromTail), out };
+    this.finSpan = M.fin.span * mm;
+    this.camMount = { p: out.clone().multiplyScalar(R + 2.6 * mm).setY(camY - 11 * mm - cgFromTail), out };
     this.buildPad(R);
   }
 
@@ -1177,18 +1178,22 @@ FV.Scene = class {
     this.updateRecovery(t, P, k);
 
     if (this.mode === "onboard") {
-      // Onboard: the pod's lens on the booster, looking aft along the body, top of the frame away from it.
-      const cam = this.camera, lw = this.lower, mt = this.camMount;
+      // Onboard: the pod's lens on the avionics bay, looking aft down the body to the fins (and their
+      // tabs), top of the frame away from it.
+      const cam = this.camera, lw = this.rocket, mt = this.camMount;
       lw.updateMatrixWorld();
       const pos = mt.p.clone().applyMatrix4(lw.matrixWorld);
       const q = lw.getWorldQuaternion(new THREE.Quaternion());
       const out = mt.out.clone().applyQuaternion(q), down = new THREE.Vector3(0, -1, 0).applyQuaternion(q);
-      const look = down.clone().addScaledVector(out, 0.1).normalize();
+      // Aimed at the fins' trailing edges beside the camera's line, a little out from the body, with a
+      // moderate lens, so the fins and their tabs fill the lower frame.
+      const aim = new THREE.Vector3(0, -this.tailToCg + 0.03, 0).addScaledVector(mt.out, this.R + (this.finSpan || 0.04) * 0.75).applyMatrix4(lw.matrixWorld);
+      const look = aim.sub(pos).normalize().addScaledVector(out, 0.02).normalize();
       cam.position.copy(pos);
       cam.up.copy(out);
       cam.lookAt(pos.clone().add(look));
       this.controls.target.copy(pos).add(look);
-      if (cam.fov !== 82) { cam.fov = 82; cam.updateProjectionMatrix(); }
+      if (cam.fov !== 50) { cam.fov = 50; cam.updateProjectionMatrix(); }
       this.renderer.toneMappingExposure = 1;
     } else if (this.mode === "ground") {
       const g = this.groundCamAt(t), cam = this.camera;
