@@ -180,6 +180,16 @@ summary { cursor: pointer; color: var(--text); }
 .evtab .auto { color: var(--muted); font: 11px "Geist Mono", ui-monospace, monospace; }
 .evtab button { padding: 1px 7px; }
 
+/* Values under the mouse, on every chart (charts.js hover) */
+.hv { position: absolute; top: calc(3px * var(--s)); z-index: 3; pointer-events: none; white-space: nowrap; background: var(--card); border: 1px solid var(--line); border-radius: calc(4px * var(--s));
+  padding: calc(3px * var(--s)) calc(7px * var(--s)); font: calc(11px * var(--s)) / 1.45 Roboto, "Segoe UI", system-ui, sans-serif; color: var(--muted); opacity: 0.94; }
+.hv b { color: var(--strong); font: 600 calc(11.5px * var(--s)) "Geist Mono", ui-monospace, monospace; }
+.hv i { display: inline-block; width: calc(8px * var(--s)); height: calc(3px * var(--s)); border-radius: 1px; vertical-align: middle; margin-right: calc(5px * var(--s)); }
+.hv span { margin-right: calc(5px * var(--s)); }
+.hv .t { color: var(--text); font: 500 calc(11px * var(--s)) "Geist Mono", ui-monospace, monospace; }
+.hvdot { position: absolute; left: calc(-3.5px * var(--s)); top: calc(-3.5px * var(--s)); width: calc(7px * var(--s)); height: calc(7px * var(--s)); border-radius: 50%; box-shadow: 0 0 0 1.5px var(--card); pointer-events: none; z-index: 2; }
+.hv[hidden], .hvdot[hidden] { display: none; }
+
 /* Range stats from a drag across a chart */
 #rangebox { position: absolute; z-index: 7; background: var(--card); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow);
   padding: 8px 10px 9px; font-size: 12px; min-width: 300px; }
