@@ -36,7 +36,7 @@ button.quiet:hover:not(:disabled) { background: var(--raised); border-color: var
 /* One full-window app: the stage (header, 3D view, charts) above one control bar. */
 #app { display: flex; flex-direction: column; height: 100vh; }
 #main { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: var(--page); }
-#stage { position: relative; background: var(--card); overflow: hidden; --s: 1; }
+#stage { position: relative; background: var(--card); overflow: hidden; --s: 1; flex: none; } /* never squeezed: exports lay it out wider than the window */
 #c3d { position: absolute; display: block; cursor: grab; z-index: 1; }
 #hud { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 5; }
 .chart { position: absolute; z-index: 2; }
@@ -44,12 +44,13 @@ button.quiet:hover:not(:disabled) { background: var(--raised); border-color: var
 .chart .u-over { cursor: crosshair; }
 
 /* Header (live only; exports draw the title on the canvas). Sizes follow the stage scale --s. */
-#hbar { position: absolute; z-index: 6; left: 0; top: 0; right: calc(230px * var(--s)); height: calc(48px * var(--s));
+/* Over the top-left of the 3D view (placed by app.layout), dark in both themes like the rest of the
+   overlay, with room on the right for the clock. */
+#hbar { color-scheme: dark; --text: #f2f2f2; --strong: #fff; --raised: rgba(44, 50, 55, 0.85); --line: #50555a;
+  position: absolute; z-index: 6; left: 0; top: 0; width: 50%; height: calc(48px * var(--s));
   display: flex; align-items: center; gap: calc(8px * var(--s)); padding-left: calc(14px * var(--s)); box-sizing: border-box; font-size: calc(13px * var(--s)); }
-#hbar button { font-size: inherit; padding: calc(4px * var(--s)) calc(10px * var(--s)); }
-#flight { background: transparent; border: 1px solid transparent; color: var(--text); font: 500 calc(19px * var(--s)) Roboto, "Segoe UI", system-ui, sans-serif; padding: 0 calc(2px * var(--s)); border-radius: 5px; min-width: 0; max-width: 55%; height: calc(32px * var(--s)); }
-#flight:hover, #flight:focus-visible { background: var(--raised); border-color: var(--line); }
-#flight option { background: var(--card); color: var(--text); font: 14px Roboto, system-ui, sans-serif; letter-spacing: 0; }
+#hbar button { white-space: nowrap; flex: none; font-size: inherit; padding: calc(4px * var(--s)) calc(10px * var(--s)); }
+#flight { color: var(--text); font: 500 calc(16px * var(--s)) Roboto, "Segoe UI", system-ui, sans-serif; padding-left: calc(2px * var(--s)); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Control bar */
 #controls { display: flex; align-items: center; gap: 14px; padding: 8px 14px; background: var(--card); border-top: 1px solid var(--line); box-sizing: border-box; flex: none; transition: opacity 0.3s; }
@@ -59,6 +60,7 @@ button.quiet:hover:not(:disabled) { background: var(--raised); border-color: var
 #play .z, #play.on .p { display: none; }
 #play.on .z { display: inline; }
 .tools { display: flex; align-items: center; gap: 2px; }
+.tools button, .seg button { white-space: nowrap; }
 .ico { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 28px; padding: 0; }
 .ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 button.key { font: 500 14px Roboto, "Segoe UI", system-ui, sans-serif; width: 28px; padding: 4px 0; }
@@ -77,13 +79,14 @@ button.key { font: 500 14px Roboto, "Segoe UI", system-ui, sans-serif; width: 28
 #scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--thumb); border: 2px solid var(--accent); box-sizing: border-box; }
 #scrub::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--thumb); border: 2px solid var(--accent); box-sizing: border-box; }
 #marks { position: absolute; left: 7px; right: 7px; top: 0; height: 26px; pointer-events: none; }
-.mark { position: absolute; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; pointer-events: auto; cursor: pointer;
+/* Only the label is clickable; the tick passes clicks and drags through to the slider. */
+.mark { position: absolute; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; pointer-events: none;
   background: none; border: 0; padding: 0; color: var(--c); font: 600 10px Roboto, system-ui, sans-serif; letter-spacing: 0.02em; }
-.mark span { line-height: 12px; white-space: nowrap; }
-.mark i { width: 2px; height: 12px; margin-top: 1px; background: var(--c); border-radius: 1px; }
+.mark span { line-height: 12px; white-space: nowrap; pointer-events: auto; cursor: pointer; padding: 0 2px; }
+.mark i { width: 2px; height: 5px; margin-top: 1px; background: var(--c); border-radius: 1px; }
 .mark:hover span { text-decoration: underline; }
-.mark.quiet span { visibility: hidden; }
-.mark.quiet:hover span { visibility: visible; }
+.mark.quiet span { opacity: 0; }
+.mark.quiet span:hover { opacity: 1; }
 .mark:hover:not(:disabled) { color: var(--c); background: none; }
 
 /* Fullscreen: the stage takes the whole screen and the bar floats over it, fading when idle */
@@ -149,3 +152,9 @@ summary { cursor: pointer; color: var(--text); }
 #gate[hidden] { display: none; }
 #gate h1 { font: 500 22px Roboto, "Segoe UI", system-ui, sans-serif; margin: 0; }
 #gate p { max-width: 420px; line-height: 1.5; color: var(--soft); margin: 0; }
+
+/* Export panel rows: a label column, then the control */
+.frow { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.frow > span:first-child { width: 78px; flex: none; color: var(--soft); }
+.frow[hidden] { display: none; }
+.seg button:disabled { opacity: 0.45; cursor: default; }

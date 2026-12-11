@@ -22,12 +22,12 @@ FLIGHTS = ROOT / "flights"
 
 STATE_NAMES = ["INIT", "PAD", "BOOST", "COAST", "DESCENT", "LANDED", "SAFE"]
 
-# Cosmic Cargo proportions (BT-50); used when meta.json has no "rocket".
+# Generic model rocket (BT-50 tube); used when meta.json has no "rocket".
 DEFAULT_ROCKET = {
-    "name": "Estes Cosmic Cargo (proportions)",
-    "diameter_mm": 24.8, "length_mm": 424, "nose_mm": 73, "payload_mm": 81,
-    "coupler_mm": 10, "fins": 3, "fin_root_mm": 70, "fin_tip_mm": 35,
-    "fin_span_mm": 45, "fin_sweep_mm": 35,
+    "name": "Generic model rocket",
+    "diameter_mm": 24.8, "length_mm": 405, "nose_mm": 85, "payload_mm": 100,
+    "coupler_mm": 4, "fins": 4, "fin_root_mm": 56, "fin_tip_mm": 26,
+    "fin_span_mm": 28, "fin_sweep_mm": 26,
 }
 
 

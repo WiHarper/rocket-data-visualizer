@@ -4,8 +4,8 @@
 (function () {
   const bar = document.getElementById("lprog");
   const flight = new URLSearchParams(location.search).get("flight") || "synthetic";
-  const W = { "three.js": 2.2, "three-post.js": 0.1, "polyhaven.js": 5.9, "uPlot.iife.min.js": 0.05, "mp4-muxer.js": 0.05, "gifenc.js": 0.02 };
-  W[flight + ".js"] = flight === "synthetic" ? 9.9 : flight === "l1" ? 0.15 : 5;
+  const W = { "three.js": 2.2, "three-post.js": 0.1, "polyhaven.js": 5.9, "uPlot.iife.min.js": 0.05, "mp4-muxer.js": 0.05 };
+  W[flight + ".js"] = flight === "synthetic" ? 10.2 : 5;
   const total = Object.values(W).reduce((a, b) => a + b, 0) + 1; // + 1 for decoding the scenery
   const seen = new Set();
   let got = 0;

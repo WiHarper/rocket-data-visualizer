@@ -1,14 +1,14 @@
 {
   "id": "synthetic",
-  "title": "Synthetic TinyFC flight (not real data)",
-  "subtitle": "Simulated Estes Cosmic Cargo on a C6-5, TinyFC in the payload bay",
-  "rocket_note": "Estes Cosmic Cargo proportions (BT-50, 424 mm). Fin shape approximate.",
+  "title": "Synthetic Flight",
+  "subtitle": "Simulated flight on a C6-5 motor (not real data)",
+  "rocket_note": "",
   "notes": [
     "SYNTHETIC: a 6-DOF simulation plus modelled TinyFC sensors, for building the viewer before real flights.",
     "Altitude: simulated BMP581 pressure -> ISA altitude, minus the pad mean. Includes a small static-port error at speed.",
     "Vertical speed: derived from baro (straight-line fit over +/-0.25 s).",
     "Attitude: integrated from the gyro, starting from gravity on the pad. Roll and heading are relative, not absolute, and drift.",
-    "Horizontal position: not measured by TinyFC (no GPS, no magnetometer), so not shown.",
+    "Horizontal position: from the IMU (no GPS or magnetometer), so its compass bearing is arbitrary.",
     "Flight-logic states and events: the real TinyFC flight logic (replay.exe) run on this data at 100 Hz. PYRO_ENABLED = 0: 'would have fired'."
   ],
   "truth": {

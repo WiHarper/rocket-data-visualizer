@@ -1,11 +1,11 @@
 """Turn the npm packages into plain <script> files the viewer can load from file://.
 
 Chrome refuses ES modules on file:// pages, so three.js (core + module + OrbitControls)
-and gifenc are rewritten into classic scripts that set window.THREE / window.gifenc.
+is rewritten into classic scripts that set window.THREE.
 uPlot and mp4-muxer already ship classic builds and are copied as they are.
 
-Usage (once, after `npm pack three uplot mp4-muxer gifenc` and extracting each .tgz):
-    python tools/vendor.py <dir holding three-*/ uplot-*/ mp4-muxer-*/ gifenc-*/>
+Usage (once, after `npm pack three uplot mp4-muxer` and extracting each .tgz):
+    python tools/vendor.py <dir holding three-*/ uplot-*/ mp4-muxer-*/>
 """
 import re
 import shutil
@@ -87,12 +87,6 @@ def main():
     (OUT / "three.js").write_text(js, encoding="utf-8")
     shutil.copy(three / "LICENSE", OUT / "LICENSE.three.txt")
 
-    gif = pkg("gifenc")
-    g = (gif / "dist/gifenc.esm.js").read_text(encoding="utf-8")
-    (OUT / "gifenc.js").write_text(
-        "/* gifenc 1.0.3 (MIT, https://github.com/mattdesl/gifenc), rewritten as a classic script */\n"
-        f"window.gifenc = {esm_to_function(g, {})};\n", encoding="utf-8")
-    shutil.copy(gif / "LICENSE.md", OUT / "LICENSE.gifenc.txt")
 
     up = pkg("uplot")
     # Patch: let the page choose the canvas pixel ratio (window.uPlotPxRatio) and re-read it

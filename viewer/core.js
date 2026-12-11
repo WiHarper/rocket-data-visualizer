@@ -7,7 +7,7 @@ FV.G = 9.80665;
 // Live, the stage fills the window: in landscape it stays 720 units tall and widens, the 3D view
 // taking 60% of the extra width; in a tall window the 3D view sits above the charts.
 FV.makeLayout = function (W, H) {
-  const head = 48;
+  const head = 0; // no header bar: title, picker and clock are drawn over the 3D view
   if (W / H < 1.25) {
     const vh = Math.round((H - head) * 0.5);
     return { W, H, head, stacked: true, view: { x: 0, y: head, w: W, h: vh }, charts: { x: 6, y: head + vh + 6, w: W - 12, h: H - head - vh - 12 } };
@@ -130,6 +130,7 @@ FV.prepare = function (raw) {
   imu.magG = imu.mag.map((v) => v / G);
   imu.maxAxialG = prefixMax(imu.t, imu.axialG, -0.5);
   baro.maxAgl = prefixMax(baro.t, baro.agl, -1);
+  baro.maxVz = prefixMax(baro.t, baro.vz, 0);
   if (F.has_gyro) {
     // Roll angle (relative, integrated from the z rate) for the spin dial.
     const r = new Float64Array(imu.t.length);
@@ -357,6 +358,7 @@ FV.sample = function (F, x) {
   if (x < F.status?.t[0]) r.state = null;
   // "So far" maxima include the interpolated current value.
   r.maxAgl = Math.max(0, FV.step(baro.t, baro.maxAgl, x), x > -1 ? r.agl : 0);
+  r.maxVz = x < 0 ? 0 : Math.max(0, FV.step(baro.t, baro.maxVz, x) || 0, r.vz);
   r.maxAxialG = Math.max(0, FV.step(imu.t, imu.maxAxialG, x), x > -0.5 ? r.axialG : 0);
   if (F.has_gyro) {
     r.q = FV.quatAt(imu, x);

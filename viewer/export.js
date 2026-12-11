@@ -1,4 +1,4 @@
-// Frame-exact export: PNG of the current frame, MP4 (WebCodecs H.264 + mp4-muxer) and GIF (gifenc).
+// Frame-exact export: PNG of the current frame, or MP4 (WebCodecs H.264 + mp4-muxer).
 // The stage is re-laid out in the fixed 16:9 layout at 1920 px wide, every frame is rendered at a fixed time step, and the
 // canvases (3D, charts, HUD) are composited. Nothing is screen-recorded.
 "use strict";
@@ -141,19 +141,59 @@ FV.Exporter = class {
     for (const codec of codecs) {
       for (const hw of ["prefer-hardware", "no-preference"]) {
         for (const mode of ["quantizer", "constant", "variable"]) {
-          const c = { codec, width: W, height: H, framerate: fps, hardwareAcceleration: hw, bitrateMode: mode };
+          // Annex B: SPS/PPS come in the stream, so the MP4 header is built here (H264.avcC) and does
+          // not depend on the encoder's decoderConfig, which Firefox doesn't send.
+          const c = { codec, width: W, height: H, framerate: fps, hardwareAcceleration: hw, bitrateMode: mode, avc: { format: "annexb" } };
           if (mode !== "quantizer") c.bitrate = rate;
           if (!cfg && (await VideoEncoder.isConfigSupported(c)).supported) cfg = c;
         }
       }
     }
     if (!cfg) throw new Error(`No H.264 encoder available for ${W}x${H} in this browser.`);
+    // B-frames (Firefox's software encoder always uses them, even in low-latency mode) come out in
+    // decode order, so presentation timestamps go backwards. Probe how deep the reordering is, then
+    // give each chunk an increasing decode time and a composition offset, as MP4 stores B-frames.
+    const depth = await reorderDepth(cfg);
+    let nOut = 0;
+    const cto = (ts) => (depth ? ts - Math.round(((nOut++ - depth) * 1e6) / fps) : undefined);
     const qOpt = cfg.bitrateMode === "quantizer" ? { avc: { quantizer: QP } } : {};
     const [a, b] = this.range(kind);
     const times = this.frameTimes(a, b, fps);
-    const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: fps }, fastStart: "in-memory" });
-    let err = null;
-    const enc = new VideoEncoder({ output: (ch, meta) => muxer.addVideoChunk(ch, meta), error: (e) => (err = e) });
+    const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: fps }, fastStart: "in-memory", firstTimestampBehavior: "offset" });
+    let err = null, haveConfig = false;
+    const output = (ch, meta) => {
+      try {
+        const raw = new Uint8Array(ch.byteLength);
+        ch.copyTo(raw);
+        const dur = ch.duration ?? Math.round(1e6 / fps);
+        if (!H264.isAnnexB(raw)) {
+          // The browser ignored the Annex B request: pass through, starting at the first chunk with a config.
+          if (!haveConfig && !meta?.decoderConfig?.description) return;
+          muxer.addVideoChunk(ch, meta, undefined, cto(ch.timestamp));
+          haveConfig = true;
+          return;
+        }
+        let { data, sps, pps } = H264.toAvcc(raw);
+        let m;
+        if (!haveConfig) {
+          // SPS/PPS: in the stream (Chrome), else in the encoder's description, either as an avcC
+          // record or as Annex B (Firefox can put them there and leave them out of the frames).
+          const dc = meta?.decoderConfig, desc = dc?.description && new Uint8Array(dc.description.buffer ?? dc.description);
+          let avcC = null;
+          if (sps && pps) avcC = H264.avcC(sps, pps);
+          else if (desc && H264.isAnnexB(desc)) { const d = H264.toAvcc(desc); if (d.sps && d.pps) { sps = d.sps; avcC = H264.avcC(d.sps, d.pps); } }
+          else if (desc && desc[0] === 1) { avcC = desc; sps = desc.subarray(8); }
+          if (!avcC) { if (ch.type === "key") throw new Error("The video encoder gave no SPS/PPS (stream setup) for the first keyframe."); return; }
+          m = { decoderConfig: {
+            codec: H264.codec(sps), codedWidth: W, codedHeight: H, description: avcC,
+            colorSpace: dc?.colorSpace || { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false },
+          } };
+          haveConfig = true;
+        }
+        muxer.addVideoChunkRaw(data, ch.type, ch.timestamp, dur, m, cto(ch.timestamp));
+      } catch (e) { err ||= e; }
+    };
+    const enc = new VideoEncoder({ output, error: (e) => (err ||= e) });
     enc.configure(cfg);
     const t0 = this.app.tl.t;
     await this.atSize(W, H, async () => {
@@ -183,42 +223,34 @@ FV.Exporter = class {
     this.app.seek(t0);
     if (err) throw err;
     if (this.cancel) return;
+    if (!haveConfig) throw new Error("The video encoder produced no usable frames.");
     muxer.finalize();
     download(new Blob([muxer.target.buffer], { type: "video/mp4" }), this.name(kind + "_" + fps + "fps" + view.tag + (o ? "_cinematic_" + (k4 ? "4k" : "1080p") : ""), "mp4"));
-  }
-
-  async gif(kind, fps, progress, o, view = FV.EXPORT_VIEWS.dash, width = 800) {
-    const H = Math.round((width * 9) / 16);
-    const [a, b] = this.range(kind);
-    const times = this.frameTimes(a, b, fps, 900);
-    const gif = gifenc.GIFEncoder();
-    const t0 = this.app.tl.t;
-    await this.atSize(1920, 1080, async () => {
-      const big = canvas(1920, 1080), small = canvas(width, H);
-      const sc = small.getContext("2d", { willReadFrequently: true });
-      sc.imageSmoothingQuality = "high";
-      for (let i = 0; i < times.length; i++) {
-        if (this.cancel) break;
-        this.app.tl.cur = i ? (times[i] - times[i - 1]) * fps : this.app.tl.cur;
-        const dt = (times[i + 1] ?? times[i] + 1 / fps) - times[i];
-        await this.frame(times[i], dt, o && { ...o, res: "1080p" }, async () => { await yieldUI(); return this.cancel; });
-        this.composite(big, view);
-        sc.drawImage(big, 0, 0, width, H);
-        const data = sc.getImageData(0, 0, width, H).data;
-        const palette = gifenc.quantize(data, 256);
-        gif.writeFrame(gifenc.applyPalette(data, palette), width, H, { palette, delay: Math.round(1000 / fps) });
-        if (o || i % 2 === 0) { progress(i / times.length, `frame ${i + 1} / ${times.length}`); await yieldUI(); }
-      }
-    }, o, view);
-    this.app.seek(t0);
-    if (this.cancel) return;
-    gif.finish();
-    download(new Blob([gif.bytes()], { type: "image/gif" }), this.name(kind + "_" + fps + "fps" + view.tag, "gif"));
   }
 
   name(what, ext) { return `tinyfc_${this.app.F.id}_${what}.${ext}`; }
 };
 
+// How many frames the encoder holds back for reordering (B-frames): 0 for Chrome, 1 for Firefox.
+async function reorderDepth(cfg) {
+  const ts = [];
+  let depth = 0;
+  const enc = new VideoEncoder({ output: (ch) => ts.push(ch.timestamp), error: () => {} });
+  try {
+    enc.configure(cfg);
+    const c = canvas(cfg.width, cfg.height), x = c.getContext("2d");
+    for (let i = 0; i < 8; i++) {
+      x.fillStyle = `hsl(${i * 40},60%,50%)`; x.fillRect(0, 0, c.width, c.height);
+      const f = new VideoFrame(c, { timestamp: i * 33333 });
+      enc.encode(f, { keyFrame: i === 0 });
+      f.close();
+    }
+    await enc.flush();
+    ts.forEach((t, k) => (depth = Math.max(depth, k - Math.round(t / 33333))));
+  } catch (e) { /* probe failed: assume no reordering */ }
+  enc.close();
+  return depth;
+}
 function canvas(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
 // Yield to the event loop without setTimeout, which background tabs throttle to 1 s.
 const _mc = new MessageChannel();
@@ -234,3 +266,48 @@ function download(blob, name) {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 }
+
+// H.264 Annex B (start codes) -> MP4 (length-prefixed NAL units plus an avcC header).
+const H264 = {
+  isAnnexB(b) { return b.length > 4 && b[0] === 0 && b[1] === 0 && (b[2] === 1 || (b[2] === 0 && b[3] === 1)); },
+  nals(b) {
+    const out = [];
+    let i = 0, start = -1;
+    while (i + 3 <= b.length) {
+      if (b[i] === 0 && b[i + 1] === 0 && (b[i + 2] === 1 || (b[i + 2] === 0 && b[i + 3] === 1))) {
+        if (start >= 0) out.push(b.subarray(start, i));
+        i += b[i + 2] === 1 ? 3 : 4;
+        start = i;
+      } else i++;
+    }
+    if (start >= 0) out.push(b.subarray(start));
+    return out.filter((n) => n.length);
+  },
+  // Length-prefixed frame data, keeping SPS/PPS in-band (allowed) and dropping access unit delimiters.
+  toAvcc(b) {
+    let sps = null, pps = null;
+    const keep = [];
+    for (const n of this.nals(b)) {
+      const type = n[0] & 31;
+      if (type === 7) sps = n;
+      if (type === 8) pps = n;
+      if (type !== 9) keep.push(n);
+    }
+    const data = new Uint8Array(keep.reduce((a, n) => a + 4 + n.length, 0));
+    let o = 0;
+    for (const n of keep) {
+      data[o] = n.length >>> 24; data[o + 1] = (n.length >>> 16) & 255; data[o + 2] = (n.length >>> 8) & 255; data[o + 3] = n.length & 255;
+      data.set(n, o + 4);
+      o += 4 + n.length;
+    }
+    return { data, sps, pps };
+  },
+  codec(sps) { return "avc1." + [sps[1], sps[2], sps[3]].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase(); },
+  // AVCDecoderConfigurationRecord (ISO 14496-15). High profiles add the chroma/bit-depth bytes (4:2:0, 8 bit).
+  avcC(sps, pps) {
+    const high = [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].includes(sps[1]);
+    const a = [1, sps[1], sps[2], sps[3], 0xff, 0xe1, sps.length >> 8, sps.length & 255, ...sps, 1, pps.length >> 8, pps.length & 255, ...pps];
+    if (high) a.push(0xfc | 1, 0xf8, 0xf8, 0);
+    return new Uint8Array(a);
+  },
+};

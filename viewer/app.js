@@ -31,15 +31,16 @@ class App {
   constructor() {
     const $ = (id) => document.getElementById(id);
     this.el = {
-      stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), theme: $("theme"),
+      stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), theme: $("theme"), hbar: $("hbar"), bsound: $("bsound"),
       flight: $("flight"), speed: $("speed"), auto: $("auto"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
-      xcine: $("xcine"), xvdash: $("xvdash"), xvchase: $("xvchase"), xvground: $("xvground"), xread: $("xread"), xres: $("xres"), xspp: $("xspp"), xblur: $("xblur"), xdof: $("xdof"),
+      xview: $("xview"), xq: $("xq"), xres: $("xres"), xread: $("xread"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
       modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mcancel: $("mcancel"),
       quality: $("quality"), qinfo: $("qinfo"), blink: $("blink"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
       xmp4: $("xmp4"),
     };
     this.el.speed = new FV.Seg(this.el.speed);
+    for (const k of ["xview", "xq", "xres", "xfps"]) this.el[k] = new FV.Seg(this.el[k]);
     this.el.cam = new FV.Seg(this.el.cam);
     if (!$("gate").hidden) return; // phone notice (viewer/gate.js)
     if (!document.createElement("canvas").getContext("webgl2")) {
@@ -64,6 +65,7 @@ class App {
     this.charts = new FV.Charts(this.el.stage, this);
     this.hud = new FV.Hud(this.el.hud);
     this.exporter = new FV.Exporter(this);
+    this.sound = new FV.Sound();
     this.playing = false;
     this.exporting = false;
     this.cache = {};
@@ -72,10 +74,9 @@ class App {
     if (!list.length) {
       return this.fail("No flights found. Run build_all.bat (see README).");
     }
-    const names = { synthetic: "Synthetic TinyFC flight (not real data)", l1: "L1 flight, March 2026" };
-    for (const id of list) this.el.flight.add(new Option(names[id] || id, id));
     const want = new URLSearchParams(location.search).get("flight");
-    this.el.flight.value = this.curId = want && list.includes(want) ? want : list.includes("synthetic") ? "synthetic" : list[0];
+    // One built-in flight (synthetic); ?flight= can pick another bundle if one is added.
+    this.curId = want && list.includes(want) ? want : list.includes("synthetic") ? "synthetic" : list[0];
     this.loader = new FV.LoadUI(this);
     if (!("VideoEncoder" in window)) { this.el.xmp4.disabled = true; this.el.xmp4.title = "MP4 export needs WebCodecs (a current Chrome or Edge)"; }
     this.qPref = localStorage.getItem("fv.quality") || "auto";
@@ -86,7 +87,7 @@ class App {
     this.bind();
     // Canvas text (HUD, charts) only uses a web font once it is loaded, so wait for both faces.
     const faces = ["600 12px 'Geist Mono'", "400 12px Roboto"].map((f) => document.fonts.load(f));
-    Promise.all(faces).catch(() => {}).then(() => this.loadFlight(this.el.flight.value));
+    Promise.all(faces).catch(() => {}).then(() => this.loadFlight(this.curId));
     requestAnimationFrame((ts) => this.loop(ts));
   }
 
@@ -111,10 +112,7 @@ class App {
   showUpload(raw) {
     const F = FV.prepare(raw);
     this.cache.upload = F;
-    let o = [...this.el.flight.options].find((x) => x.value === "upload");
-    if (!o) { o = new Option("", "upload"); this.el.flight.add(o, 0); }
-    o.textContent = "Your data: " + F.title;
-    this.el.flight.value = this.curId = "upload";
+    this.curId = "upload";
     this.setFlight(F);
   }
 
@@ -183,7 +181,7 @@ class App {
   // ------------------------------------------------------------ links
   linkUrl() {
     const el = this.el, p = new URLSearchParams();
-    p.set("flight", el.flight.value);
+    if (this.curId !== "synthetic") p.set("flight", this.curId);
     p.set("t", this.tl.t.toFixed(3));
     if (el.cam.value !== "chase") p.set("cam", el.cam.value);
     if (el.light.value !== "golden") p.set("light", el.light.value);
@@ -213,7 +211,8 @@ class App {
     this.el.scrub.max = F.tMax;
     document.title = F.title + " | TinyFC flight viewer";
     this.el.fnotes.replaceChildren(...[F.subtitle, ...(F.notes || []), F.rocket_note].filter(Boolean).map((n) => Object.assign(document.createElement("li"), { textContent: n })));
-    const up = this.el.flight.value === "upload";
+    const up = this.curId === "upload";
+    this.el.flight.textContent = up ? "Your data: " + F.title : F.title;
     this.el.blink.disabled = up;
     this.el.blink.title = up ? "Your own data isn't uploaded, so it can't be linked" : "Copy a link to this moment";
     this.layout();
@@ -267,6 +266,7 @@ class App {
     this.scene.resize(V.w * s, V.h * s, pr);
     this.hud.resize(cssW, h, pr, s);
     st.style.setProperty("--s", s); // header controls scale with the stage
+    Object.assign(this.el.hbar.style, { left: V.x * s + "px", top: V.y * s + "px", width: Math.max(120, V.w - 175) * s + "px" });
     this.charts.build(s, pr);
     this.buildMarks();
     this.render();
@@ -292,12 +292,14 @@ class App {
     this.last = ts;
     this.adapt(raw);
     if (this.F && !this.exporting) {
+      const t0 = this.tl.t;
       if (this.playing) {
         this.tl.advance(this.F, dt);
         if (this.tl.t >= this.F.tMax) { this.tl.t = this.F.tMax; this.pause(); }
       }
       this.renderOrRefine();
-    }
+      this.sound.update(this.F, this.tl.t, t0, this.playing);
+    } else if (this.F) this.sound.update(this.F, this.tl.t, this.tl.t, false); // exporting: flight sounds off
     requestAnimationFrame((t) => this.loop(t));
   }
 
@@ -356,7 +358,8 @@ class App {
   // Cinematic export settings, or null for the normal (real-time quality) export.
   cineOpts() {
     const el = this.el;
-    return el.xcine.checked ? { res: el.xres.value, spp: +el.xspp.value, blur: el.xblur.checked, dof: el.xdof.checked } : null;
+    // Cinematic: 64 renders averaged per frame for clean edges; no motion blur or depth of field.
+    return el.xq.value === "cine" ? { res: el.xres.value, spp: 64, blur: false, dof: false } : null;
   }
 
   async runExport(kind) {
@@ -369,16 +372,9 @@ class App {
     const progress = (f, txt) => { el.mbar.style.width = (f * 100).toFixed(1) + "%"; el.mtext.textContent = `Rendering ${kind.toUpperCase()}: ${txt}`; };
     try {
       const o = this.cineOpts();
-      // One file per ticked view, one after another.
-      const views = ["dash", "chase", "ground"].filter((v) => el["xv" + v].checked).map((v) => FV.EXPORT_VIEWS[v]);
-      if (!views.length) throw new Error("Tick at least one view (Dashboard, 3D chase or 3D ground).");
-      for (let i = 0; i < views.length && !ex.cancel; i++) {
-        const v = views[i], pre = views.length > 1 ? `view ${i + 1} of ${views.length} (${v.label}), ` : "";
-        const prog = (f, txt) => progress((i + f) / views.length, pre + txt);
-        if (kind === "png") await ex.png(o, prog, v);
-        else if (kind === "mp4") await ex.mp4(el.xrange.value, +el.xfps.value, prog, o, v);
-        else await ex.gif(el.xrange.value, Math.min(20, +el.xfps.value), prog, o, v);
-      }
+      const v = FV.EXPORT_VIEWS[el.xview.value];
+      if (kind === "png") await ex.png(o, progress, v);
+      else await ex.mp4(el.xrange.value, +el.xfps.value, progress, o, v);
     } catch (e) {
       alert("Export failed: " + e.message);
       console.error(e);
@@ -446,11 +442,12 @@ class App {
     const el = this.el;
     el.play.onclick = () => (this.playing ? this.pause() : this.play());
     el.scrub.oninput = () => this.seek(+el.scrub.value);
-    el.flight.onchange = () => {
-      this.loadFlight(el.flight.value);
-      el.flight.blur();
-    };
     el.bfull.onclick = () => this.toggleFullscreen();
+    // Sound starts on the first click or key press (browsers block audio before one).
+    const soundLabel = () => (el.bsound.textContent = this.sound.on ? "Sound on" : "Sound off");
+    soundLabel();
+    el.bsound.onclick = () => { this.sound.setOn(!this.sound.on); soundLabel(); };
+    for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => this.sound.start(), true);
     let saved = null;
     try { saved = localStorage.getItem("fv.theme"); } catch (e) { /* storage blocked */ }
     this.setThemePref(saved === "light" || saved === "dark" ? saved : "system", true);
@@ -473,11 +470,32 @@ class App {
     el.cam.onchange = () => { this.scene.setMode(el.cam.value, true); el.chase.disabled = el.cam.value !== "chase"; };
     el.light.onchange = () => this.scene.applyPreset(el.light.value);
     el.xrange.onchange = el.xfps.onchange = () => this.updateExportInfo();
-    el.xcine.onchange = () => { for (const k of ["xres", "xspp", "xblur", "xdof"]) el[k].disabled = !el.xcine.checked; };
+    const xq = () => {
+      const cine = el.xq.value === "cine";
+      if (!cine) el.xres.value = "1080p";
+      for (const b of el.xres.el.querySelectorAll("button")) b.disabled = !cine;
+      el.xqhint.textContent = cine
+        ? "Cinematic averages 64 renders per frame for clean edges. Much slower: minutes per few seconds of video."
+        : "Standard renders like the live view, in 1080p.";
+    };
+    el.xq.onchange = xq;
+    xq();
+    el.xview.onchange = () => (el.xreadrow.hidden = el.xview.value === "dash");
+    // Panels are manual popovers (Firefox closes automatic ones when a dropdown opens): close them on
+    // a click outside the panel and its button, and on Esc.
+    const panels = [...document.querySelectorAll(".panel[popover]")];
+    document.addEventListener("pointerdown", (e) => {
+      for (const p of panels) {
+        if (!p.matches(":popover-open") || p.contains(e.target)) continue;
+        if (e.target.closest(`[popovertarget="${p.id}"]`)) continue;
+        p.hidePopover();
+      }
+    });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") for (const p of panels) if (p.matches(":popover-open")) p.hidePopover(); });
+    for (const p of panels) p.addEventListener("beforetoggle", (e) => { if (e.newState === "open") for (const q of panels) if (q !== p && q.matches(":popover-open")) q.hidePopover(); });
     for (const b of document.querySelectorAll("[data-ev]")) b.onclick = () => this.seek(this.jumpTime(b.dataset.ev));
     document.getElementById("xpng").onclick = () => this.runExport("png");
     document.getElementById("xmp4").onclick = () => this.runExport("mp4");
-    document.getElementById("xgif").onclick = () => this.runExport("gif");
     el.mcancel.onclick = () => (this.exporter.cancel = true);
     el.blink.onclick = () => this.copyLink();
     el.quality.onchange = () => {
@@ -489,7 +507,7 @@ class App {
       else this.setQ(FV.QUALITY_PRESETS[this.qPref]);
     };
     // Export runs from its panel: close the panel first so it isn't in the way.
-    for (const id of ["xpng", "xmp4", "xgif"]) document.getElementById(id).addEventListener("click", () => document.getElementById("pexp").hidePopover(), true);
+    for (const id of ["xpng", "xmp4"]) document.getElementById(id).addEventListener("click", () => document.getElementById("pexp").hidePopover(), true);
     window.addEventListener("resize", () => {
       if (this.exporting) return;
       this.layout();
@@ -507,6 +525,7 @@ class App {
       } else if (e.key === "Home") this.seek(this.F.tMin);
       else if (e.key === "w" || e.key === "W") this.setChartWindow("full");
       else if (e.key === "f" || e.key === "F") this.toggleFullscreen();
+      else if (e.key === "m" || e.key === "M") el.bsound.click();
       else if (e.key === "t" || e.key === "T") this.setThemePref(FV.T.name === "dark" ? "light" : "dark");
       else if (e.key === "c" || e.key === "C") { el.cam.value = el.cam.value === "chase" ? "ground" : "chase"; el.cam.onchange(); }
       else if (e.key === "?") document.getElementById("phelp").togglePopover();

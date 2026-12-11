@@ -589,6 +589,19 @@ FV.Env = class {
   }
 
   // Random places on open ground (not the lot, roads, lake or steep slopes).
+  // The tripod camera's view of the pad: it stands 40 m out at the sun's azimuth + 0.35 rad (see
+  // scene.buildGroundCam), one spot per time of day. A plant in that wedge fills the frame, so none
+  // are kept there. A filter applied after placement, so the random scenery elsewhere is unchanged.
+  inTripodView(x, z) {
+    for (const P of Object.values(FV.PRESETS)) {
+      const a = P.az + 0.35, cx = Math.cos(a) * 40, cz = Math.sin(a) * 40, ux = -cx / 40, uz = -cz / 40;
+      const t = (x - cx) * ux + (z - cz) * uz; // metres from the tripod towards the pad
+      if (t < -5 || t > 42) continue;
+      if (Math.abs((x - cx) * uz - (z - cz) * ux) < 2.5 + 0.2 * (40 - Math.max(0, t))) return true;
+    }
+    return false;
+  }
+
   scatter(n, r0, r1, maxSlope = 0.25) {
     const out = [];
     for (let i = 0; i < n; i++) {
@@ -672,7 +685,7 @@ FV.Env = class {
     };
     // Detailed bushes out to 450 m; cheap ones (9 leaf cards, no stems, no shadows) out to 3.5 km at
     // a density that thins gently with range, so distant ground isn't bare through a long lens.
-    const nearItems = this.scatter(7500, 22, 450).map(([x, y, z]) => mk(x, y, z));
+    const nearItems = this.scatter(7500, 22, 450).map(([x, y, z]) => mk(x, y, z)).filter((it) => !this.inTripodView(it.p.x, it.p.z));
     const farItems = [...this.scatter(22000, 450, 1400), ...this.scatter(26000, 1400, 3500)].map(([x, y, z]) => mk(x, y, z));
     this.chunked(near, mat, nearItems, 60);
     this.chunked(far, mat, farItems, 400, false);
@@ -714,7 +727,7 @@ FV.Env = class {
       const s = 0.6 + this.rnd() * 0.9;
       o.position.set(X, Y - 0.01, Z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(s, s * (0.7 + this.rnd() * 0.6), s); o.updateMatrix();
       return { p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color().setHSL(0.11 + this.rnd() * 0.03, 0.3, 0.5).multiplyScalar(1.5 + this.rnd() * 0.4) };
-    });
+    }).filter((it) => !this.inTripodView(it.p.x, it.p.z));
     this.chunked(geo, mat, items, 40);
   }
 
@@ -751,7 +764,7 @@ FV.Env = class {
             items.push({ p: o.position.clone(), m: o.matrix.clone(), c: new THREE.Color(l * (1 + this.rnd() * 0.08), l, l * (0.92 + this.rnd() * 0.06)) });
           }
         }
-        this.chunked(this.rockGeometry(), mat, items, S.cell, S.s1 < 2);
+        this.chunked(this.rockGeometry(), mat, items.filter((it) => !this.inTripodView(it.p.x, it.p.z)), S.cell, S.s1 < 2);
       }
     }
   }

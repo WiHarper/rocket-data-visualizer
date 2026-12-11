@@ -21,70 +21,83 @@ FV.Hud = class {
     const V = FV.L.view, T = FV.T;
     const font = (w, px, mono) => `${w} ${px}px ${mono ? "'Geist Mono', ui-monospace, 'Cascadia Mono', monospace" : "Roboto, 'Segoe UI', system-ui, sans-serif"}`;
 
-    // Header.
-    c.fillStyle = T.card;
-    c.fillRect(0, 0, FV.L.W, FV.L.head);
-    c.fillStyle = T.line;
-    c.fillRect(0, FV.L.head - 1, FV.L.W, 1);
+    // Top of the 3D view: flight title (live, the HTML flight picker sits here instead), the clock,
+    // and the running maxima. Dark palette in both themes, like the readout strip: it's on the photo.
+    const D = FV.THEMES.dark, G = FV.G;
     c.textBaseline = "alphabetic";
-    c.fillStyle = T.text;
-    c.font = font(500, 19);
-    c.letterSpacing = "0px";
-    if (app.exporting) c.fillText(F.title, 16, 31); // live, the flight picker shows it
-    c.letterSpacing = "0px";
+    const top = c.createLinearGradient(0, V.y, 0, V.y + 120);
+    top.addColorStop(0, `rgba(${D.panel},0.78)`);
+    top.addColorStop(0.6, `rgba(${D.panel},0.35)`);
+    top.addColorStop(1, `rgba(${D.panel},0)`);
+    c.fillStyle = top;
+    c.fillRect(V.x, V.y, V.w, 120);
+    if (app.exporting) { c.fillStyle = D.text; c.font = font(500, 16); c.fillText(F.title, V.x + 16, V.y + 30); }
     c.textAlign = "right";
-    c.fillStyle = T.text;
-    c.font = font(600, 26, true);
-    c.fillText(FV.fmtT(r.t), FV.L.W - 16, 30);
+    c.fillStyle = D.text;
+    c.font = font(600, 24, true);
+    c.fillText(FV.fmtT(r.t), V.x + V.w - 16, V.y + 31);
     const sp = app.tl.cur;
-    c.font = font(600, 11);
-    c.fillStyle = sp < 0.99 ? T.peak : T.muted;
-    if ((app.playing || app.exporting) && Math.abs(sp - 1) > 0.01) c.fillText(`${sp < 1 ? "slow motion " + sp.toFixed(2) : sp.toFixed(sp < 10 ? 1 : 0)}x`, FV.L.W - 16, 43);
+    c.font = font(500, 11);
+    c.fillStyle = sp < 0.99 ? D.peak : D.muted;
+    if ((app.playing || app.exporting) && Math.abs(sp - 1) > 0.01) c.fillText(`${sp < 1 ? "slow motion " + sp.toFixed(2) : sp.toFixed(sp < 10 ? 1 : 0)}x`, V.x + V.w - 16, V.y + 48);
     c.textAlign = "left";
+    [["Max altitude", r.maxAgl.toFixed(1) + " m"], ["Max speed", r.maxVz.toFixed(1) + " m/s"], ["Max accel", r.maxAxialG.toFixed(1) + " g"]].forEach(([k, v], i) => {
+      const y = V.y + 60 + i * 17;
+      c.font = font(400, 11.5); c.fillStyle = D.text; c.fillText(k, V.x + 16, y);
+      c.font = font(600, 12.5, true); c.fillStyle = D.text; c.fillText(v, V.x + 96, y);
+    });
 
-    // Bottom panel: readouts and dials over the 3D view. Always the dark palette: it sits on the
-    // photo, where a light panel looks washed out.
-    const D = FV.THEMES.dark;
-    const P = { x: V.x, y: V.y + V.h - 164, w: V.w, h: 164 };
-    const grd = c.createLinearGradient(0, P.y - 30, 0, P.y + P.h);
+    // Readout strip over the bottom of the 3D view: one cell per quantity, each with a label, the
+    // value and unit, and a bar in the quantity's chart colour. Always the dark
+    // palette: it sits on the photo, where a light panel looks washed out.
+    const P = { x: V.x, y: V.y + V.h - 92, w: V.w, h: 92 };
+    const grd = c.createLinearGradient(0, P.y - 40, 0, P.y + P.h);
     grd.addColorStop(0, `rgba(${D.panel},0)`);
-    grd.addColorStop(0.25, `rgba(${D.panel},0.78)`);
+    grd.addColorStop(0.35, `rgba(${D.panel},0.8)`);
     grd.addColorStop(1, `rgba(${D.panel},0.92)`);
     c.fillStyle = grd;
-    c.fillRect(P.x, P.y - 30, P.w, P.h + 30);
+    c.fillRect(P.x, P.y - 40, P.w, P.h + 40);
 
-    const col = (label, value, sub, x, yy, color) => {
+    const sgn = (v, d) => (v >= 0 ? "+" : "-") + Math.abs(v).toFixed(d);
+    const gMax = F.clip_mps2 ? Math.ceil(F.clip_mps2 / G + 1) : Math.max(5, Math.ceil(F.stats.max_axial_mps2 / G / 5) * 5);
+    const vzMax = Math.max(5, F.stats.max_vz_mps), spinMax = Math.max(90, F.stats.max_spin_dps || 0);
+    const cells = [
+      { label: "Altitude AGL", value: r.agl.toFixed(1), unit: "m",
+        color: "#7cc4ff", lo: 0, hi: Math.max(1, F.stats.apogee_agl_m), v: r.agl, peak: r.maxAgl },
+      { label: "Vertical speed", value: sgn(r.vz, 1), unit: "m/s",
+        color: "#9fe6a0", lo: -vzMax, hi: vzMax, v: r.vz },
+    ];
+    if (F.has_gyro) cells.push({ label: "Tilt", value: r.tilt.toFixed(1), unit: "°", color: "#5ce1e6", lo: 0, hi: 90, v: r.tilt });
+    cells.push({ label: "Axial accel", value: sgn(r.axialG, 1), unit: "g",
+      color: "#ff9f5a", lo: -2, hi: gMax, v: r.axialG, peak: r.maxAxialG, red: F.clip_mps2 ? F.clip_mps2 / G : null });
+    if (F.has_gyro) cells.push({ label: "Spin", value: sgn(r.spinDps / 360, 2), unit: "rev/s",
+      color: "#ff6fae", lo: -spinMax, hi: spinMax, v: r.spinDps });
+
+    const pad = 18, cw = Math.min(150, (P.w - 2 * pad) / cells.length), y0 = P.y + 26;
+    cells.forEach((k, i) => {
+      const x = P.x + pad + i * cw, bw = cw - 16;
+      if (i) { c.fillStyle = "rgba(255,255,255,0.08)"; c.fillRect(x - 9, y0 - 12, 1, 62); }
       c.font = font(500, 11);
       c.fillStyle = D.muted;
-      c.fillText(label, x, yy);
-      c.font = font(700, 25, true);
-      c.fillStyle = color || D.text;
-      c.fillText(value, x, yy + 26);
-      if (sub) { c.font = font(400, 10.5); c.fillStyle = D.muted; c.fillText(sub, x, yy + 41); }
-    };
-    col("Altitude AGL", r.agl.toFixed(1) + " m", "max " + r.maxAgl.toFixed(1) + " m", P.x + 16, P.y + 26);
-    const arrow = r.vz > 0.5 ? "▲" : r.vz < -0.5 ? "▼" : " ";
-    col("Vertical speed", (r.vz >= 0 ? "+" : "") + r.vz.toFixed(1) + " m/s " + arrow, "max " + F.stats.max_vz_mps.toFixed(1) + " m/s", P.x + 16, P.y + 86);
-    if (F.has_gyro) {
-      col("Tilt", r.tilt.toFixed(1) + "°", null, P.x + 182, P.y + 86);
-    }
-
-    // g-meter.
-    const gMax = F.clip_mps2 ? Math.ceil(F.clip_mps2 / FV.G + 1) : Math.max(5, Math.ceil((F.stats.max_axial_mps2 / FV.G) / 5) * 5);
-    dial(c, P.x + 330, P.y + 62, 52, {
-      min: -2, max: gMax, value: r.axialG, peak: r.maxAxialG, label: "Axial g",
-      text: (r.axialG >= 0 ? "+" : "") + r.axialG.toFixed(1), sub: "max " + r.maxAxialG.toFixed(1) + " g",
-      red: F.clip_mps2 ? F.clip_mps2 / FV.G : null, font, T: D,
-    });
-    if (F.has_gyro) {
-      spinDial(c, P.x + 470, P.y + 62, 52, r, font, D);
-    } else {
-      c.font = font(600, 11);
+      c.fillText(k.label, x, y0);
+      c.font = font(600, 22, true);
+      c.fillStyle = D.text;
+      c.fillText(k.value, x, y0 + 28);
+      const vw = c.measureText(k.value).width;
+      c.font = font(400, 12);
       c.fillStyle = D.muted;
-      c.textAlign = "center";
-      c.fillText("no gyro", P.x + 470, P.y + 64);
-      c.textAlign = "left";
-    }
+      c.fillText(k.unit, x + vw + (k.unit === "°" ? 1 : 4), y0 + 28);
+      // Bar: from zero (or the bottom of the range) to the value; a tick at the peak; red past a clip.
+      const by = y0 + 42, f = (v) => x + (bw * (Math.max(k.lo, Math.min(k.hi, v)) - k.lo)) / (k.hi - k.lo);
+      c.fillStyle = D.raised;
+      c.fillRect(x, by, bw, 3);
+      if (k.red != null) { c.fillStyle = "rgba(255,77,94,0.55)"; c.fillRect(f(k.red), by, x + bw - f(k.red), 3); }
+      const z = f(Math.max(k.lo, 0)), e = f(k.v);
+      c.fillStyle = k.color;
+      c.fillRect(Math.min(z, e), by, Math.max(1.5, Math.abs(e - z)), 3);
+      if (k.lo < 0) { c.fillStyle = D.muted; c.fillRect(z - 0.5, by - 2, 1, 7); }
+      if (k.peak > 0) { c.fillStyle = D.peak; c.fillRect(f(k.peak) - 1, by - 3, 2, 9); }
+    });
 
     // Playheads across the charts.
     const stage = this.canvas.getBoundingClientRect();
@@ -102,88 +115,3 @@ FV.Hud = class {
   }
 };
 
-function roundRect(c, x, y, w, h, r) {
-  c.beginPath();
-  c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
-  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
-}
-
-function dial(c, cx, cy, R, o) {
-  const T = o.T;
-  const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
-  const ang = (v) => a0 + ((Math.max(o.min, Math.min(o.max, v)) - o.min) / (o.max - o.min)) * (a1 - a0);
-  c.lineCap = "round";
-  c.lineWidth = 7;
-  c.strokeStyle = T.raised;
-  c.beginPath(); c.arc(cx, cy, R, a0, a1); c.stroke();
-  if (o.red != null) {
-    c.strokeStyle = "rgba(255,77,94,0.65)";
-    c.beginPath(); c.arc(cx, cy, R, ang(o.red), a1); c.stroke();
-  }
-  c.strokeStyle = T.ser("#ff9f5a");
-  c.beginPath(); c.arc(cx, cy, R, ang(0), ang(o.value), o.value < 0); c.stroke();
-  c.lineCap = "butt";
-  // Ticks.
-  c.lineWidth = 1;
-  c.strokeStyle = T.faint;
-  c.fillStyle = T.muted;
-  c.font = o.font(400, 8.5);
-  c.textAlign = "center";
-  const step = o.max - o.min > 12 ? 5 : 1;
-  for (let v = Math.ceil(o.min / step) * step; v <= o.max; v += step) {
-    const a = ang(v);
-    c.beginPath(); c.moveTo(cx + Math.cos(a) * (R - 8), cy + Math.sin(a) * (R - 8)); c.lineTo(cx + Math.cos(a) * (R - 13), cy + Math.sin(a) * (R - 13)); c.stroke();
-    if (Math.sin(a) < 0.45) c.fillText(String(v), cx + Math.cos(a) * (R - 21), cy + Math.sin(a) * (R - 21) + 3);
-  }
-  // Peak marker.
-  if (o.peak > 0) {
-    const a = ang(o.peak);
-    c.fillStyle = T.peak;
-    c.beginPath();
-    c.moveTo(cx + Math.cos(a) * (R + 6), cy + Math.sin(a) * (R + 6));
-    c.lineTo(cx + Math.cos(a + 0.07) * (R + 13), cy + Math.sin(a + 0.07) * (R + 13));
-    c.lineTo(cx + Math.cos(a - 0.07) * (R + 13), cy + Math.sin(a - 0.07) * (R + 13));
-    c.fill();
-  }
-  // Needle.
-  const a = ang(o.value);
-  c.strokeStyle = T.text;
-  c.lineWidth = 2;
-  c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + Math.cos(a) * (R - 6), cy + Math.sin(a) * (R - 6)); c.stroke();
-  c.fillStyle = T.text;
-  c.beginPath(); c.arc(cx, cy, 3, 0, 7); c.fill();
-  c.font = o.font(700, 15, true);
-  c.fillText(o.text, cx, cy + 30);
-  c.font = o.font(500, 10);
-  c.fillStyle = T.muted;
-  c.fillText(o.label, cx, cy + R + 14);
-  c.font = o.font(400, 9.5);
-  c.fillText(o.sub, cx, cy + R + 26);
-  c.textAlign = "left";
-}
-
-function spinDial(c, cx, cy, R, r, font, T) {
-  // A disc that turns with the integrated roll angle (relative), and the spin rate.
-  c.lineWidth = 2;
-  c.strokeStyle = T.ring;
-  c.beginPath(); c.arc(cx, cy, R, 0, 7); c.stroke();
-  const a = (-r.roll * Math.PI) / 180 - Math.PI / 2;
-  for (let k = 0; k < 3; k++) {
-    const b = a + (k * 2 * Math.PI) / 3;
-    c.strokeStyle = k === 0 ? T.ser("#ff6fae") : T.spoke;
-    c.lineWidth = k === 0 ? 4 : 2;
-    c.beginPath(); c.moveTo(cx + Math.cos(b) * (R * 0.45), cy + Math.sin(b) * (R * 0.45));
-    c.lineTo(cx + Math.cos(b) * (R - 3), cy + Math.sin(b) * (R - 3)); c.stroke();
-  }
-  const rps = r.spinDps / 360;
-  c.textAlign = "center";
-  c.font = font(700, 15, true);
-  c.fillStyle = T.text;
-  c.fillText((rps >= 0 ? "+" : "") + rps.toFixed(2), cx, cy + 5);
-  c.font = font(500, 10);
-  c.fillStyle = T.muted;
-  c.fillText("Spin rev/s", cx, cy + R + 14);
-  c.font = font(400, 9.5);
-  c.fillText(Math.abs(r.spinDps).toFixed(0) + " °/s", cx, cy + R + 26);
-  c.textAlign = "left";
-}
