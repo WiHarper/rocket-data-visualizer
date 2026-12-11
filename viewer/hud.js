@@ -21,7 +21,7 @@ FV.Hud = class {
     const V = FV.L.view, T = FV.T;
     const font = (w, px, mono) => `${w} ${px}px ${mono ? "'Geist Mono', ui-monospace, 'Cascadia Mono', monospace" : "Roboto, 'Segoe UI', system-ui, sans-serif"}`;
 
-    // Top of the 3D view: flight title (live, the HTML flight picker sits here instead), the clock,
+    // Top of the 3D view: the page title or the loaded log's name (live, the HTML header sits here instead), the clock,
     // and the running maxima. Dark palette in both themes, like the readout strip: it's on the photo.
     const D = FV.THEMES.dark, G = FV.G;
     c.textBaseline = "alphabetic";
@@ -31,7 +31,7 @@ FV.Hud = class {
     top.addColorStop(1, `rgba(${D.panel},0)`);
     c.fillStyle = top;
     c.fillRect(V.x, V.y, V.w, 120);
-    if (app.exporting) { c.fillStyle = D.text; c.font = font(500, 16); c.fillText(F.title, V.x + 16, V.y + 30); }
+    if (app.exporting) { c.fillStyle = D.text; c.font = font(500, 16); c.fillText(app.flightName, V.x + 16, V.y + 30); }
     c.textAlign = "right";
     c.fillStyle = D.text;
     c.font = font(600, 24, true);

@@ -8,5 +8,6 @@ mkdir -p dist/vendor
 cp index.html favicon.ico og.jpg _headers dist/
 cp -r viewer flights dist/
 cp vendor/*.js vendor/*.css vendor/LICENSE.* dist/vendor/
+cp -r vendor/hd dist/vendor/
 mkdir -p dist/vendor/fonts && cp vendor/fonts/OFL-*.txt dist/vendor/fonts/
 echo "dist/: $(find dist -type f | wc -l) files, $(du -sh dist | cut -f1)"

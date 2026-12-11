@@ -34,7 +34,7 @@ class App {
       stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), theme: $("theme"), hbar: $("hbar"), bsound: $("bsound"),
       flight: $("flight"), speed: $("speed"), auto: $("auto"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
-      xview: $("xview"), xq: $("xq"), xres: $("xres"), xread: $("xread"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
+      xview: $("xview"), xq: $("xq"), xres: $("xres"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
       modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mcancel: $("mcancel"),
       quality: $("quality"), qinfo: $("qinfo"), blink: $("blink"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
       xmp4: $("xmp4"),
@@ -209,10 +209,12 @@ class App {
     this.charts.setFlight(F);
     this.el.scrub.min = F.tMin;
     this.el.scrub.max = F.tMax;
-    document.title = F.title + " | TinyFC flight viewer";
-    this.el.fnotes.replaceChildren(...[F.subtitle, ...(F.notes || []), F.rocket_note].filter(Boolean).map((n) => Object.assign(document.createElement("li"), { textContent: n })));
     const up = this.curId === "upload";
-    this.el.flight.textContent = up ? "Your data: " + F.title : F.title;
+    // The page is called Burnout; once someone loads their own log, its name takes the title's place.
+    this.flightName = up ? F.title : "Burnout";
+    document.title = up ? F.title + " | Burnout" : "Burnout";
+    this.el.fnotes.replaceChildren(...[F.subtitle, ...(F.notes || []), F.rocket_note].filter(Boolean).map((n) => Object.assign(document.createElement("li"), { textContent: n })));
+    this.el.flight.textContent = this.flightName;
     this.el.blink.disabled = up;
     this.el.blink.title = up ? "Your own data isn't uploaded, so it can't be linked" : "Copy a link to this moment";
     this.layout();
@@ -298,7 +300,7 @@ class App {
         if (this.tl.t >= this.F.tMax) { this.tl.t = this.F.tMax; this.pause(); }
       }
       this.renderOrRefine();
-      this.sound.update(this.F, this.tl.t, t0, this.playing);
+      this.sound.update(this.F, this.tl.t, t0, this.playing, this.scene.soundPath());
     } else if (this.F) this.sound.update(this.F, this.tl.t, this.tl.t, false); // exporting: flight sounds off
     requestAnimationFrame((t) => this.loop(t));
   }
@@ -475,7 +477,7 @@ class App {
       if (!cine) el.xres.value = "1080p";
       for (const b of el.xres.el.querySelectorAll("button")) b.disabled = !cine;
       el.xqhint.textContent = cine
-        ? "Cinematic averages 64 renders per frame for clean edges. Much slower: minutes per few seconds of video."
+        ? "Cinematic adds 4K ground, denser plants out to the horizon, soft shadows and 64 renders per frame. Much slower: minutes per few seconds of video. The first one loads about 60 MB."
         : "Standard renders like the live view, in 1080p.";
     };
     el.xq.onchange = xq;
