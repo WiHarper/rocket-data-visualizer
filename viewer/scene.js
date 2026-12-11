@@ -126,7 +126,9 @@ FV.Scene = class {
       m.uniforms.fvNear = { value: this.camera.near };
       m.uniforms.fvFar = { value: this.camera.far };
     }
-    ao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.4, thickness: 1.5, scale: 1.0, samples: 16 });
+    // Thin objects (pad legs, rods) must not count as thick walls, or they leave dark smudges on the
+    // ground behind them.
+    ao.updateGtaoMaterial({ radius: 0.5, distanceExponent: 1.4, thickness: 0.25, scale: 1.0, samples: 16 });
     ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
     ao.blendIntensity = 0.9;
     C.addPass(ao);

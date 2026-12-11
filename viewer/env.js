@@ -1,6 +1,5 @@
 // Scenery: a high-desert launch site in the spirit of the Mojave. Rolling ground with washes, a dry
-// lakebed, 3D mountain ranges, creosote, grass, Joshua trees and rocks, and a club-launch site (pads,
-// rail, bunker, canopies, trucks, windsock, tower, power line). Decoration only, from a fixed seed, so
+// lakebed, 3D mountain ranges, creosote, grass, Joshua trees and rocks, and a club-launch site (bunker, canopies, trucks, windsock, tower, power line). Decoration only, from a fixed seed, so
 // every frame and export looks the same.
 //
 // Ground, rock and sky are photographs from Poly Haven (CC0), packed into vendor/polyhaven.js by
@@ -931,20 +930,6 @@ FV.Env = class {
     const concrete = this.rockMaterial("fv-concrete", 0.9), steel = std(0x8c96a3, { roughness: 0.45, metalness: 0.6 }), dark = std(0x2a2d33, { roughness: 0.6 });
     concrete.color.set(0xd8d4cc);
 
-    // Pads: blast plate, tripod and a 1.2 m rod; one 2.4 m rail pad for bigger rockets.
-    const pad = (x, z, rail) => {
-      const g = new THREE.Group();
-      add(new THREE.CylinderGeometry(0.16, 0.16, 0.006, 24), steel, 0, 0.003, 0, 0, g);
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2, leg = add(new THREE.CylinderGeometry(0.012, 0.012, 0.75, 6), steel, Math.cos(a) * 0.3, 0.3, Math.sin(a) * 0.3, 0, g);
-        leg.rotation.set(Math.sin(a) * 0.55, 0, -Math.cos(a) * 0.55);
-      }
-      if (rail) add(new THREE.BoxGeometry(0.03, 2.4, 0.03), std(0xc0c6cf, { metalness: 0.7, roughness: 0.3 }), 0, 1.2, 0, 0, g);
-      else add(new THREE.CylinderGeometry(0.0025, 0.0025, 1.2, 6), steel, 0, 0.6, 0, 0, g);
-      g.position.set(x, 0, z); g.rotation.z = 0.04;
-      this.group.add(g);
-    };
-    pad(-6, -3); pad(-11, -7); pad(5, -9); pad(-18, -2, true);
     // Range cones.
     const cone = std(0xff6a1a, { roughness: 0.6 });
     for (const [x, z] of [[-3, 4], [3, 3], [-14, 3], [9, -4], [-22, 3], [12, -14]]) {
