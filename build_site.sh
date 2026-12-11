@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")"
 rm -rf dist
 mkdir -p dist/vendor
-cp index.html favicon.svg og.jpg _headers dist/
+cp index.html favicon.ico og.jpg _headers dist/
 cp -r viewer flights dist/
 cp vendor/*.js vendor/*.css vendor/LICENSE.* dist/vendor/
 mkdir -p dist/vendor/fonts && cp vendor/fonts/OFL-*.txt dist/vendor/fonts/

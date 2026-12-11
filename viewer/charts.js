@@ -220,13 +220,11 @@ FV.Charts = class {
     ctx.restore();
     // Title and key above the plot area.
     ctx.save();
-    ctx.font = `600 ${11 * s}px 'Geist Mono', ui-monospace, 'Cascadia Mono', monospace`;
-    ctx.letterSpacing = "-0.03em";
+    ctx.font = `500 ${12 * s}px Roboto, 'Segoe UI', system-ui, sans-serif`;
     ctx.fillStyle = T.text;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.fillText(sp.title, left, y0 - 6 * s);
-    ctx.letterSpacing = "0px";
     let kx = left + width;
     ctx.font = `${10 * s}px Roboto, 'Segoe UI', system-ui, sans-serif`;
     for (let i = sp.series.length - 1; i >= 0; i--) {
