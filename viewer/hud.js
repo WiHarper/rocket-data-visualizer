@@ -28,8 +28,8 @@ FV.Hud = class {
     c.fillRect(0, FV.L.head - 1, FV.L.W, 1);
     c.textBaseline = "alphabetic";
     c.fillStyle = T.text;
-    c.font = font(600, 19, true);
-    c.letterSpacing = "-0.04em";
+    c.font = font(500, 19);
+    c.letterSpacing = "0px";
     if (app.exporting) c.fillText(F.title, 16, 31); // live, the flight picker shows it
     c.letterSpacing = "0px";
     c.textAlign = "right";
@@ -54,7 +54,7 @@ FV.Hud = class {
     c.fillRect(P.x, P.y - 30, P.w, P.h + 30);
 
     const col = (label, value, sub, x, yy, color) => {
-      c.font = font(700, 10);
+      c.font = font(500, 11);
       c.fillStyle = D.muted;
       c.fillText(label, x, yy);
       c.font = font(700, 25, true);
@@ -62,17 +62,17 @@ FV.Hud = class {
       c.fillText(value, x, yy + 26);
       if (sub) { c.font = font(400, 10.5); c.fillStyle = D.muted; c.fillText(sub, x, yy + 41); }
     };
-    col("ALTITUDE AGL", r.agl.toFixed(1) + " m", "max " + r.maxAgl.toFixed(1) + " m", P.x + 16, P.y + 26);
+    col("Altitude AGL", r.agl.toFixed(1) + " m", "max " + r.maxAgl.toFixed(1) + " m", P.x + 16, P.y + 26);
     const arrow = r.vz > 0.5 ? "▲" : r.vz < -0.5 ? "▼" : " ";
-    col("VERTICAL SPEED", (r.vz >= 0 ? "+" : "") + r.vz.toFixed(1) + " m/s " + arrow, "max " + F.stats.max_vz_mps.toFixed(1) + " m/s", P.x + 16, P.y + 86);
+    col("Vertical speed", (r.vz >= 0 ? "+" : "") + r.vz.toFixed(1) + " m/s " + arrow, "max " + F.stats.max_vz_mps.toFixed(1) + " m/s", P.x + 16, P.y + 86);
     if (F.has_gyro) {
-      col("TILT", r.tilt.toFixed(1) + "°", null, P.x + 182, P.y + 86);
+      col("Tilt", r.tilt.toFixed(1) + "°", null, P.x + 182, P.y + 86);
     }
 
     // g-meter.
     const gMax = F.clip_mps2 ? Math.ceil(F.clip_mps2 / FV.G + 1) : Math.max(5, Math.ceil((F.stats.max_axial_mps2 / FV.G) / 5) * 5);
     dial(c, P.x + 330, P.y + 62, 52, {
-      min: -2, max: gMax, value: r.axialG, peak: r.maxAxialG, label: "AXIAL g",
+      min: -2, max: gMax, value: r.axialG, peak: r.maxAxialG, label: "Axial g",
       text: (r.axialG >= 0 ? "+" : "") + r.axialG.toFixed(1), sub: "max " + r.maxAxialG.toFixed(1) + " g",
       red: F.clip_mps2 ? F.clip_mps2 / FV.G : null, font, T: D,
     });
@@ -154,7 +154,7 @@ function dial(c, cx, cy, R, o) {
   c.beginPath(); c.arc(cx, cy, 3, 0, 7); c.fill();
   c.font = o.font(700, 15, true);
   c.fillText(o.text, cx, cy + 30);
-  c.font = o.font(700, 9.5);
+  c.font = o.font(500, 10);
   c.fillStyle = T.muted;
   c.fillText(o.label, cx, cy + R + 14);
   c.font = o.font(400, 9.5);
@@ -180,9 +180,9 @@ function spinDial(c, cx, cy, R, r, font, T) {
   c.font = font(700, 15, true);
   c.fillStyle = T.text;
   c.fillText((rps >= 0 ? "+" : "") + rps.toFixed(2), cx, cy + 5);
-  c.font = font(700, 9.5);
+  c.font = font(500, 10);
   c.fillStyle = T.muted;
-  c.fillText("SPIN rev/s", cx, cy + R + 14);
+  c.fillText("Spin rev/s", cx, cy + R + 14);
   c.font = font(400, 9.5);
   c.fillText(Math.abs(r.spinDps).toFixed(0) + " °/s", cx, cy + R + 26);
   c.textAlign = "left";

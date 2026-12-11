@@ -46,14 +46,8 @@ button.quiet:hover:not(:disabled) { background: var(--raised); border-color: var
 /* Header (live only; exports draw the title on the canvas). Sizes follow the stage scale --s. */
 #hbar { position: absolute; z-index: 6; left: 0; top: 0; right: calc(230px * var(--s)); height: calc(48px * var(--s));
   display: flex; align-items: center; gap: calc(8px * var(--s)); padding-left: calc(14px * var(--s)); box-sizing: border-box; font-size: calc(13px * var(--s)); }
-#hbar .grow { flex: 1; }
 #hbar button { font-size: inherit; padding: calc(4px * var(--s)) calc(10px * var(--s)); }
-.logo { width: calc(30px * var(--s)); height: calc(22px * var(--s)); flex: none; }
-.logo rect:first-child { fill: none; stroke: var(--accent); stroke-width: 2; }
-.logo .pads { fill: var(--accent); }
-.logo .chip { fill: var(--soft); }
-#flight { background: transparent; border: 1px solid transparent; color: var(--text); font: 600 calc(19px * var(--s)) "Geist Mono", ui-monospace, monospace;
-  letter-spacing: -0.04em; padding: 0 calc(2px * var(--s)); border-radius: 5px; min-width: 0; max-width: 55%; height: calc(32px * var(--s)); }
+#flight { background: transparent; border: 1px solid transparent; color: var(--text); font: 500 calc(19px * var(--s)) Roboto, "Segoe UI", system-ui, sans-serif; padding: 0 calc(2px * var(--s)); border-radius: 5px; min-width: 0; max-width: 55%; height: calc(32px * var(--s)); }
 #flight:hover, #flight:focus-visible { background: var(--raised); border-color: var(--line); }
 #flight option { background: var(--card); color: var(--text); font: 14px Roboto, system-ui, sans-serif; letter-spacing: 0; }
 
@@ -67,7 +61,7 @@ button.quiet:hover:not(:disabled) { background: var(--raised); border-color: var
 .tools { display: flex; align-items: center; gap: 2px; }
 .ico { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 28px; padding: 0; }
 .ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-button.key { font: 600 13px "Geist Mono", ui-monospace, monospace; width: 28px; padding: 4px 0; }
+button.key { font: 500 14px Roboto, "Segoe UI", system-ui, sans-serif; width: 28px; padding: 4px 0; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; flex: none; }
 .seg button { border: 0; border-radius: 0; background: var(--raised); padding: 5px 9px; color: var(--soft); }
 .seg button + button { border-left: 1px solid var(--line); }
@@ -102,8 +96,8 @@ body.fs.idle { cursor: none; }
   background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; box-shadow: var(--shadow); }
 .panel.wide { width: 500px; }
 .panel.top { inset: 56px 14px auto auto; }
-.panel h2, dialog h2 { font: 600 16px "Geist Mono", ui-monospace, monospace; letter-spacing: -0.03em; margin: 0 0 10px; }
-.panel h3 { font: 600 13px "Geist Mono", ui-monospace, monospace; letter-spacing: -0.02em; margin: 14px 0 6px; color: var(--soft); }
+.panel h2, dialog h2 { font: 500 16px Roboto, "Segoe UI", system-ui, sans-serif; margin: 0 0 10px; }
+.panel h3 { font: 500 13px Roboto, "Segoe UI", system-ui, sans-serif; margin: 14px 0 6px; color: var(--soft); }
 #pset > label { display: flex; align-items: center; gap: 8px; margin: 9px 0; }
 #pset > label select, #pset > label input { margin-left: auto; }
 #qinfo { margin: 2px 0 0; text-align: right; }
@@ -148,10 +142,10 @@ summary { cursor: pointer; color: var(--text); }
 /* Loading screen and phone notice */
 #loading, #gate { position: fixed; inset: 0; z-index: 20; background: var(--page); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 24px; }
 #loading.done { opacity: 0; pointer-events: none; transition: opacity 0.4s; }
-#ltext { font: 600 15px "Geist Mono", ui-monospace, monospace; letter-spacing: -0.03em; color: var(--soft); }
+#ltext { font: 500 15px Roboto, "Segoe UI", system-ui, sans-serif; color: var(--soft); }
+.lbar { width: 220px; height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
+#lprog { height: 100%; width: 0; background: var(--accent); transition: width 0.25s; }
 #loading .sub { color: var(--muted); max-width: 420px; }
-.spin { width: 26px; height: 26px; border: 3px solid var(--raised); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
 #gate[hidden] { display: none; }
-#gate h1 { font: 600 22px "Geist Mono", ui-monospace, monospace; letter-spacing: -0.04em; margin: 0; }
+#gate h1 { font: 500 22px Roboto, "Segoe UI", system-ui, sans-serif; margin: 0; }
 #gate p { max-width: 420px; line-height: 1.5; color: var(--soft); margin: 0; }

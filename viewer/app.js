@@ -31,8 +31,8 @@ class App {
   constructor() {
     const $ = (id) => document.getElementById(id);
     this.el = {
-      stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), btheme: $("btheme"),
-      flight: $("flight"), speed: $("speed"), auto: $("auto"), win: $("win"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
+      stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), theme: $("theme"),
+      flight: $("flight"), speed: $("speed"), auto: $("auto"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
       xcine: $("xcine"), xvdash: $("xvdash"), xvchase: $("xvchase"), xvground: $("xvground"), xread: $("xread"), xres: $("xres"), xspp: $("xspp"), xblur: $("xblur"), xdof: $("xdof"),
       modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mcancel: $("mcancel"),
@@ -60,6 +60,7 @@ class App {
     this.tl.auto = this.el.auto.checked;
     this.tl.speed = +this.el.speed.value;
     this.scene = new FV.Scene(this.el.c3d);
+    this.scene.applyPreset(this.el.light.value); // Golden hour by default
     this.charts = new FV.Charts(this.el.stage, this);
     this.hud = new FV.Hud(this.el.hud);
     this.exporter = new FV.Exporter(this);
@@ -125,6 +126,7 @@ class App {
     this.el.ltext.textContent = "Loading scenery";
     this.scene.env.ready.then(() => {
       if (this.qPref === "auto") this.bench();
+      if (window.fvLoading) fvLoading.done();
       this.el.loading.classList.add("done");
       setTimeout(() => (this.el.loading.hidden = true), 500);
     });
@@ -184,12 +186,12 @@ class App {
     p.set("flight", el.flight.value);
     p.set("t", this.tl.t.toFixed(3));
     if (el.cam.value !== "chase") p.set("cam", el.cam.value);
-    if (el.light.value !== "midday") p.set("light", el.light.value);
+    if (el.light.value !== "golden") p.set("light", el.light.value);
     if (el.speed.value !== "1") p.set("speed", el.speed.value);
     if (el.auto.checked) p.set("auto", "1");
     if (el.chase.value !== "1") p.set("chase", el.chase.value);
     const w = this.charts.win;
-    if (w !== "full") p.set("win", Array.isArray(w) ? w.map((x) => x.toFixed(3)).join(",") : el.win.value);
+    if (w !== "full") p.set("win", Array.isArray(w) ? w.map((x) => x.toFixed(3)).join(",") : String(w));
     return location.origin + location.pathname + "?" + p.toString();
   }
   async copyLink() {
@@ -205,7 +207,6 @@ class App {
     this.tl.t = -1.0;
     this.tl.reset(F);
     this.charts.win = "full";
-    this.el.win.value = "full";
     this.scene.setFlight(F);
     this.charts.setFlight(F);
     this.el.scrub.min = F.tMin;
@@ -232,7 +233,8 @@ class App {
     const w = p.get("win");
     if (w) {
       if (w.includes(",")) this.setChartWindow(w.split(",").map(Number));
-      else { el.win.value = w; el.win.onchange(); }
+      else if (w === "boost") { this.setChartWindow([-0.25, (this.F.ev.burnout ?? 1.6) + 0.35]); this.seek(-0.25); }
+      else this.setChartWindow(w === "full" ? "full" : +w);
     }
     if (p.has("t")) this.seek(+p.get("t"));
     this.updateExportInfo();
@@ -334,7 +336,6 @@ class App {
   }
   setChartWindow(w) {
     this.charts.win = w;
-    this.el.win.value = Array.isArray(w) ? "custom" : String(w);
     this.charts.applyWindow(this.tl.t, true);
     this.updateExportInfo();
   }
@@ -410,14 +411,20 @@ class App {
     }
   }
 
-  setTheme(name, quiet) {
+  // Theme setting: "system" (follow the OS, also when it changes), "light" or "dark". Remembered.
+  setThemePref(pref, quiet) {
+    try { if (pref === "system") localStorage.removeItem("fv.theme"); else localStorage.setItem("fv.theme", pref); } catch (e) { /* storage blocked */ }
+    this.themePref = pref;
+    this.el.theme.value = pref;
+    this.applyTheme(quiet);
+  }
+  applyTheme(quiet) {
+    const name = this.themePref === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : this.themePref;
+    if (quiet !== true && FV.T.name === name) return;
     FV.T = FV.THEMES[name];
     document.documentElement.dataset.theme = name;
-    this.el.btheme.textContent = name === "dark" ? "Light" : "Dark";
     document.querySelector('meta[name="theme-color"]').content = name === "dark" ? "#1c1c1d" : "#f1f2f3";
-    if (quiet) return;
-    try { localStorage.setItem("fv.theme", name); } catch (e) { /* storage blocked */ }
-    this.layout();
+    if (!quiet) this.layout();
   }
 
   toggleFullscreen() {
@@ -444,8 +451,11 @@ class App {
       el.flight.blur();
     };
     el.bfull.onclick = () => this.toggleFullscreen();
-    el.btheme.onclick = () => this.setTheme(FV.T.name === "dark" ? "light" : "dark");
-    this.setTheme(FV.T.name, true);
+    let saved = null;
+    try { saved = localStorage.getItem("fv.theme"); } catch (e) { /* storage blocked */ }
+    this.setThemePref(saved === "light" || saved === "dark" ? saved : "system", true);
+    el.theme.onchange = () => this.setThemePref(el.theme.value);
+    matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => this.themePref === "system" && this.applyTheme());
     // Pinch-zoom: re-render the canvases at the new magnification once the gesture settles.
     if (window.visualViewport) visualViewport.addEventListener("resize", () => {
       clearTimeout(this.pinchT);
@@ -460,13 +470,6 @@ class App {
     window.addEventListener("mousemove", () => this.poke());
     el.speed.onchange = () => { this.tl.speed = +el.speed.value; this.updateExportInfo(); };
     el.auto.onchange = () => { this.tl.auto = el.auto.checked; this.updateExportInfo(); };
-    el.win.onchange = () => {
-      const v = el.win.value;
-      if (v === "boost") {
-        this.setChartWindow([-0.25, (this.F.ev.burnout ?? 1.6) + 0.35]);
-        this.seek(-0.25);
-      } else if (v !== "custom") this.setChartWindow(v === "full" ? "full" : +v);
-    };
     el.cam.onchange = () => { this.scene.setMode(el.cam.value, true); el.chase.disabled = el.cam.value !== "chase"; };
     el.light.onchange = () => this.scene.applyPreset(el.light.value);
     el.xrange.onchange = el.xfps.onchange = () => this.updateExportInfo();
@@ -504,7 +507,7 @@ class App {
       } else if (e.key === "Home") this.seek(this.F.tMin);
       else if (e.key === "w" || e.key === "W") this.setChartWindow("full");
       else if (e.key === "f" || e.key === "F") this.toggleFullscreen();
-      else if (e.key === "t" || e.key === "T") el.btheme.click();
+      else if (e.key === "t" || e.key === "T") this.setThemePref(FV.T.name === "dark" ? "light" : "dark");
       else if (e.key === "c" || e.key === "C") { el.cam.value = el.cam.value === "chase" ? "ground" : "chase"; el.cam.onchange(); }
       else if (e.key === "?") document.getElementById("phelp").togglePopover();
     });

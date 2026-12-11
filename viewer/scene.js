@@ -64,7 +64,7 @@ FV.Scene = class {
     this.scene.add(this.world);
     this.buildPost();
     this.setQuality(4);
-    this.applyPreset("midday");
+    this.applyPreset("golden");
     // The photos decode asynchronously: rebuild the lighting map once they are in.
     this.env.ready.then(() => this.applyPreset(this.preset));
   }
