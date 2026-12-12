@@ -334,7 +334,10 @@ class App {
     this.charts.setFlight(F);
     this.el.scrub.min = F.tMin;
     this.el.scrub.max = F.tMax;
-    const up = this.curId === "upload";
+    // Long flights get a 20x button.
+    const long = F.tMax - F.tMin > 240;
+    document.getElementById("fast").hidden = !long;
+    if (!long && this.tl.speed === 20) { this.el.speed.value = "1"; this.tl.speed = 1; }
     // Burnout is the program (the wordmark in the header); the flight's own name sits beside it.
     this.flightName = F.title;
     document.title = this.curId === "synthetic" ? "Burnout" : F.title + " | Burnout";

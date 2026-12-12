@@ -52,7 +52,7 @@
     <input id="scrub" type="range" step="any" value="0" aria-label="Flight time">
   </div>
   <div class="seg" id="speed" title="Playback speed">
-    <button data-v="0.25">0.25x</button><button data-v="0.5">0.5x</button><button data-v="1" class="on">1x</button><button data-v="2">2x</button><button data-v="5">5x</button>
+    <button data-v="0.25">0.25x</button><button data-v="0.5">0.5x</button><button data-v="1" class="on">1x</button><button data-v="2">2x</button><button data-v="5">5x</button><button data-v="20" id="fast" hidden>20x</button>
   </div>
   <div class="seg" id="cam" title="Camera (C)">
     <button data-v="highlights" class="on" title="Cuts between the cameras at the key moments">Highlights</button><button data-v="chase">Chase</button><button data-v="ground">Tripod</button><button data-v="onboard">Onboard</button>
@@ -183,7 +183,9 @@
 <script defer src="vendor/mp4-muxer.js"></script>
 <script defer src="flights/index.js"></script>
 <script defer src="viewer/core.js"></script>
+<script defer src="viewer/clouds.js"></script>
 <script defer src="viewer/env.js"></script>
+<script defer src="viewer/outskirts.js"></script>
 <script defer src="viewer/scene.js"></script>
 <script defer src="viewer/charts.js"></script>
 <script defer src="viewer/hud.js"></script>

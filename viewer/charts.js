@@ -54,7 +54,7 @@ FV.Charts = class {
     const G = FV.G, imu = F.imu, baro = F.baro;
     const hz = (v) => (v >= 100 ? Math.round(v / 10) * 10 : Math.round(v)) + " Hz";
     const alt = { title: "Altitude AGL (m)", key: "alt" };
-    if (F.status) {
+    if (F.status && F.status.agl.some(Number.isFinite)) {
       const j = joinXY(baro.t, baro.agl, F.status.t, F.status.agl, -2);
       alt.data = [j.x, j.a, j.b];
       alt.series = [
