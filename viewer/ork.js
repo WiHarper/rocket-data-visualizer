@@ -145,6 +145,9 @@ FV.Ork = (() => {
     // What an accelerometer along the axis would read: thrust less drag on the way up, the pull of the chute after.
     const ax = f32((i) => (t[i] < (open ?? tApo) && col.mass[i] > 0 ? (col.thrust[i] - (Number.isFinite(col.drag[i]) ? col.drag[i] : 0)) / col.mass[i] : col.az[i] + G));
     const mag = f32((i) => Math.max(Math.abs(ax[i]), Math.hypot(col.az[i] + G, Number.isFinite(col.al[i]) ? col.al[i] : 0)));
+    // Separation, at least 1.2 s before the second motor lights: simulations often put both at one instant,
+    // which shows neither.
+    const sep = burn2 ? all("stageseparation")[0] ?? burn2[0] : null, drop = burn2 ? Math.max(outs[0] + 0.2, Math.min(sep, burn2[0] - 1.2)) : null;
     const has = idx.el >= 0 && idx.hd >= 0, q = new Float32Array(4 * n), tilt = new Float32Array(n), spin = new Float32Array(n);
     let rollA = 0;
     for (let i = 0; i < n && has; i++) {
@@ -162,12 +165,12 @@ FV.Ork = (() => {
     for (let i = 0; i < n; i++) { vmax = Math.max(vmax, col.vz[i] || 0); if (t[i] < tApo) amax = Math.max(amax, ax[i]); smax = Math.max(smax, Math.abs(spin[i])); }
     const z = new Float32Array(n), hz = Math.round(1 / Math.max(1e-3, (t[n - 1] - t[0]) / n)), D = (e, x) => ({ t: x, event: e, source: "data" });
     return {
-      id: "upload", title: name, subtitle: `OpenRocket simulation, ${sim.name}`, notes: ["Simulated in OpenRocket, not measured. Position and attitude come from the simulation, up to the parachute."],
+      id: "upload", title: name, subtitle: `OpenRocket simulation, ${sim.name}`, notes: ["Simulated in OpenRocket, not measured. Position and attitude come from the simulation, up to the parachute."].concat(burn2 && drop < sep - 0.05 ? [`The simulation drops the booster ${burn2[0] - sep < 0.05 ? "as the second motor lights" : "just before the second motor lights"}. It is shown ${(sep - drop).toFixed(1)} s earlier so you can see it.`] : []),
       rocket: { name, diameter_mm: 50, length_mm: 1000 }, rocket_note: "", rocket_model: "ork", t_launch_abs: 0, clip_mps2: null, vz_window_s: 0, has_gyro: has, derived_acc: false,
-      stats: { ground_alt_m: 0, apogee_agl_m: col.alt[ia], t_apogee: tApo, max_axial_mps2: amax, max_mag_mps2: amax, max_vz_mps: vmax, max_spin_dps: smax, imu_hz: hz, baro_hz: hz, t_shock: open, t_ejection: null, t_main: main, t_landing: land, t_burn2: burn2, t_stage: burn2 ? all("stageseparation")[0] ?? burn2[0] : null },
+      stats: { ground_alt_m: 0, apogee_agl_m: col.alt[ia], t_apogee: tApo, max_axial_mps2: amax, max_mag_mps2: amax, max_vz_mps: vmax, max_spin_dps: smax, imu_hz: hz, baro_hz: hz, t_shock: open, t_ejection: null, t_main: main, t_landing: land, t_burn2: burn2, t_stage: burn2 ? drop : null },
       validation: [], imu: { t, ax: z, ay: z, az: ax, mag, ...(has ? { q, tilt, spin, rate: f32((i) => Math.abs(spin[i])) } : {}) }, baro: { t, agl: f32((i) => col.alt[i]), vz: f32((i) => col.vz[i]) }, status: null,
       path: idx.x >= 0 && idx.y >= 0 ? { t, x: f32((i) => col.x[i]), y: f32((i) => col.y[i]) } : null,
-      events: [D("launch", 0), ...outs.slice(0, 1).map((x) => D("burnout", x)), ...(burn2 ? [D("staging", all("stageseparation")[0] ?? burn2[0]), D("ignition 2", burn2[0]), D("burnout 2", burn2[1])] : []), D("apogee", tApo), ...(open != null ? [D("shock", open)] : []), ...(main != null ? [D("main", main)] : []), ...(land != null ? [D("landing", land)] : [])],
+      events: [D("launch", 0), ...outs.slice(0, 1).map((x) => D("burnout", x)), ...(burn2 ? [D("staging", drop), D("ignition 2", burn2[0]), D("burnout 2", burn2[1])] : []), D("apogee", tApo), ...(open != null ? [D("shock", open)] : []), ...(main != null ? [D("main", main)] : []), ...(land != null ? [D("landing", land)] : [])],
     };
   }
   return { read, design, sims, flight };

@@ -40,10 +40,12 @@ FV.CLOUD_FIELD = (N, lod0) => {
 // map (0 edge, 1 middle); fine: with frayed edges.
 FV.CLOUD_DENSITY = `
   float cloudDens(vec3 p, float hN, float c, bool fine) {
-    // Flat base, rounded top: a cloud's middle reaches higher than its edge.
-    float top = 0.22 + 0.78 * c, h = hN / top;
-    if (h > 1.0) return 0.0;
-    float shape = smoothstep(0.0, 0.06, h) * (1.0 - h * h * h) * (0.35 + 0.65 * sqrt(c));
+    // A roughly level base, hanging lower in lumps a few hundred metres across and rising toward the cloud's
+    // edge; a rounded top, higher over the middle.
+    float lump = textureLod(uVol, vec3(p.x / 2900.0, 0.31, p.z / 2900.0), 1.0).r * 0.6 + textureLod(uVol, vec3(p.z / 1310.0, 0.67, p.x / 1310.0), 0.0).r * 0.4;
+    float low = 0.15 * smoothstep(0.72, 0.4, lump) + 0.07 * (1.0 - c), top = 0.24 + 0.76 * c, h = (hN - low) / (top - low);
+    if (h < 0.0 || h > 1.0) return 0.0;
+    float shape = smoothstep(0.0, 0.2, h) * (1.0 - h * h * h) * (0.35 + 0.65 * sqrt(c));
     float b = textureLod(uVol, p / 1800.0, 0.0).r;
     float d = shape - (1.0 - b) * (0.62 + 0.2 * h);
     if (d <= 0.0) return 0.0;
@@ -60,10 +62,13 @@ FV.CLOUD_MARCH = () => {
   const C = FV.CLOUD, f1 = (v) => v.toFixed(1);
   return `
   const float cB = ${f1(C.base)}, cT = ${f1(C.thick)}, cTILE = ${f1(C.tile)};
+  // Beyond cFAR metres the filtered picture takes over from the march (FV.CloudView): clouds smaller than its
+  // steps would be hit in one frame and missed in the next.
+  const float cNEAR = 13000.0, cFAR = 24000.0;
   float cN(vec2 p, float s) { return textureLod(uNoise, p / s, 0.0).r; }
   vec4 cloudAt(vec2 w, float lod) {
     vec2 q = w - vec2(${C.wind.map(f1).join(", ")}) * uT;
-    float away = smoothstep(9000.0, 26000.0, length(w));
+    float away = smoothstep(9000.0, 26000.0, length(q));
     vec2 b = q + (away > 0.0 ? away * 15000.0 * (vec2(cN(q, 137000.0), cN(q.yx + 31000.0, 137000.0)) - 0.5) : vec2(0.0));
     vec4 c = textureLod(uTopTex, b / cTILE, lod);
     if (away > 0.0) {
@@ -78,46 +83,63 @@ FV.CLOUD_MARCH = () => {
   }
   ${FV.CLOUD_DENSITY}
   ${FV.CLOUD_FIELD("uNoise", true)}
-  float cloudThick(vec3 q, vec2 wind, vec4 c, bool fine) {
+${FV.CLOUD_INSIDE("uNoise", true, C.cover, C.cover + C.ramp)}
+  float cloudThick(vec3 q, vec2 wind, bool fine) {
     float hN = (q.y - cB) / cT;
     if (hN < 0.0 || hN > 1.0) return 0.0;
-    float away = smoothstep(9000.0, 26000.0, length(q.xz)), k = 0.0;
-    // How far inside a cloud: from the field near the range, from the picture (its cover and height) beyond.
-    if (away < 1.0) k = smoothstep(${C.cover.toFixed(3)}, ${(C.cover + C.ramp).toFixed(3)}, fvCloudField(q.xz - wind + uOff));
-    if (away > 0.0) k = mix(k, smoothstep(0.15, 0.9, c.a) * clamp(0.35 + c.b * 1.3, 0.0, 1.0), away);
-    return k <= 0.0 ? 0.0 : cloudDens(vec3(q.x - wind.x, q.y, q.z - wind.y), hN, k, fine);
+    vec2 p = q.xz - wind;
+    float k = cloudIn(p, uOff);
+    return k <= 0.0 ? 0.0 : cloudDens(vec3(p.x, q.y, p.y), hN, k, fine);
   }
-  // From s0 to s1 metres along d from ro; drop: how far the Earth has curved away there. Colour (times
-  // cover) and cover.
-  vec4 cloudMarch(vec3 ro, vec3 d, float s0, float s1, float drop, float lod) {
-    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    float L = s1 - s0, s = s0, trans = 1.0, fine = 0.0, cs = dot(d, uSun);
+  // The stretch of a line of sight inside the layer, with the ground curving away below it: a point s metres
+  // along is d.y s + (level distance)^2 / 2R above where it started. x: enters, y: leaves; y < x: never in it.
+  vec2 cloudSpan(float y0, vec3 d) {
+    vec2 span;
+    float k = dot(d.xz, d.xz) / ${(2 * FV.EARTH).toFixed(1)}, hi = cB + cT;
+    // First time down to height y, or up to it.
+    #define DOWN(Y, none) ((d.y < 0.0 && d.y * d.y > 4.0 * k * (y0 - (Y))) ? 2.0 * (y0 - (Y)) / (-d.y + sqrt(d.y * d.y - 4.0 * k * (y0 - (Y)))) : none)
+    #define UP(Y) (2.0 * ((Y) - y0) / max(1e-7, d.y + sqrt(d.y * d.y + 4.0 * k * ((Y) - y0))))
+    if (y0 > hi) { float a = DOWN(hi, -1.0); span = a < 0.0 ? vec2(0.0, -1.0) : vec2(a, DOWN(cB, a + 60000.0)); }
+    else if (y0 < cB) span = d.y < -0.03 ? vec2(0.0, -1.0) : vec2(UP(cB), UP(hi));
+    else span = vec2(0.0, min(UP(hi), DOWN(cB, 1e9)));
+    return span;
+  }
+  // March it. x: sunlight scattered to the eye, y: sky light, z: distance, each times the cover w.
+  vec4 cloudMarch(vec3 ro, vec3 d, float s0, float s1, float seed) {
+    float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy + seed * 5.588238, vec2(0.06711056, 0.00583715))));
+    float s = s0, clear = s0, trans = 1.0, fine = 0.0, cs = dot(d, uSun), k = dot(d.xz, d.xz) / ${(2 * FV.EARTH).toFixed(1)}, L = s1 - s0;
     float ph = mix(0.75 * 0.6975 / pow(1.3025 - 1.1 * cs, 1.5) + 0.35 * 0.9775 / pow(1.0225 + 0.3 * cs, 1.5), 1.0, 0.45);
-    vec3 col = vec3(0.0);
+    vec3 sum = vec3(0.0);
     vec2 wind = vec2(${C.wind.map(f1).join(", ")}) * uT;
-    for (int i = 0; i < 110; i++) {
+    for (int i = 0; i < 120; i++) {
       // Steps in proportion to the distance, longer through clear air; on meeting a cloud, back up and go on
-      // in short ones, so its surface is found closely.
-      float ds = min(clamp(s * 0.011, 30.0, 240.0), max(30.0, L / 26.0));
+      // in short ones.
+      float ds = min(clamp(s * 0.012, 26.0, 420.0), max(26.0, L / 24.0));
       if (i == 0) s += ds * jit;
       if (s > s1) break;
-      vec3 q = ro + d * s; q.y += drop;
-      vec4 c = cloudAt(q.xz, lod);
-      if (c.a < 0.01) { s += ds * 2.5; fine = 0.0; continue; }
-      float dens = cloudThick(q, wind, c, true);
-      if (dens <= 0.004) { s += ds; fine = max(0.0, fine - 1.0); continue; }
-      if (fine < 0.5) { fine = 6.0; s -= ds * 0.7; continue; }
+      vec3 q = ro + d * s; q.y += k * s * s;
+      // Empty here and for a long step around (a coarse level of the picture spreads each cloud that far)?
+      vec4 c = cloudAt(q.xz, log2(max(1.0, 5.0 * ds / ${f1(C.tile / 2048)})));
+      if (c.a < 0.004) { clear = s; s += ds * 2.2; fine = 0.0; continue; }
+      float dens = cloudThick(q, wind, s < 60000.0);
+      if (dens <= 0.004) { clear = s; s += ds; fine = max(0.0, fine - 1.0); continue; }
+      if (fine < 0.5) {
+        // Just gone in: halve back to where the surface is, or the steps show as ridges along it.
+        float a = clear, b = s;
+        for (int j = 0; j < 5; j++) { float m = 0.5 * (a + b); vec3 w = ro + d * m; w.y += k * m * m; if (cloudThick(w, wind, s < 60000.0) > 0.004) b = m; else a = m; }
+        fine = 6.0; s = b + ds * 0.3 * jit; continue;
+      }
       float st = ds * 0.4; s += st;
       // Light from the sun through the cloud above this point.
       float od = 0.0;
-      for (int k = 0; k < 3; k++) { float l = k == 0 ? 45.0 : k == 1 ? 150.0 : 420.0; od += cloudThick(q + uSun * l, wind, c, false) * (k == 0 ? 80.0 : k == 1 ? 170.0 : 360.0); }
+      for (int j = 0; j < 3; j++) { float l = j == 0 ? 45.0 : j == 1 ? 150.0 : 420.0; od += cloudThick(q + uSun * l, wind, false) * (j == 0 ? 80.0 : j == 1 ? 170.0 : 360.0); }
       od *= 0.022;
-      float h = clamp((q.y - cB) / cT, 0.0, 1.0), beam = exp(-od) + 0.32 * exp(-od * 0.22), a = 1.0 - exp(-dens * 0.022 * st);
-      col += trans * a * (uCloudSun * beam * ph * (0.55 + 0.45 * smoothstep(0.0, 0.35, dens + od)) + uCloudAmb * (0.42 + 0.58 * smoothstep(0.0, 0.7, h)));
+      float h = clamp((q.y - cB) / cT, 0.0, 1.0), beam = exp(-od) + 0.3 * exp(-od * 0.22), a = (1.0 - exp(-dens * 0.022 * st)) * (1.0 - smoothstep(cNEAR, cFAR, s));
+      sum += trans * a * vec3(beam * ph * (0.45 + 0.55 * smoothstep(0.0, 0.5, dens + od)), 0.34 + 0.2 * (1.0 - dens) + 0.5 * smoothstep(0.0, 0.7, h), s);
       trans *= 1.0 - a;
       if (trans < 0.02) break;
     }
-    return vec4(col, 1.0 - trans);
+    return vec4(sum, 1.0 - trans);
   }`;
 };
 
@@ -134,29 +156,53 @@ FV.VEIL_GLSL = `
   // Cover (x) and brightness (y) of layer k at p; sun: direction to the sun, level.
   // Each layer lives in ragged patches of every size (a many-octave mask over a couple of hundred
   // kilometres, so most of the sky has none of it), with its own grain inside them.
-  vec2 veil(int k, vec2 p, vec2 sun){
+  // w: how many metres of the layer one pixel covers. Where that is more than the grain, its average is drawn
+  // instead: finer than a pixel, it would only flicker.
+  vec2 veil(int k, vec2 p, vec2 sun, float w){
     if (k == 0) { // a field of small puffs, thinning to nothing at its edges
       float m = vFbm(p / 173000.0 + vec2(0.23, 0.71), 8), here = smoothstep(0.56, 0.82, m);
       if (here <= 0.0) return vec2(0.0);
       // (Two grains that never line up, and looser in some parts than others: one alone repeats in rows.)
       mat2 R = mat2(0.36, 0.93, -0.93, 0.36); vec2 q = p + sun * 170.0;
-      float u = texture2D(uNoise, p / 31000.0 + 0.8).r, w = smoothstep(0.35, 0.65, texture2D(uNoise, p.yx / 19000.0).r);
-      float n = mix(vFbm(p / 4300.0, 6), vFbm(R * p / 7100.0 + 0.2, 6), w), lit = n - mix(vFbm(q / 4300.0, 5), vFbm(R * q / 7100.0 + 0.2, 5), w);
+      float u = texture2D(uNoise, p / 31000.0 + 0.8).r, g = smoothstep(0.35, 0.65, texture2D(uNoise, p.yx / 19000.0).r);
+      float n = mix(vFbm(p / 4300.0, 5), vFbm(R * p / 7100.0 + 0.2, 5), g), lit = n - mix(vFbm(q / 4300.0, 4), vFbm(R * q / 7100.0 + 0.2, 4), g);
       n += 0.5 * (u - 0.5);
-      return vec2(smoothstep(0.86 - 0.36 * here, 1.2 - 0.3 * here, n) * (0.25 + 0.5 * here), clamp(0.88 + lit * 1.4, 0.6, 1.12));
+      return vec2(mix(pow(smoothstep(0.72 - 0.36 * here, 1.32 - 0.26 * here, n), 1.3), 0.2 * here, smoothstep(40.0, 420.0, w)) * (0.25 + 0.5 * here), clamp(0.88 + lit * 1.4, 0.6, 1.12));
     }
     if (k == 1) { // a thin grey-white sheet, uneven and see-through
       float m = vFbm(p.yx / 261000.0 + vec2(0.62, 0.17), 8), here = smoothstep(0.58, 0.95, m);
       if (here <= 0.0) return vec2(0.0);
-      return vec2(here * (0.12 + 0.5 * smoothstep(0.25, 0.95, vFbm(p / 15000.0 + 0.4, 7))), 0.86);
+      return vec2(here * (0.12 + 0.5 * mix(smoothstep(0.25, 0.95, vFbm(p / 15000.0 + 0.4, 7)), 0.36, smoothstep(700.0, 4000.0, w))), 0.86);
     }
     // Ice streaks in loose bundles, lying one way here and another way there.
     float m = vFbm(p / 337000.0 + vec2(0.05, 0.44), 7), here = smoothstep(0.5, 0.9, m);
     if (here <= 0.0) return vec2(0.0);
     float a = vFbm(mat2(0.94, -0.34, 0.34, 0.94) * p / vec2(52000.0, 11000.0), 8), b = vFbm(mat2(0.64, 0.77, -0.77, 0.64) * p / vec2(43000.0, 10000.0) + 0.3, 8);
     float n = mix(a, b, smoothstep(0.35, 0.65, texture2D(uNoise, p / 210000.0).r)) * (0.55 + 0.45 * vFbm(p / 8000.0, 5));
-    return vec2(smoothstep(0.3, 0.95, n) * 0.34 * here, 0.95);
+    return vec2(mix(smoothstep(0.3, 0.95, n), 0.2, smoothstep(700.0, 4000.0, w)) * 0.34 * here, 0.95);
   }`;
+
+// How far inside a cloud's outline a point is (0 outside, 1 well in), q being its place with the wind's drift
+// taken off. Near the range this is the field itself. Further out the field is bent by broad swirls, mixed with
+// a turned copy of itself and thinned by region, so its 36 km repeat doesn't show from high up. The dome
+// picture, the live march and the shadows on the ground all ask this, so they always agree.
+// N: the noise's sampler; needs fvCloudField. e0, e1: the field's values at the outline and well inside.
+FV.CLOUD_INSIDE = (N, lod0, e0, e1) => {
+  const t = (uv) => (lod0 ? `textureLod(${N}, ${uv}, 0.0).r` : `texture2D(${N}, ${uv}).r`), tile = FV.CLOUD.tile.toFixed(1);
+  return `float cIn(vec2 q) { return smoothstep(${e0.toFixed(3)}, ${e1.toFixed(3)}, fvCloudField(q)); }
+  float cloudIn(vec2 q, vec2 off) {
+    float away = smoothstep(9000.0, 26000.0, length(q)), res = 0.0;
+    if (away <= 0.0) res = cIn(q + off);
+    else {
+    vec2 b = q + away * 15000.0 * (vec2(${t("q / 137000.0")}, ${t("(q.yx + 31000.0) / 137000.0")}) - 0.5);
+    float big = ${t("(q + 5000.0) / 310000.0")} * 0.6 + ${t("q / 97000.0")} * 0.4 + 0.22 * (${t("q / 21000.0")} - 0.5), thin = away * (1.0 - smoothstep(0.42, 0.66, big));
+    if (thin < 1.0) {
+    float k = mix(cIn(b + off), cIn(mat2(0.485, 0.364, -0.364, 0.485) * b * 1.9 + 0.37 * ${tile} + off), away * smoothstep(0.42, 0.58, ${t("q / 83000.0")}));
+    res = clamp(k * (1.0 + 0.15 * away) - thin, 0.0, 1.0); }
+    }
+    return res;
+  }`;
+};
 
 FV.Clouds = class {
   constructor(renderer, noiseTex) {
@@ -170,7 +216,7 @@ FV.Clouds = class {
     this.sc.add(this.quad);
     const target = (n, type = THREE.UnsignedByteType) => {
       const t = new THREE.WebGLRenderTarget(n, n, { depthBuffer: false, type, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
-      t.texture.anisotropy = 4;
+      t.texture.anisotropy = 8;
       return t;
     };
     const max = renderer.capabilities.maxTextureSize;
@@ -242,11 +288,12 @@ FV.Clouds = class {
         uniform sampler3D uVol; uniform sampler2D uNoise; uniform vec3 uSun; uniform vec2 uOff, uAt; uniform float uTop; varying vec2 vUv;
         const float B = ${C.base.toFixed(1)}, T = ${C.thick.toFixed(1)};
         ${FV.CLOUD_FIELD("uNoise", true)}
+        ${FV.CLOUD_INSIDE("uNoise", true, C.cover, C.cover + C.ramp)}
         ${FV.CLOUD_DENSITY}
         float density(vec3 p, bool fine) {
           float hN = (p.y - B) / T;
           if (hN < 0.0 || hN > 1.0) return 0.0;
-          float c = smoothstep(${C.cover.toFixed(3)}, ${(C.cover + C.ramp).toFixed(3)}, fvCloudField(p.xz + uOff));
+          float c = uTop > 0.5 ? cIn(p.xz + uOff) : cloudIn(p.xz, uOff); // (the top picture is the plain tile)
           return c <= 0.0 ? 0.0 : cloudDens(p, hN, c, fine);
         }
         float hg(float c, float g) { return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
@@ -276,7 +323,7 @@ FV.Clouds = class {
             float a = 1.0 - exp(-s * 0.022 * dt);
             sun += trans * a * beam * ph * (0.55 + 0.45 * smoothstep(0.0, 0.35, s + od));
             high += trans * a * hN;
-            amb += trans * a * (0.42 + 0.58 * smoothstep(0.0, 0.7, hN));
+            amb += trans * a * (0.34 + 0.2 * (1.0 - s) + 0.5 * smoothstep(0.0, 0.7, hN));
             trans *= 1.0 - a;
             if (trans < 0.01) break;
           }
@@ -328,57 +375,105 @@ FV.Clouds = class {
   }
 };
 
-// The cumulus against the ground, for cameras above their base: a sheet that curves with the Earth, kept
-// at CLOUD.mid metres or just under the camera, whose pixels march through the layer. What misses every
-// cloud shows the ground, darkened where a cloud is in the sun's way. (Against the sky, the sky shader
-// marches them itself.)
-FV.cloudDeck = function (clouds, uniforms) {
-  const C = FV.CLOUD, NR = 60, NA = 96, pos = [], idx = [], f1 = (v) => v.toFixed(1);
-  for (let i = 0; i <= NR; i++) { const r = 400000 * Math.pow(i / NR, 2.5); for (let j = 0; j < NA; j++) { const a = (j / NA) * Math.PI * 2; pos.push(Math.cos(a) * r, -(r * r) / (2 * FV.EARTH), Math.sin(a) * r); } }
-  for (let i = 0; i < NR; i++) for (let j = 0; j < NA; j++) { const a = i * NA + j, b = i * NA + ((j + 1) % NA), c = a + NA, d = b + NA; idx.push(a, b, c, b, d, c); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  const m = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    uniforms: { ...uniforms, uTopTex: { value: clouds.top.texture }, uVol: { value: null }, uOff: { value: clouds.offset }, uFade: { value: 0 }, uHaze: { value: new THREE.Color() }, uFog: { value: 5e-5 }, uPx: { value: 0.0007 } },
-    vertexShader: `#include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w;
-        #include <logdepthbuf_vertex>
-      }`,
-    fragmentShader: `#include <common>
-      #include <logdepthbuf_pars_fragment>
-      precision highp sampler3D;
-      uniform sampler3D uVol; uniform sampler2D uTopTex, uNoise; uniform vec3 uCloudSun, uCloudAmb, uHaze, uSun; uniform vec2 uOff; uniform float uT, uFade, uFog, uPx; varying vec3 vW;
-      ${FV.HAZE_GLSL}
-      ${FV.CLOUD_MARCH()}
-      void main(){
-        #include <logdepthbuf_fragment>
-        vec3 ro = cameraPosition, v = vW - ro; float dist = length(v); vec3 d = v / dist;
-        if (d.y > -0.0005) discard;
-        float drop = dot(vW.xz, vW.xz) / ${(2 * FV.EARTH).toFixed(1)}, hc = ro.y + drop; // camera height over the plane touching the layer there
-        float s0 = max(0.0, (cB + cT - hc) / d.y), s1 = min((cB - hc) / d.y, s0 + 40000.0), al = 0.0; vec3 col = vec3(0.0);
-        float lod = log2(max(1.0, max(s0, 400.0) * uPx / min(1.0, -d.y * 2.0 + 0.1) / ${f1(C.tile / 2048)}));
-        if (s1 > s0) { vec4 m = cloudMarch(ro, d, s0, s1, drop, lod); col = m.rgb; al = m.a; }
-        dist = max(s0, 1.0); v = d * dist;
-        // Shadow on the ground below.
-        vec2 gp = ro.xz - d.xz * hc / d.y, toSun = uSun.xz / max(uSun.y, 0.15);
-        float shade = 0.5 * smoothstep(0.15, 0.7, cloudAt(gp + toSun * (cB + 250.0), lod + 1.0).a);
-        float f = uFog * fvHazePath(cameraPosition.y, v.y, dist), hz = 1.0 - (1.0 - 0.85 * (1.0 - exp(-dist / 650000.0))) * exp(-f * f);
-        if (al > 0.001) col = mix(col / al, uHaze, hz);
-        shade *= 1.0 - hz;
-        float a = al + (1.0 - al) * shade, edge = (1.0 - smoothstep(250000.0, 390000.0, length(vW.xz))) * uFade;
-        if (a * edge < 0.004) discard;
-        gl_FragColor = vec4(col * al / a, a * edge);
-        #include <colorspace_fragment>
-      }`,
-  });
-  const mesh = new THREE.Mesh(g, m);
-  mesh.position.y = C.mid;
-  mesh.frustumCulled = false; mesh.renderOrder = 3; mesh.visible = false;
-  mesh.userData.noShadow = true;
-  return mesh;
+// The far cumulus: one look-up in the top picture where the line of sight meets the middle of the layer, with the
+// graphics card's own filtering over the stretch of it a pixel covers. Same layout as cloudAt.
+FV.CLOUD_FAR = () => {
+  const C = FV.CLOUD, f1 = (v) => v.toFixed(1);
+  return `
+  float cF(vec2 p, float s) { return textureLod(uNoise, p / s, 0.0).r; }
+  // x: sunlight, y: sky light, z: distance, each times the cover w (as cloudMarch).
+  vec4 cloudFar(vec3 ro, vec3 d) {
+    float k = dot(d.xz, d.xz) / ${(2 * FV.EARTH).toFixed(1)}, gap = ro.y - ${f1(C.base + 0.35 * C.thick)}, disc = d.y * d.y - 4.0 * k * gap;
+    float s = gap > 0.0 ? (d.y < 0.0 && disc > 0.0 ? 2.0 * gap / (-d.y + sqrt(disc)) : 1e7) : -2.0 * gap / max(1e-6, d.y + sqrt(max(0.0, disc)));
+    vec2 q = ro.xz + d.xz * s - vec2(${C.wind.map(f1).join(", ")}) * uT;
+    float away = smoothstep(9000.0, 26000.0, length(q));
+    vec2 b = q + away * 15000.0 * (vec2(cF(q, 137000.0), cF(q.yx + 31000.0, 137000.0)) - 0.5), dx = dFdx(b) / ${f1(C.tile)}, dy = dFdy(b) / ${f1(C.tile)};
+    float show = smoothstep(13000.0, 24000.0, s) * (1.0 - smoothstep(150000.0, 300000.0, s));
+    if (show <= 0.0) return vec4(0.0);
+    mat2 R = mat2(0.485, 0.364, -0.364, 0.485) * 1.9;
+    vec4 c = textureGrad(uTopTex, b / ${f1(C.tile)}, dx, dy), c2 = textureGrad(uTopTex, R * b / ${f1(C.tile)} + 0.37, R * dx, R * dy);
+    c = mix(c, c2, away * smoothstep(0.42, 0.58, cF(q, 83000.0)));
+    float big = cF(q + 5000.0, 310000.0) * 0.6 + cF(q, 97000.0) * 0.4 + 0.22 * (cF(q, 21000.0) - 0.5);
+    // (Thinned as a whole further off: taking the edges away from a filtered picture leaves only outlines.)
+    float thin = away * (1.0 - smoothstep(0.42, 0.66, big)), a = mix(clamp(c.a * (1.0 + 0.15 * away) - thin, 0.0, 1.0), c.a * (1.0 - smoothstep(0.3, 0.95, thin)), smoothstep(22000.0, 45000.0, s));
+    // Seen from low down, clouds hide more of what is behind them than their outline on the map.
+    float slope = max(0.03, abs(d.y + 2.0 * k * s));
+    a = (1.0 - pow(1.0 - a * 0.97, 1.0 + 0.12 / slope)) * show;
+    return vec4(c.r * 2.0 * (gap > 0.0 ? 0.85 : 0.5), c.g * 0.85, s, 1.0) * a;
+  }`;
+};
+
+// The cumulus as the camera sees them, for cameras off the ground. Once a frame the whole view is marched into
+// a small picture (half the resolution or less), which is then laid over the scene in one go, sky and ground
+// alike, at the clouds' own distance, so hills and the rocket stand in front of them. Clouds are soft, so the
+// picture is also smoothed as it is laid down, which takes out the grain of the march.
+FV.CloudView = class {
+  constructor(clouds, uniforms) {
+    this.clouds = clouds;
+    this.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    const ray = { uInv: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() } };
+    const vs = "uniform mat4 uInv; varying vec3 vRay; varying vec2 vUv; void main(){ vUv = uv; vec4 p = uInv * vec4(position.xy, 0.5, 1.0); vRay = p.xyz / p.w; gl_Position = vec4(position.xy, 0.0, 1.0); }";
+    this.march = new THREE.ShaderMaterial({
+      depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+      uniforms: { ...uniforms, ...ray, uTopTex: { value: clouds.top.texture }, uVol: { value: null }, uOff: { value: clouds.offset }, uPx: { value: 0.001 }, uSeed: { value: 0 } },
+      vertexShader: vs,
+      fragmentShader: `precision highp sampler3D; uniform sampler3D uVol; uniform sampler2D uTopTex, uNoise; uniform vec3 uSun, uCam; uniform vec2 uOff; uniform float uT, uPx, uSeed; varying vec3 vRay; varying vec2 vUv;
+        ${FV.CLOUD_MARCH()}
+        void main(){
+          vec3 d = normalize(vRay); vec2 s = cloudSpan(uCam.y, d);
+          s.y = min(s.y, cFAR);
+          gl_FragColor = s.y <= s.x ? vec4(0.0) : cloudMarch(uCam, d, s.x, s.y, uSeed);
+        }`,
+    });
+    this.lay = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, depthTest: true,
+      uniforms: { ...uniforms, ...ray, uTopTex: { value: clouds.top.texture }, uVol: { value: null }, uOff: { value: clouds.offset }, uTex: { value: this.rt.texture }, uStep: { value: new THREE.Vector2() }, uK: { value: 0 }, uFC: { value: 1 }, uFwd: { value: new THREE.Vector3() }, uHaze: { value: new THREE.Color() }, uFog: { value: 5e-5 } },
+      vertexShader: vs,
+      fragmentShader: `uniform sampler2D uTex, uTopTex, uNoise; uniform vec2 uStep; uniform vec3 uCam, uFwd, uCloudSun, uCloudAmb, uHaze, uSun; uniform float uK, uFC, uFog, uT; varying vec3 vRay; varying vec2 vUv;
+        ${FV.CLOUD_FAR()}
+        ${FV.HAZE_GLSL}
+        void main(){
+          vec4 c = texture2D(uTex, vUv) * 0.2;
+          for (int i = 0; i < 4; i++) { float a = float(i) * 1.5708 + 0.46; c += 0.13 * texture2D(uTex, vUv + uStep * 1.1 * vec2(cos(a), sin(a))); }
+          for (int i = 0; i < 4; i++) { float a = float(i) * 1.5708 + 1.25; c += 0.07 * texture2D(uTex, vUv + uStep * 2.2 * vec2(cos(a), sin(a))); }
+          vec3 d = normalize(vRay);
+          vec4 far4 = cloudFar(uCam, d);
+          c += (1.0 - min(1.0, c.a)) * far4;
+          if (c.a < 0.004) discard;
+          float dist = c.z / c.a, y = d.y * dist;
+          float f = uFog * fvHazePath(uCam.y, y, dist), reach = mix(60000.0, 650000.0, smoothstep(2000.0, 12000.0, uCam.y));
+          vec3 col = mix(uCloudSun * c.x / c.a + uCloudAmb * c.y / c.a, uHaze, 1.0 - exp(-f * f - 0.85 * dist / reach));
+          gl_FragColor = vec4(col, min(1.0, c.a) * uK);
+          gl_FragDepth = log2(1.0 + max(1.0, dist * dot(d, uFwd))) * uFC * 0.5; // (as the rest of the scene: logarithmic)
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.lay);
+    this.mesh.frustumCulled = false; this.mesh.renderOrder = 3; this.mesh.visible = false; this.mesh.userData.noShadow = true;
+    this.size = new THREE.Vector2();
+  }
+  // k: how much of them shows (they take over from the dome picture as the camera climbs).
+  draw(camera, k, div, seed, haze, fog) {
+    this.mesh.visible = k > 0 && !!this.clouds.ready;
+    if (!this.mesh.visible) return;
+    const r = this.clouds.r, U = this.march.uniforms, V = this.lay.uniforms;
+    r.getDrawingBufferSize(this.size);
+    const w = Math.max(2, Math.round(this.size.x / div)), h = Math.max(2, Math.round(this.size.y / div));
+    if (this.rt.width !== w || this.rt.height !== h) this.rt.setSize(w, h);
+    camera.updateMatrixWorld();
+    // Rays as directions from the camera (its position taken out, so nothing is lost to rounding 60 km up).
+    const m = U.uInv.value.copy(camera.matrixWorld).setPosition(0, 0, 0).multiply(camera.projectionMatrixInverse);
+    void m;
+    U.uCam.value.copy(camera.position);
+    U.uVol.value = this.clouds.vol.texture;
+    U.uPx.value = (camera.fov * Math.PI) / 180 / h;
+    U.uSeed.value = seed % 64;
+    V.uStep.value.set(1 / w, 1 / h);
+    V.uK.value = k; V.uFC.value = 2 / (Math.log(camera.far + 1) / Math.LN2);
+    camera.getWorldDirection(V.uFwd.value);
+    V.uHaze.value.copy(haze); V.uFog.value = fog;
+    this.clouds.pass(this.march, this.rt);
+  }
 };
 
 // The thin layers when the camera is above them.
@@ -400,12 +495,12 @@ FV.cloudVeils = function (uniforms) {
         }`,
       fragmentShader: `#include <common>
         #include <logdepthbuf_pars_fragment>
-        uniform sampler2D uNoise; uniform vec3 uCloudSun, uCloudAmb, uHaze, uSun; uniform float uT, uFade, uFog; varying vec3 vW;
+        uniform sampler2D uNoise; uniform vec3 uCloudSun, uCloudAmb, uHaze, uSun; uniform float uT, uFade, uFog, uPx; varying vec3 vW;
         ${FV.HAZE_GLSL}
         ${FV.VEIL_GLSL}
         void main(){
           #include <logdepthbuf_fragment>
-          vec2 c = veil(${k}, vW.xz - vec2(${C.wind.map((v) => v.toFixed(1)).join(", ")}) * uT * ${(1 + k * 0.5).toFixed(1)}, normalize(uSun.xz));
+          vec2 c = veil(${k}, vW.xz - vec2(${C.wind.map((v) => v.toFixed(1)).join(", ")}) * uT * ${(1 + k * 0.5).toFixed(1)}, normalize(uSun.xz), distance(vW, cameraPosition) * uPx / max(0.004, abs(vW.y - cameraPosition.y) / distance(vW, cameraPosition)));
           vec3 v = vW - cameraPosition; float dist = length(v), f = uFog * fvHazePath(cameraPosition.y, v.y, dist);
           // Edge-on, a sheet is only a line: let it go.
           float a = c.x * (1.0 - smoothstep(280000.0, 440000.0, length(vW.xz))) * smoothstep(0.004, 0.05, abs(v.y) / dist + length(vW.xz) / ${(2 * FV.EARTH).toFixed(1)}) * uFade;

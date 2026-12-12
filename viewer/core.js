@@ -540,8 +540,8 @@ FV.reelSegs = function (F) {
     [-0.35, 1.6, "ground", 0.4],
     [1.6, burn + 1, "chase", null, 3.5],
     [burn + 1, stage - 0.6, "onboard", null, 3],
-    [stage - 0.6, stage + 1.4, "chase", 0.35],
-    [stage + 1.4, b2[1] + 1, "onboard", 0.8],
+    [stage - 0.6, b2[0] + 0.35, "chase", 0.35],
+    [b2[0] + 0.35, b2[1] + 1, "onboard", 0.8],
     [b2[1] + 1, apo - 20, "chase", null, 4],
     [apo - 20, apo - 6, "onboard", null, 4],
     [apo - 6, sep - 0.4, "chase", null, 3],
@@ -584,7 +584,7 @@ FV.liveSegs = function (F) {
   if (F._live) return F._live;
   const { b2, stage, burn, apo, sep, open, land, main, high, far } = FV.shotTimes(F);
   const raw = high && b2 ? [
-    [-Infinity, -1.5, "chase"], [-1.5, 2, "ground"], [2, burn + 1.5, "chase"], [burn + 1.5, stage - 2, "onboard"], [stage - 2, stage + 1.5, "chase"], [stage + 1.5, b2[1] + 1.5, "onboard"],
+    [-Infinity, -1.5, "chase"], [-1.5, 2, "ground"], [2, burn + 1.5, "chase"], [burn + 1.5, stage - 2, "onboard"], [stage - 2, b2[0] + 0.8, "chase"], [b2[0] + 0.8, b2[1] + 1.5, "onboard"],
     [b2[1] + 1.5, b2[1] + 18, "chase"], [b2[1] + 18, apo - 10, "onboard"], [apo - 10, open + 5, "chase"], [open + 5, open + 20, "onboard"],
   ] : high ? [
     [-Infinity, -1.5, "chase"], [-1.5, 3, "ground"], [3, burn * 0.6, "onboard"], [burn * 0.6, burn + 8, "chase"],
@@ -614,7 +614,7 @@ FV.autoFactor = function (F, x) {
   const zones = [
     [e.launch - 0.6, (e.burnout ?? 1.5) + 0.6, 0.1],
     [e.sep != null ? e.sep - 0.4 : NaN, e.shock + 0.9, 0.15],
-    [F.burn2 ? F.burn2[0] - 0.5 : NaN, F.burn2 ? F.burn2[1] + 0.4 : NaN, 0.3],
+    [F.burn2 ? Math.min(e.stage ?? Infinity, F.burn2[0]) - 0.4 : NaN, F.burn2 ? F.burn2[1] + 0.4 : NaN, 0.3],
     [e.main != null ? e.main - 0.5 : NaN, e.main + 2, 0.3],
     [e.apogee - 1.2, e.apogee + 0.8, 0.4],
     [e.landing != null ? e.landing - 0.6 : NaN, e.landing + 1.5, 0.4],

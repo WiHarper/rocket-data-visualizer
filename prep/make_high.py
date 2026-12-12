@@ -6,7 +6,7 @@
 Not real data: it checks that the viewer copes with staged, fast, very high flights. Round numbers, not
 any real rocket's.
 - Point mass in an exponential atmosphere with a Mach-dependent drag coefficient. The booster burns for
-  4.6 s, the stack coasts for 10 s, the booster is dropped and the upper stage lights. Its thrust and burn
+  4.6 s, the stack coasts, the booster is dropped 1.5 s before the upper stage lights at 14.6 s. Its thrust and burn
   time are searched for a peak of 566 m/s2 and the apogee.
 - The nose follows the flight path in thick air and cones slowly where there is too little air to steer the
   fins (above about 35 km).
@@ -22,6 +22,7 @@ TARGET = 200000 * 0.3048
 PEAK = 566.0                                       # m/s2, reached late in the second burn
 M0, PROP1, BURN1, ISP1 = 30.0, 10.0, 4.6, 215.0    # the whole stack, and the booster's propellant
 COAST, DROP, M_DRY, ISP2 = 10.0, 9.2, 6.4, 225.0   # coast before staging, the spent booster, the upper stage empty
+GAP = 1.5                                          # from separation to ignition
 AREA1, AREA2 = np.pi * 0.05 ** 2, np.pi * 0.038 ** 2
 DT = 0.01
 rng = np.random.default_rng(200)
@@ -60,16 +61,18 @@ def fly(burn2, thrust2, keep=False):
             m -= PROP1 / BURN1 * DT
             if t >= BURN1:
                 phase = "COAST"
-        elif phase == "COAST" and t < t2 + 1 and t >= t2:
-            phase, m = "STAGE 2 BURN", M_DRY + mdot2 * burn2
+        elif phase == "COAST" and t >= t2 - GAP:
+            phase, m = "STAGING", M_DRY + mdot2 * burn2
+        elif phase == "STAGING" and t >= t2:
+            phase = "STAGE 2 BURN"
         if phase == "STAGE 2 BURN":
             u = t - t2
             f += thrust2 * min(1, u / 0.1) * min(1, max(0.1, (burn2 - u) / 0.3)) * n
             m = max(M_DRY, m - mdot2 * DT)
             if u >= burn2:
                 phase = "COAST 2"
-        if phase in ("BOOST", "COAST", "STAGE 2 BURN", "COAST 2"):
-            f -= 0.5 * rho(h) * s * s * cd(s / sound(h)) * (AREA1 if t < t2 else AREA2) * n
+        if phase in ("BOOST", "COAST", "STAGING", "STAGE 2 BURN", "COAST 2"):
+            f -= 0.5 * rho(h) * s * s * cd(s / sound(h)) * (AREA1 if t < t2 - GAP else AREA2) * n
             if v[2] < 0 and t > 5:
                 if not keep:
                     return h, peak

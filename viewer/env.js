@@ -454,15 +454,13 @@ FV.Env = class {
       uniforms: {
         uSky: { value: null }, uRot: { value: 0 }, uGain: { value: 1 }, uSun: { value: this.sunDir },
         uSunRad: { value: new THREE.Vector3() }, uGround: { value: new THREE.Vector3() }, uDisc: { value: 1 },
-        uNoise: { value: this.noiseTex }, uDome: { value: this.clouds.dome.texture }, uFar: { value: this.clouds.dome.texture }, uFarAt: { value: new THREE.Vector2() }, uFarK: { value: 0 }, uT: { value: 0 },
-        uTopTex: { value: this.clouds.top.texture }, uVol: { value: null }, uOff: { value: this.clouds.offset }, uMarch: { value: 0 }, uPx: { value: 0.0007 },
+        uNoise: { value: this.noiseTex }, uDome: { value: this.clouds.dome.texture }, uFar: { value: this.clouds.dome.texture }, uFarAt: { value: new THREE.Vector2() }, uFarK: { value: 0 }, uHaze: { value: new THREE.Color() }, uPx: { value: 0.001 }, uT: { value: 0 }, uMarch: { value: 0 },
         uCloudSun: { value: new THREE.Vector3() }, uCloudAmb: { value: new THREE.Vector3() },
       },
       vertexShader: `varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }`,
-      fragmentShader: `precision highp sampler3D; uniform sampler3D uVol; uniform sampler2D uSky, uNoise, uDome, uFar, uTopTex; uniform vec2 uFarAt, uOff; uniform float uMarch, uPx, uFarK, uRot, uGain, uDisc, uT; uniform vec3 uSun, uSunRad, uGround, uCloudSun, uCloudAmb;
+      fragmentShader: `uniform sampler2D uSky, uNoise, uDome, uFar; uniform vec2 uFarAt; uniform float uMarch, uPx, uFarK, uRot, uGain, uDisc, uT; uniform vec3 uSun, uSunRad, uGround, uCloudSun, uCloudAmb, uHaze;
         varying vec3 vD;
         const vec2 WIND = vec2(${C.wind.map((v) => v.toFixed(1)).join(", ")});
-        ${FV.CLOUD_MARCH()}
         vec3 skyAt(vec3 d){
           float c = cos(uRot), s = sin(uRot);
           vec3 q = vec3(d.x * c + d.z * s, d.y, -d.x * s + d.z * c);
@@ -488,49 +486,37 @@ FV.Env = class {
           col = mix(haze, col, exp(-dist / 42000.0));
           return vec4(col, a * smoothstep(0.02, 0.06, d.y) * (1.0 - uMarch));
         }
-        // The same clouds marched live, once the camera is off the ground: from below, and from among them.
-        vec4 marched(vec3 d, vec3 haze){
-          float y = cameraPosition.y, s1 = (cB + cT - y) / d.y;
-          if (s1 <= 0.0) return vec4(0.0);
-          float s0 = max(0.0, (cB - y) / d.y);
-          if (s0 > 70000.0) return vec4(0.0);
-          // Among the clouds, only those within about 20 km: further ones are below eye level (the Earth curves).
-          float in_ = smoothstep(cB - 300.0, cB, y);
-          vec4 m = cloudMarch(cameraPosition, d, s0, min(s1, s0 + mix(30000.0, 20000.0, in_)), 0.0, log2(max(1.0, max(s0, 400.0) * uPx / ${(C.tile / 2048).toFixed(1)})));
-          if (m.a < 0.003) return vec4(0.0);
-          return vec4(mix(haze, m.rgb / m.a, exp(-s0 / 42000.0)), m.a * (1.0 - smoothstep(45000.0, 70000.0, s0)) * uMarch);
-        }
         // A thin layer overhead (see FV.VEILS), until the camera is level with it.
         vec4 over(int k, float y, float drift, vec3 d, vec3 haze){
           float H = y - cameraPosition.y;
           if (H < 10.0) return vec4(0.0);
           float dist = H / d.y;
           if (dist > 250000.0) return vec4(0.0);
-          vec2 c = veil(k, cameraPosition.xz + d.xz * dist - WIND * drift * uT, normalize(uSun.xz));
+          vec2 c = veil(k, cameraPosition.xz + d.xz * dist - WIND * drift * uT, normalize(uSun.xz), dist * uPx / d.y);
           vec3 col = mix(haze, (uCloudSun + uCloudAmb) * c.y, exp(-dist / 90000.0));
           return vec4(col, c.x * smoothstep(0.004, 0.06, d.y) * (1.0 - smoothstep(90000.0, 250000.0, dist)) * smoothstep(10.0, 120.0, H));
         }
         void main(){
           vec3 d = normalize(vD);
           float h = max(0.0, cameraPosition.y), see = sqrt(2.0 * ${FV.EARTH.toFixed(1)} * h); // distance to the horizon
-          float el = asin(clamp(d.y, -1.0, 1.0)) + see / ${FV.EARTH.toFixed(1)} * smoothstep(600.0, 3000.0, h);
+          float el = asin(clamp(d.y, -1.0, 1.0)) + see / ${FV.EARTH.toFixed(1)};
           vec3 a = vec3(normalize(d.xz + 1e-6) * cos(el), sin(el)).xzy;
           vec3 c = skyAt(a);
           float thin = exp(-pow(h / 14000.0, 1.3)), band = exp(-max(el, 0.0) / max(0.016, 15000.0 / max(15000.0, see)));
           // Thin air scatters blue: without this the tan haze of low altitude stays on as a grey-brown band.
           c = mix(c, dot(c, vec3(0.3, 0.59, 0.11)) * vec3(0.5, 0.82, 1.4), 0.85 * (1.0 - thin));
           c *= mix(vec3(thin), mix(vec3(1.0), vec3(1.0, 1.1, 1.2), 1.0 - thin), max(thin, band));
+          // The haze over the far ground goes on a little way up the sky, so the horizon has no hard edge.
+          c = mix(c, uHaze, exp(-max(el, 0.0) / mix(0.03, 0.008, smoothstep(2000.0, 20000.0, h))) * smoothstep(60.0, 900.0, h) * 0.9);
           float s = dot(d, uSun);
           c += uSunRad * smoothstep(0.999985, 0.999993, s) * uDisc;          // disc, ~0.3 deg
           c += uSunRad * 0.0006 * pow(max(s, 0.0), 2000.0) * uDisc;            // tight glow
-          // (Down to just under level, where the sheet under the camera takes over: FV.cloudDeck.)
           if (d.y > -0.008) {
             d.y = max(d.y, 0.003);
             vec3 haze = skyAt(normalize(vec3(d.x, 0.05, d.z)));
             vec4 o;
             ${[2, 1, 0].map((k) => `o = over(${k}, ${FV.VEILS[k].toFixed(1)}, ${(1 + k * 0.5).toFixed(1)}, d, haze); c = mix(c, o.rgb, o.a);`).join("\n            ")}
             if (uMarch < 1.0 && d.y > 0.012) { vec4 cu = cumulus(d, haze); c = mix(c, cu.rgb, cu.a); }
-            if (uMarch > 0.0) { vec4 cm = marched(d, haze); c = mix(c, cm.rgb, cm.a); }
           }
           if (el < 0.0) c = mix(c, uGround, smoothstep(0.0, -0.04, el));
           gl_FragColor = vec4(c, 1.0);
@@ -544,16 +530,15 @@ FV.Env = class {
     this.sky.material.depthTest = true;
     this.sky.frustumCulled = false;
     this.group.add(this.sky);
-    this.deck = FV.cloudDeck(this.clouds, { uNoise: m.uniforms.uNoise, uT: m.uniforms.uT, uCloudSun: m.uniforms.uCloudSun, uCloudAmb: m.uniforms.uCloudAmb, uSun: m.uniforms.uSun });
-    this.group.add(this.deck);
-    this.veils = FV.cloudVeils({ uNoise: m.uniforms.uNoise, uT: m.uniforms.uT, uCloudSun: m.uniforms.uCloudSun, uCloudAmb: m.uniforms.uCloudAmb, uSun: m.uniforms.uSun });
+    this.cview = new FV.CloudView(this.clouds, { uNoise: m.uniforms.uNoise, uT: m.uniforms.uT, uCloudSun: m.uniforms.uCloudSun, uCloudAmb: m.uniforms.uCloudAmb, uSun: m.uniforms.uSun });
+    this.group.add(this.cview.mesh);
+    this.veils = FV.cloudVeils({ uPx: m.uniforms.uPx, uNoise: m.uniforms.uNoise, uT: m.uniforms.uT, uCloudSun: m.uniforms.uCloudSun, uCloudAmb: m.uniforms.uCloudAmb, uSun: m.uniforms.uSun });
     this.group.add(this.veils);
   }
 
   // The ground past the 25 km of modelled terrain, for flights that climb high enough to see it: a disc
   // that falls away with the Earth's curve out to 1,200 km, in the same material (which paints broad
   // ranges and valleys of its own out there), so nothing marks where one ends and the other begins.
-  // Only shown once the camera is above 1 km.
   buildEarth() {
     const NR = 110, NA = 180, pos = [], nor = [], idx = [];
     for (let i = 0; i <= NR; i++) {
@@ -566,7 +551,7 @@ FV.Env = class {
     g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
     g.setIndex(idx);
     this.earth = new THREE.Mesh(g, this.groundMat);
-    this.earth.frustumCulled = false; this.earth.visible = false;
+    this.earth.frustumCulled = false;
     this.group.add(this.earth);
   }
 
@@ -2588,24 +2573,16 @@ FV.Env = class {
     this.sky.position.copy(camera.position);
     const FK = this.sky.material.uniforms.uFarK;
     FK.value = this.clouds.farAt && this.sky.material.uniforms.uFar.value === this.clouds.far.texture ? Math.min(1, Math.max(0, (t - this.farFrom) / 6)) : 0;
-    const h = camera.position.y, up = h > 1000, D = this.deck.material.uniforms;
-    this.earth.visible = up;
-    // Cumulus: the dome picture near the ground, marched live from 400 to 700 m up, with the sheet for what
-    // is seen against the ground once the camera is over their base.
-    const ready = !!this.clouds.ready, U = this.sky.material.uniforms;
-    U.uMarch.value = ready && h < FV.CLOUD.base + FV.CLOUD.thick ? Math.min(1, Math.max(0, (h - 400) / 300)) : h >= 700 ? 1 : 0;
-    this.deck.visible = ready && h > FV.CLOUD.base;
-    this.deck.position.y = Math.min(FV.CLOUD.mid, h - 40);
-    if (ready) D.uVol.value = U.uVol.value = this.clouds.vol.texture;
-    U.uPx.value = (camera.fov * Math.PI) / 180 / 1000;
-    this.veils.children.forEach((v, k) => { v.visible = h > FV.VEILS[k] + 10; v.material.uniforms.uFade.value = Math.min(1, Math.max(0, (h - FV.VEILS[k] - 10) / 110)); });
-    if (up) {
-      this.veils.userData.haze.value.copy(this.hazeAt(h)); this.veils.userData.fog.value = this.fogDensity || 5e-5;
-      D.uFade.value = 1;
-      D.uHaze.value.copy(this.hazeAt(h)); D.uFog.value = this.fogDensity || 5e-5;
-      D.uPx.value = (camera.fov * Math.PI) / 180 / 1000;
-    }
     this.sky.material.uniforms.uT.value = t;
+    const h = camera.position.y, up = h > 1000, haze = this.hazeAt(h), fog = this.fogDensity || 5e-5;
+    this.veils.children.forEach((v, k) => { v.visible = h > FV.VEILS[k] + 10; v.material.uniforms.uFade.value = Math.min(1, Math.max(0, (h - FV.VEILS[k] - 10) / 110)); });
+    if (up) { this.veils.userData.haze.value.copy(haze); this.veils.userData.fog.value = fog; }
+    // Cumulus: the dome picture near the ground, marched live from 400 to 700 m up.
+    const k = this.clouds.ready ? Math.min(1, Math.max(0, (h - 400) / 300)) : 0;
+    this.sky.material.uniforms.uMarch.value = k;
+    this.sky.material.uniforms.uPx.value = (camera.fov * Math.PI) / 180 / Math.max(100, this.clouds.r.getDrawingBufferSize(new THREE.Vector2()).y);
+    this.sky.material.uniforms.uHaze.value.copy(haze);
+    this.cview.draw(camera, k, this.cloudDiv || 2, this.cloudSeed || 0, haze, fog);
     this.swayT.value = t;
     if (this.sock) {
       this.sock.rotation.y = Math.atan2(-this.wind.z, this.wind.x) + 0.12 * Math.sin(t * 1.7) + 0.05 * Math.sin(t * 4.3);
