@@ -54,7 +54,7 @@ FV.CINE_FOG = 0.6;
 // sweep; te lifts the trailing edge above the tail (room for the tabs behind it).
 FV.ROCKETS = {
   // Sizes (mm): about 2 ft for the trapezoid-fin rocket, about 4 ft for the other two.
-  classic: { label: "Trapezoid fins", base: "#f3f4f6", stripe: "#1f5cc4", accent: 0x1f5cc4,
+  classic: { label: "Trapezoid fins", base: "#f3f4f6", stripe: "#c8262c", accent: 0xc8262c,
     dims: { diameter_mm: 33, length_mm: 610, nose_mm: 115, payload_mm: 150, coupler_mm: 5 },
     fin: { kind: "trap", root: 105, tip: 45, span: 58, sweep: 52 } },
   delta: { label: "Clipped delta fins", base: "#1b2a4a", stripe: "#c9ced6", accent: 0xc5cad2, accentMetal: 0.75, accentRough: 0.3,

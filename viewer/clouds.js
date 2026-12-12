@@ -55,7 +55,9 @@ FV.CLOUD_MARCH = () => {
       vec4 c2 = textureLod(uTopTex, mat2(0.485, 0.364, -0.364, 0.485) * b / cTILE * 1.9 + 0.37, lod + 0.2);
       float pick = smoothstep(0.42, 0.58, cN(q, 83000.0)), big = cN(q + 5000.0, 310000.0) * 0.6 + cN(q, 97000.0) * 0.4;
       c = mix(c, mix(c, c2, pick), away);
-      c.a *= mix(1.0, smoothstep(0.44, 0.6, big), away);
+      // Thick in places, a scatter of small ones in others, none at all elsewhere.
+      float ragged = big + 0.22 * (cN(q, 21000.0) - 0.5);
+      c.a = mix(c.a, clamp(c.a * 1.15 - (1.0 - smoothstep(0.42, 0.66, ragged)), 0.0, 1.0), away);
     }
     return c;
   }
@@ -103,24 +105,30 @@ FV.VEIL_GLSL = `
     return clamp((s / (1.0 - pow(0.5, float(oct))) - 0.5) * 2.8 + 0.5, 0.0, 1.0); // normalised, contrast-stretched
   }
   // Cover (x) and brightness (y) of layer k at p; sun: direction to the sun, level.
+  // Each layer lives in ragged patches of every size (a many-octave mask over a couple of hundred
+  // kilometres, so most of the sky has none of it), with its own grain inside them.
   vec2 veil(int k, vec2 p, vec2 sun){
-    // Bent by a broad swirl, so the noise's repeat doesn't line up into rows from high above.
-    p += 5200.0 * (vec2(texture2D(uNoise, p / 43000.0).r, texture2D(uNoise, p.yx / 43000.0 + 0.37).r) - 0.5) + 1500.0 * (vec2(texture2D(uNoise, p.yx / 9700.0 + 0.7).r, texture2D(uNoise, p / 9700.0 + 0.2).r) - 0.5);
-    if (k == 0) {
-      float here = smoothstep(0.5, 0.68, 0.5 * texture2D(uNoise, p / 61000.0 + vec2(0.41, 0.12)).r + 0.5 * texture2D(uNoise, p / 233000.0 + vec2(0.2, 0.8)).r);
+    if (k == 0) { // a field of small puffs, thinning to nothing at its edges
+      float m = vFbm(p / 173000.0 + vec2(0.23, 0.71), 8), here = smoothstep(0.56, 0.82, m);
       if (here <= 0.0) return vec2(0.0);
-      float n = vFbm(p / 5200.0, 6), m = vFbm((p + sun * 260.0) / 5200.0, 4);
-      return vec2(smoothstep(0.52, 1.02, n) * 0.72 * here, clamp(0.84 + (n - m) * 1.3, 0.55, 1.1));
+      // (Two grains that never line up, and looser in some parts than others: one alone repeats in rows.)
+      mat2 R = mat2(0.36, 0.93, -0.93, 0.36); vec2 q = p + sun * 170.0;
+      float u = texture2D(uNoise, p / 31000.0 + 0.8).r, w = smoothstep(0.35, 0.65, texture2D(uNoise, p.yx / 19000.0).r);
+      float n = mix(vFbm(p / 4300.0, 6), vFbm(R * p / 7100.0 + 0.2, 6), w), lit = n - mix(vFbm(q / 4300.0, 5), vFbm(R * q / 7100.0 + 0.2, 5), w);
+      n += 0.5 * (u - 0.5);
+      return vec2(smoothstep(0.86 - 0.36 * here, 1.2 - 0.3 * here, n) * (0.25 + 0.5 * here), clamp(0.88 + lit * 1.4, 0.6, 1.12));
     }
-    if (k == 1) {
-      float here = smoothstep(0.48, 0.62, 0.5 * texture2D(uNoise, p / 97000.0 + vec2(0.07, 0.66)).r + 0.5 * texture2D(uNoise, p.yx / 290000.0 + 0.4).r);
+    if (k == 1) { // a thin grey-white sheet, uneven and see-through
+      float m = vFbm(p.yx / 261000.0 + vec2(0.62, 0.17), 8), here = smoothstep(0.58, 0.95, m);
       if (here <= 0.0) return vec2(0.0);
-      vec2 q = mat2(0.82, 0.57, -0.57, 0.82) * p / vec2(21000.0, 5200.0);
-      return vec2(smoothstep(0.5, 1.05, vFbm(q, 7)) * 0.42 * here, 0.92);
+      return vec2(here * (0.12 + 0.5 * smoothstep(0.25, 0.95, vFbm(p / 15000.0 + 0.4, 7))), 0.86);
     }
-    vec2 q = mat2(0.94, -0.34, 0.34, 0.94) * p / vec2(30000.0, 6000.0);
-    float here = 0.35 + 0.65 * smoothstep(0.42, 0.6, texture2D(uNoise, p / 140000.0 + 0.55).r);
-    return vec2(smoothstep(0.5, 1.05, vFbm(q, 7)) * 0.24 * here, 0.95);
+    // Ice streaks in loose bundles, lying one way here and another way there.
+    float m = vFbm(p / 337000.0 + vec2(0.05, 0.44), 7), here = smoothstep(0.5, 0.9, m);
+    if (here <= 0.0) return vec2(0.0);
+    float a = vFbm(mat2(0.94, -0.34, 0.34, 0.94) * p / vec2(52000.0, 11000.0), 8), b = vFbm(mat2(0.64, 0.77, -0.77, 0.64) * p / vec2(43000.0, 10000.0) + 0.3, 8);
+    float n = mix(a, b, smoothstep(0.35, 0.65, texture2D(uNoise, p / 210000.0).r)) * (0.55 + 0.45 * vFbm(p / 8000.0, 5));
+    return vec2(smoothstep(0.3, 0.95, n) * 0.34 * here, 0.95);
   }`;
 
 FV.Clouds = class {
