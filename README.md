@@ -66,7 +66,7 @@ Drop files anywhere on the page. You need a time column and an altitude or press
 
 **Two stages.** If the accelerometer shows a second burn on the way up, the flight gets the two-stage rocket. The booster drops when the log says so, in a `Staging` column or a flight state, or else 1.2 s before the second motor lights. You can correct the time under **Events**. After that the booster has no data, so its fall is made up.
 
-**OpenRocket files.** Opening an `.ork` file builds its rocket in 3D: nose shapes, transitions, trapezoidal, elliptical and freeform fins, and stages. You can fly one of its simulations, or put the rocket on the flight on screen. To see a real flight with your own rocket, drop the `.ork` and the log together. The simulation's curves must be saved in the file, so in OpenRocket run the simulation and save with simulation data included. Pods, side boosters and tube fins aren't drawn.
+**OpenRocket files.** Opening an `.ork` file builds its rocket in 3D: nose shapes, transitions, trapezoidal, elliptical and freeform fins, and stages. You can fly one of its simulations, or put the rocket on the flight on screen. To see a real flight with your own rocket, drop the `.ork` and the log together. OpenRocket normally saves only summary figures, so run the simulation, choose **File > Save as**, and pick **All simulated data** under **Save options**. Files from OpenRocket 24.12 and 26.11 have been tried. Pods, side boosters and tube fins aren't drawn.
 
 **Files that aren't flights** are refused with the reason: pressure that isn't outside air, a climb or fall no rocket could make, or plain noise. Odd flights still load.
 

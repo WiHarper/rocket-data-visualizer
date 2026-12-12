@@ -120,6 +120,9 @@ dialog::backdrop { background: var(--scrim); }
 #drop p { margin: 8px 0; }
 #drop.over, body.dragging #drop { border-color: var(--accent); background: rgba(38, 152, 186, 0.08); }
 #found, #orkbox { margin: 12px 0 4px; }
+.orkmiss { margin: 10px 0; padding: 10px 14px; border-left: 3px solid #e8a33d; background: rgba(232, 163, 61, 0.1); }
+.orkmiss p { margin: 4px 0; }
+.orkmiss ol { margin: 4px 0 0; padding-left: 20px; }
 #found table, #orkbox table { border-collapse: collapse; }
 #found td, #orkbox td { padding: 3px 14px 3px 0; }
 #found td:first-child, #orkbox td:first-child { color: var(--muted); }
