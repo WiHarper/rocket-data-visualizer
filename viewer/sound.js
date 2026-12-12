@@ -108,7 +108,7 @@ FV.Sound = class {
 
     const r = FV.sample(F, clampT(F, te));
     const ev = F.ev, land = ev.landing ?? Infinity, ej = ev.shock ?? ev.apogee; // ej: chute open
-    const burning = playing && te >= 0 && te <= (ev.burnout ?? 2) + 0.05 && r.axialG > 1.5;
+    const burning = playing && te >= 0 && te <= (ev.burnout ?? 2) + 0.05 && (F.derived_acc || r.axialG > 1.5);
     const thrust = Math.min(1, Math.max(0, r.axialG / 12));
     set(V.roar.g.gain, burning ? 0.1 + 0.35 * Math.sqrt(thrust) : 0, burning ? 0.02 : 0.15);
     set(V.roar.flt.frequency, 700 + 2600 * thrust);
@@ -138,6 +138,7 @@ FV.Sound = class {
       else { burst(V, at(sep), 0.18, 2500, 0.55); thump(V, at(sep), 90, 0.35, 0.7); }
     }
     if (ev.eject != null && crossed(ev.shock)) { snap(V, at(ev.shock)); thump(V, at(ev.shock), 70, 0.4, 0.8); }
+    if (crossed(ev.main)) { charge(V, at(ev.main)); snap(V, at(ev.main + 0.9)); thump(V, at(ev.main + 0.9), 70, 0.4, 0.8); }
     if (crossed(land)) thump(V, at(land), 70, 0.25, 0.4);
     // Every flight-logic state change: the same short beep.
     for (const run of F.stateRuns) if (run.s > 1 && crossed(run.a)) beep(V, at(run.a), 1320, 0.09, 0.12);

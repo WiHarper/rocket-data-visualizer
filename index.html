@@ -59,6 +59,7 @@
   </div>
   <div class="tools">
     <button id="bsound" class="quiet ico" title="Mute (M)" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+    <button class="quiet" popovertarget="pcharts">Charts</button>
     <button class="quiet" popovertarget="pev">Events</button>
     <button class="quiet" popovertarget="pexp">Export</button>
     <button class="quiet" popovertarget="pset">Settings</button>
@@ -99,6 +100,12 @@
   <p id="qinfo" class="hint"></p>
 </div>
 
+<div id="pcharts" class="panel" popover="manual">
+  <h2>Charts</h2>
+  <ul id="chartlist"></ul>
+  <p class="prow"><button id="chartreset">Reset</button><span class="hint">Drag to reorder.</span></p>
+</div>
+
 <div id="pev" class="panel" popover="manual">
   <h2>Event times</h2>
   <p class="hint">Found from the data. Type a time (seconds after launch) to set it yourself; it moves the marks, sounds and animation. Remembered on this computer.</p>
@@ -108,8 +115,11 @@
 
 <div id="pexp" class="panel wide" popover="manual">
   <h2>Export</h2>
-  <div class="frow"><span>Shot</span>
-    <div class="seg" id="xview"><button data-v="dash" class="on">Dashboard</button><button data-v="chase">3D chase</button><button data-v="ground">3D tripod</button><button data-v="onboard">3D onboard</button></div></div>
+  <div class="frow"><span>Show</span><div class="seg" id="xview"><button data-v="dash" class="on">Dashboard</button><button data-v="3d">3D view only</button></div></div>
+  <p class="hint under" id="xviewhint"></p>
+  <div class="frow"><span>Camera</span><div class="seg" id="xcam"><button data-v="highlights" class="on">Highlights</button><button data-v="chase">Chase</button><button data-v="ground">Tripod</button><button data-v="onboard">Onboard</button></div></div>
+  <p class="hint under" id="xcamhint"></p>
+  <div class="frow" id="xslowrow"><span></span><label title="Slows liftoff, ejection and landing and speeds through the coast and descent. The speed buttons are ignored."><input type="checkbox" id="xslow" checked> Slow the key moments, speed up the rest</label></div>
   <div class="frow" id="xreadrow" hidden><span></span><label><input type="checkbox" id="xread" checked> Time and altitude in the corner</label></div>
   <div class="frow"><span>Range</span><select id="xrange">
     <option value="flight">Whole flight</option><option value="ascent">Launch to apogee</option>
@@ -120,8 +130,8 @@
   <div class="frow"><span>Quality</span><div class="seg" id="xq"><button data-v="std" class="on">Standard</button><button data-v="cine">Cinematic</button></div>
     <div class="seg" id="xres"><button data-v="1080p" class="on">1080p</button><button data-v="4k">4K</button></div></div>
   <div class="frow" id="xspprow" hidden><span>Samples</span><div class="seg" id="xspp"><button data-v="16" class="on">16</button><button data-v="64">64</button></div></div>
-  <p class="hint" id="xqhint">Standard renders like the live view, in 1080p.</p>
-  <div class="prow"><button id="xmp4" class="primary">Save MP4</button><button id="xpng">Save PNG</button><button id="xreel" title="One MP4 of the whole flight that cuts between the cameras at launch, burnout, apogee, ejection and landing, with slow motion on the key moments. Uses Quality, Frame rate and Sound above.">Save highlight reel</button></div>
+  <p class="hint" id="xqhint">Standard looks like the live view, in 1080p.</p>
+  <div class="prow"><button id="xmp4" class="primary">Save video (MP4)</button><button id="xpng" title="The moment on screen now">Save picture (PNG)</button></div>
   <p id="xinfo" class="hint"></p>
 </div>
 
@@ -163,7 +173,7 @@
 </dialog>
 
 <div id="modal" hidden>
-  <div class="box"><div id="mtext"></div><div class="bar"><div id="mbar"></div></div><button id="mcancel">Cancel</button></div>
+  <div class="box"><div id="mtext"></div><div class="bar"><div id="mbar"></div></div><div class="mrow"><span id="mstep"></span><span id="mleft"></span></div><button id="mcancel">Cancel</button></div>
 </div>
 
 <script defer src="vendor/three.js"></script>

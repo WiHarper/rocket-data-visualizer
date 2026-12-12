@@ -68,33 +68,97 @@ FV.ROCKETS = {
     dims: { diameter_mm: 54, length_mm: 1220, nose_mm: 230, payload_mm: 280, coupler_mm: 8 },
     fin: { kind: "trap", root: 210, tip: 130, span: 110, sweep: 80, te: 0, notch: { s0: 0.313, s1: 0.687, chord: 38 } } },
 };
-// Fin planform in the fin's plane: x out from the body (span), y along the axis; b = edge rounding.
-FV.finShape = function (f, mm, b, y0) {
-  const sh = new THREE.Shape(), root = f.root * mm, span = f.span * mm;
-  if (f.kind === "ellipse") {
-    // Straight trailing edge, elliptical leading edge out to a rounded tip.
-    sh.moveTo(b, y0 + b);
-    sh.lineTo(b, y0 + root - b);
-    for (let i = 1; i <= 64; i++) {
-      const th = (i / 64) * (Math.PI / 2);
-      sh.lineTo(b + (span - 2 * b) * Math.sin(th), y0 + b + (root - 2 * b) * Math.cos(th));
+// Fin thickness along the chord (u: 0 leading edge, 1 trailing edge), as a share of the thickest:
+// a rounded nose, full thickness 40% back, tapering to a blunt trailing edge.
+FV.finSection = (u) => (u < 0.4 ? Math.sqrt(Math.max(0, 1 - Math.pow((0.4 - u) / 0.4, 2.2))) : 1 - 0.65 * Math.pow((u - 0.4) / 0.6, 1.4));
+// One fin, in its own frame (x out from the axis, y along the body from the tail, z across): the airfoil
+// section above along the swept chord, with a rounded tip, and the notch a roll tab sits in.
+FV.finGeometry = function ({ x0, root, tip, span, sweep, fy, ft, notch }) {
+  const pos = [], nor = [], idx = [], le = fy + root, te = fy, NW = 26, cap = Math.min(0.5, (ft * 0.5) / span);
+  const teAt = (s) => Math.max(te, te + root - sweep - tip) * s + te * (1 - s);
+  // Point on the skin: s along the span, w from -1 (trailing edge, one side) through 0 (nose) to 1.
+  const P = (s, w, end) => {
+    const u = w * w * end, lx = le - sweep * s, c = lx - teAt(s), q = Math.max(0, (s - (1 - cap)) / cap);
+    return [x0 + s * span, lx - u * c, Math.sign(w) * ft * 0.5 * FV.finSection(u) * Math.sqrt(Math.max(0.0004, 1 - q * q))];
+  };
+  const strip = (s0, s1, cut, NSp) => {
+    const base = pos.length / 3, W = 2 * NW + 1;
+    const end = (s) => (cut ? 1 - cut / (le - sweep * s - teAt(s)) : 1);
+    for (let i = 0; i <= NSp; i++) {
+      const s = s0 + (s1 - s0) * (s1 === 1 ? 1 - Math.pow(1 - i / NSp, 2) : i / NSp);
+      for (let j = 0; j < W; j++) {
+        const w = (j - NW) / NW, e = 1e-3, p = P(s, w, end(s)), a = P(Math.max(0, s - e), w, end(s)), b = P(Math.min(1 - cap * 0.02, s + e), w, end(s)), c = P(s, Math.max(-1, w - e), end(s)), d = P(s, Math.min(1, w + e), end(s));
+        pos.push(...p);
+        const U = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], V = [d[0] - c[0], d[1] - c[1], d[2] - c[2]];
+        let n = [U[1] * V[2] - U[2] * V[1], U[2] * V[0] - U[0] * V[2], U[0] * V[1] - U[1] * V[0]];
+        const l = Math.hypot(...n) || 1, g = n[2] * p[2] + n[1] * (w === 0 ? 1 : 0) < 0 ? -1 : 1;
+        nor.push((g * n[0]) / l, (g * n[1]) / l, (g * n[2]) / l);
+      }
     }
-    if (f.notch) {
-      // Back along the trailing edge, round the notch the tab sits in.
-      const n = f.notch, x0 = n.s0 * span, x1 = n.s1 * span, top = y0 + n.chord * mm;
-      sh.lineTo(x1, y0 + b); sh.lineTo(x1, top); sh.lineTo(x0, top); sh.lineTo(x0, y0 + b);
+    for (let i = 0; i < NSp; i++) for (let j = 0; j < W - 1; j++) { const a = base + i * W + j, b = a + 1, c = a + W, d = c + 1; idx.push(a, b, c, b, d, c); }
+    // The blunt trailing edge (or the notch's forward wall).
+    const t = pos.length / 3;
+    for (let i = 0; i <= NSp; i++) for (const j of [0, W - 1]) { const k = 3 * (base + i * W + j); pos.push(pos[k], pos[k + 1], pos[k + 2]); nor.push(0, -1, 0); }
+    for (let i = 0; i < NSp; i++) { const a = t + 2 * i; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  };
+  if (!notch) strip(0, 1, 0, 24);
+  else {
+    strip(0, notch.s0, 0, 8); strip(notch.s0, notch.s1, notch.chord, 8); strip(notch.s1, 1, 0, 16);
+    // The notch's two side walls.
+    for (const [s, sg] of [[notch.s0, 1], [notch.s1, -1]]) {
+      const base = pos.length / 3, c = le - sweep * s - teAt(s), u0 = 1 - notch.chord / c, N = 6;
+      for (let i = 0; i <= N; i++) { const u = u0 + ((1 - u0) * i) / N, h = ft * 0.5 * FV.finSection(u); for (const z of [-h, h]) { pos.push(x0 + s * span, le - sweep * s - u * c, z); nor.push(sg, 0, 0); } }
+      for (let i = 0; i < N; i++) { const a = base + 2 * i; if (sg > 0) idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); else idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     }
-    sh.closePath();
-    return sh;
   }
-  const tip = f.tip * mm, sweep = f.sweep * mm;
-  sh.moveTo(b, y0 + b); sh.lineTo(b, y0 + root - b); sh.lineTo(span - b, y0 + root - sweep - b * 0.5); sh.lineTo(span - b, y0 + Math.max(b, root - sweep - tip + b));
-  if (f.notch) {
-    const n = f.notch, x0 = n.s0 * span, x1 = n.s1 * span, top = y0 + n.chord * mm;
-    sh.lineTo(x1, y0 + b); sh.lineTo(x1, top); sh.lineTo(x0, top); sh.lineTo(x0, y0 + b);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
+};
+// Both fillets of one fin, in the fin's frame (x out, y along the axis from the tail, z across).
+FV.filletGeometry = function ({ R, rf, x0, root, span, sweep, fy, ft }) {
+  const NS = 96, NA = 14, pos = [], nor = [], idx = [], le = fy + root, ahead = rf * 1.2;
+  // Half the fin's thickness at height x and station y, 0 in front of its (swept, rounded) leading edge.
+  const half = (x, y) => {
+    const s = Math.max(0, (x - x0) / span), lx = le - sweep * s, d = lx - y;
+    if (d <= 0) return 0;
+    return ft * 0.5 * FV.finSection(Math.min(1, d / (lx - fy)));
+  };
+  for (const sd of [1, -1]) {
+    const base = pos.length / 3;
+    for (let i = 0; i <= NS; i++) {
+      // Stations from the tail to a little ahead of the leading edge, closer together at the front.
+      const f = 1 - Math.pow(1 - i / NS, 1.6), y = fy + f * (root + ahead);
+      const past = Math.max(0, (y - le) / ahead);
+      // It climbs no higher than the leading edge is at this station, so it runs out to a point at the front.
+      const room = 0.22 * rf + (0.85 * Math.max(0, le - y) * span) / sweep;
+      const r = past > 0 ? Math.max(0.004 * rf, 0.22 * rf * (1 - past) * (1 - past)) : rf * Math.tanh(room / rf) / Math.tanh(Math.max(1, (0.22 * rf + (0.85 * root * span) / sweep) / rf));
+      const h = 0.98 * half(R + r * 0.8, y);
+      const zc = Math.min(h + r, (R + r) * 0.98), xc = Math.sqrt((R + r) * (R + r) - zc * zc);
+      // From the fin's side round to the tube, as angles about the arc's centre in the (z, x) plane.
+      const t0 = Math.PI, t1 = Math.atan2(-xc, -zc);
+      let d = t1 - t0; if (d < 0) d += 2 * Math.PI; if (d > Math.PI) d -= 2 * Math.PI;
+      for (let j = 0; j <= NA; j++) {
+        const t = t0 + (d * j) / NA, cz = Math.cos(t), cx = Math.sin(t);
+        // A hair inside both surfaces at the ends, so no gap shows.
+        const sink = j === 0 || j === NA ? r * 0.015 + 0.00015 : 0;
+        pos.push(xc + (r + sink) * cx, y, sd * (zc + (r + sink) * cz));
+        nor.push(-cx, 0, -sd * cz);
+      }
+    }
+    const W = NA + 1;
+    for (let i = 0; i < NS; i++) for (let j = 0; j < NA; j++) {
+      const a = base + i * W + j, b = a + 1, c = a + W, e = c + 1;
+      if (sd < 0) idx.push(a, b, c, b, e, c); else idx.push(a, c, b, b, c, e);
+    }
   }
-  sh.closePath();
-  return sh;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
 };
 
 FV.Scene = class {
@@ -298,14 +362,16 @@ FV.Scene = class {
     this.tEj = e.sep != null && e.sep > e.apogee - 3 ? e.sep : e.apogee + 1;
     // Chute opening: the measured opening if the charge was seen separately, else with the ejection.
     this.tOpen = e.eject != null && e.shock != null && e.shock > this.tEj ? e.shock : this.tEj;
+    // Dual deployment: the first chute is a small drogue, and the main opens here (else null).
+    this.tMain = e.main != null && e.main > this.tOpen + 0.5 ? e.main : null;
     this.tBurn = e.burnout ?? 1.6;
     // Sideways estimate (see FV.computeTrack): the rocket weathercocks into the wind, so the
     // decorative wind blows back along the track; ground height where it lands.
-    const end = F.track ? F.track.end : [0, 0];
+    const end = F.track ? F.track.end : [0, 0], top = F.track?.top || end;
     this.landXZ = [end[0], -end[1]];
     this.landY = this.env.H(this.landXZ[0], this.landXZ[1]);
     this.env.keepClear(this.landXZ[0], this.landXZ[1], 6); // nothing standing where it lands
-    if (Math.hypot(end[0], end[1]) > 1) this.env.wind.set(-end[0], 0, end[1]).normalize();
+    if (Math.hypot(top[0], top[1]) > 1) this.env.wind.set(-top[0], 0, top[1]).normalize();
     else this.env.wind.set(0.8, 0, -0.6).normalize();
     this.buildRuler();
     this.buildRocket(F.rocket);
@@ -457,44 +523,33 @@ FV.Scene = class {
       for (const s of [-1, 1]) { const rod = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.04, R * 0.04, 8 * mm, 8), metal); rod.position.set(s * R * 0.45, by - 4 * mm, 0); hi.add(rod); }
     }
     cyl(R, band, accent, body + cpl + pay - band / 2, hi);
-    // Fins: rounded edges (bevelled extrusion), in the model's planform, thicker on a bigger rocket
-    // (1.5 cm on the 4 ft ones, about 9 mm on the 2 ft one).
-    const ft = Math.max(2 * mm, R * 0.555), b = ft * 0.3, fy = (M.fin.te || 0) * mm, sh = FV.finShape(M.fin, mm, b, fy);
-    const fg = new THREE.ExtrudeGeometry(sh, { depth: ft * 0.4, bevelEnabled: true, bevelThickness: ft * 0.3, bevelSize: b, bevelSegments: 6, curveSegments: 4 });
-    fg.computeVertexNormals();
-    fg.translate(R * 0.96, 0, -ft * 0.2);
-    this.finTE = 1;
-    // Airfoil-like section: full thickness 40% of the chord back from a rounded leading edge,
-    // thinning to a tapered trailing edge (thickness scaled per vertex by its place along the chord).
-    if (M.fin.kind === "trap") {
-      const p = fg.attributes.position, n = fg.attributes.normal, span = M.fin.span * mm, root = M.fin.root * mm, sweep = M.fin.sweep * mm;
-      const prof = (u) => (u < 0.4 ? 0.25 + 0.75 * Math.sqrt(Math.max(0, u) / 0.4) : 1 - 0.65 * Math.pow((u - 0.4) / 0.6, 1.4));
-      for (let i = 0; i < p.count; i++) {
-        const xs = Math.min(span, Math.max(0, p.getX(i) - R * 0.96)), le = fy + root - sweep * (xs / span), c = Math.max(1e-4, le - fy);
-        const s = prof(Math.min(1, Math.max(0, (le - p.getY(i)) / c)));
-        p.setZ(i, p.getZ(i) * s);
-        const nz = n.getZ(i) / s, l = Math.hypot(n.getX(i), n.getY(i), nz);
-        n.setXYZ(i, n.getX(i) / l, n.getY(i) / l, nz / l);
-      }
-      this.finTE = 0.4; // thickness at the trailing edge, for the tabs
-    }
-    // Fillets: a smooth bead of epoxy along each root, either side of the fin.
-    const rootLen = M.fin.root * mm, fr = ft * 0.5 + R * 0.06;
-    const filletG = new THREE.CapsuleGeometry(fr, Math.max(0.001, rootLen - 2 * fr), 6, 12).scale(0.55, 1, 1).translate(R * 0.99, fy + rootLen / 2, 0);
-    const filletMat = new THREE.MeshPhysicalMaterial({ color: M.finCol ?? M.accent, roughness: 0.45, metalness: M.accentMetal ?? 0, clearcoat: 0.6 });
+    // Fins: an airfoil section in the model's planform, thicker on a bigger rocket (1.5 cm on the 4 ft
+    // ones, about 9 mm on the 2 ft one).
+    const ft = Math.max(2 * mm, R * 0.555), fy = (M.fin.te || 0) * mm, f = M.fin;
+    const finDim = { x0: R * 0.9, root: f.root * mm, tip: f.tip * mm, span: f.span * mm + R * 0.1, sweep: f.sweep * mm, fy, ft };
+    const fg = FV.finGeometry({ ...finDim, notch: f.notch && { s0: f.notch.s0, s1: f.notch.s1, chord: f.notch.chord * mm } });
+    // Fillets, as on a fin with tip-to-tip plies: a concave curve that leaves the body tube flush and runs
+    // up into the fin's face, so the two read as one piece. In each section it is an arc of radius rf
+    // touching both the tube (a circle) and the fin's side at that point of the chord; toward the leading
+    // edge it wraps round the front of the fin and feathers out on the tube.
+    const filletG = FV.filletGeometry({ R, rf: R * 0.42, ...finDim });
     const nf = rk.fins || 3;
     this.tabs = [];
     for (let i = 0; i < nf; i++) {
       const fin = new THREE.Group();
       fin.rotation.y = (i / nf) * Math.PI * 2;
-      fin.add(new THREE.Mesh(fg, finMat), new THREE.Mesh(filletG, filletMat));
+      fin.add(new THREE.Mesh(fg, finMat), new THREE.Mesh(filletG, finMat));
       if (M.tabs) {
         // Tab: fills the notch in the fin (a hair smaller), turning about a pin at its forward edge.
-        const span = M.fin.span * mm, n = M.fin.notch, gap = 0.5 * mm;
+        const span = finDim.span, n = M.fin.notch, gap = 0.5 * mm;
         const tw = (n.s1 - n.s0) * span - 2 * gap, tc = n.chord * mm - gap;
         const pivot = new THREE.Group();
-        pivot.position.set(R * 0.96 + ((n.s0 + n.s1) / 2) * span, fy + n.chord * mm, 0);
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(tw, tc, ft * (this.finTE || 1)), new THREE.MeshPhysicalMaterial({ color: M.tabCol, roughness: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.2 }));
+        pivot.position.set(finDim.x0 + ((n.s0 + n.s1) / 2) * span, fy + n.chord * mm, 0);
+        // As thick as the fin around it: full at the hinge, thinning to the trailing edge.
+        const tabG = new THREE.BoxGeometry(tw, tc, 1), tp = tabG.attributes.position, sMid = (n.s0 + n.s1) / 2, chord = finDim.root - finDim.sweep * sMid;
+        for (let k = 0; k < tp.count; k++) tp.setZ(k, tp.getZ(k) * ft * 1.03 * FV.finSection(1 - (tp.getY(k) > 0 ? (n.chord * mm) / chord : 0)));
+        tabG.computeVertexNormals();
+        const plate = new THREE.Mesh(tabG, new THREE.MeshPhysicalMaterial({ color: M.tabCol, roughness: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.2 }));
         plate.position.y = -tc / 2 - gap;
         const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.6 * mm, 0.6 * mm, tw + 2 * gap, 12).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xb8bec6, metalness: 0.8, roughness: 0.3 }));
         pin.position.y = -0.6 * mm;
@@ -598,7 +653,7 @@ FV.Scene = class {
     // Built at the rod pad's size, then scaled up for the big pad (padK); the rail goes in separately.
     const K = this.padK || 1, R = Rreal / K;
     const mm = 0.001, pad = new THREE.Group(), up = new THREE.Vector3(0, 1, 0), PH = this.PAD / K, PR = 0.13, PT = 0.005;
-    const ax = this.bodyAxis(FV.sample(this.F, -0.05).q);
+    const ax = this.bodyAxis(FV.viewQuat(this.F, -0.05));
     const aniso = this.renderer.capabilities.getMaxAnisotropy();
     const steel = new THREE.MeshStandardMaterial({ color: 0xa3abb5, metalness: 0.7, roughness: 0.58 });
     const black = new THREE.MeshStandardMaterial({ color: 0x26292d, roughness: 0.45, metalness: 0.4 });
@@ -665,7 +720,7 @@ FV.Scene = class {
     // Rod, offset from the body by the launch lug, standing in a clamp on the plate (rod pad only).
     if (K === 1) {
       // Through the launch lug, which sits between two fins.
-      const q0 = this.F.has_gyro ? this.toThreeQuat(FV.sample(this.F, -0.05).q) : new THREE.Quaternion();
+      const q0 = this.toThreeQuat(FV.viewQuat(this.F, -0.05));
       const foot = this.lugDir.clone().applyQuaternion(q0).setY(0).normalize().multiplyScalar(R + 1.8 * mm).setY(PH);
       along(foot, foot.clone().addScaledVector(ax, 0.9), 1.5 * mm, steel, 8);
       along(foot.clone().addScaledVector(ax, -0.002), foot.clone().addScaledVector(ax, 0.035), 7 * mm, black, 16);
@@ -712,7 +767,7 @@ FV.Scene = class {
     if (K > 1) {
       // 1515 rail, 2.4 m: an aluminium extrusion with a T-slot in each face, standing in a base clamp on
       // the plate along the rocket's axis, on the side of its rail buttons; a stop collar near the top.
-      const q = this.F.has_gyro ? this.toThreeQuat(FV.sample(this.F, -0.05).q) : new THREE.Quaternion();
+      const q = this.toThreeQuat(FV.viewQuat(this.F, -0.05));
       const side = this.lugDir.clone().applyQuaternion(q), rq = q.clone();
       const rail = new THREE.Group();
       const alu = new THREE.MeshStandardMaterial({ color: 0xc7ccd2, metalness: 0.85, roughness: 0.32 });
@@ -821,6 +876,16 @@ FV.Scene = class {
     this.canopyFlat.visible = false;
     this.world.add(this.canopyFlat);
     this.Rc = Rc;
+    // Drogue (dual deployment): the same canopy at a third of the size in orange, on its own lines.
+    this.drogue = new THREE.Group();
+    const dm = this.canopy.material.clone();
+    dm.color.set(0xffa860);
+    this.drogueCanopy = new THREE.Mesh(new THREE.LatheGeometry(prof, 48), dm);
+    this.drogueCanopy.castShadow = true;
+    this.drogueLines = new THREE.Group();
+    this.drogue.add(this.drogueCanopy, this.drogueLines);
+    this.drogue.visible = false;
+    this.world.add(this.drogue);
     // Lines and cord as unit cylinders placed between two points each frame (see strand).
     const unit = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0);
     const lineMat = new THREE.MeshStandardMaterial({ color: 0xece6d8, roughness: 0.7 });
@@ -831,7 +896,8 @@ FV.Scene = class {
     for (let i = 0; i < 16; i++) this.cord.add(new THREE.Mesh(unit, cordMat));
     // Swivel / quick link where the lines meet.
     this.swivel = new THREE.Mesh(new THREE.TorusGeometry(0.004, 0.0012, 8, 16), new THREE.MeshStandardMaterial({ color: 0xb0b6be, metalness: 0.8, roughness: 0.3 }));
-    for (const g of [this.shrouds, this.cord]) g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    for (let i = 0; i < 7; i++) this.drogueLines.add(new THREE.Mesh(unit, i < 6 ? lineMat : cordMat));
+    for (const g of [this.shrouds, this.cord, this.drogueLines]) g.traverse((o) => { if (o.isMesh) o.castShadow = true; });
     this.world.add(this.shrouds, this.cord, this.swivel);
   }
 
@@ -871,7 +937,7 @@ FV.Scene = class {
 
   // Rocket pose (CG position, orientation) at a sample, at true scale.
   pose(s, k = 1) {
-    const q = this.F.has_gyro ? this.toThreeQuat(s.q) : new THREE.Quaternion();
+    const q = this.toThreeQuat(s.vq);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
     const side = Math.sqrt(Math.max(0, 1 - up.y * up.y));
     // After separation the data follows the upper (avionics) section alone: lift it by its own length.
@@ -896,7 +962,7 @@ FV.Scene = class {
     const c = new THREE.Color();
     for (let i = 0; i < n; i++) {
       const sd = FV.trackAt(this.F, b.t[i]);
-      pos[3 * i] = sd[0]; pos[3 * i + 1] = b.aglView[i]; pos[3 * i + 2] = -sd[1];
+      pos[3 * i] = sd[0]; pos[3 * i + 1] = FV.viewAlt(this.F, b.t[i]); pos[3 * i + 2] = -sd[1];
       const st = this.F.status ? FV.step(this.F.status.t, this.F.status.state, b.t[i]) : 3;
       c.set(FV.STATES[st]?.color || "#8a93a6");
       col.set([c.r, c.g, c.b], 3 * i);
@@ -945,6 +1011,11 @@ FV.Scene = class {
     // Ejection puff from the top of the body tube.
     {
       const s = FV.sample(F, this.tEj), P = this.pose(s), top = P.pos.clone().addScaledVector(P.axis, this.sepY);
+      const puff = (at, n) => {
+        const s = FV.sample(F, at), P = this.pose(s), o = P.pos.clone().addScaledVector(P.axis, -this.upHalf);
+        for (let i = 0; i < n; i++) emit(o.clone().add(sph(0.02)), sph(1).multiplyScalar(1 + rnd() * 3), at + rnd() * 0.06, 6 + rnd() * 5, 0.06, 0.4, 0.4, 0.3, [0.8, 0.79, 0.77]);
+      };
+      if (this.tMain != null) puff(this.tMain, 140);
       for (let i = 0; i < 220; i++) emit(top.clone().add(sph(0.02)), sph(1).multiplyScalar(1 + rnd() * 3).addScaledVector(P.axis, 2), this.tEj + rnd() * 0.06, 8 + rnd() * 6, 0.06, 0.5, 0.42, 0.3, [0.8, 0.79, 0.77]);
     }
     // Dust kicked up where the rocket lands.
@@ -1107,7 +1178,7 @@ FV.Scene = class {
       // The operator anticipates: aim where the rocket will be one follower lag ahead (a critically
       // damped follower trails a steady motion by 2/w), so only changes in speed show as lag.
       const tl = Math.min(F.tMax, t + 1.7 / wa);
-      const alt = FV.interp(F.baro.t, F.baro.aglView, tl), sd = FV.trackAt(F, tl);
+      const alt = FV.viewAlt(F, tl), sd = FV.trackAt(F, tl);
       // Where the operator wants the rocket, and how much height the frame should show.
       const want = [sd[0], alt + 0.3, -sd[1]];
       const dist = Math.hypot(want[0] - C.x, want[1] - C.y, want[2] - C.z);
@@ -1137,7 +1208,7 @@ FV.Scene = class {
     if (mode !== "ground" || !this.gcam) return null;
     const C = this.gcam.C, F = this.F;
     return (t) => {
-      const sd = FV.trackAt(F, t), y = FV.interp(F.baro.t, F.baro.aglView, t);
+      const sd = FV.trackAt(F, t), y = FV.viewAlt(F, t);
       const d = Math.hypot(sd[0] - C.x, y - C.y, -sd[1] - C.z);
       return { delay: d / 343, dist: d };
     };
@@ -1192,7 +1263,15 @@ FV.Scene = class {
     this.camera.position.copy(p).add(new THREE.Vector3(1.2 * back, 0.28 - this.REST, 1.45 * back));
     this.anchor = p.clone();
     this.zoom = 1;
+    this.zoomLimits();
     this.controls.update();
+  }
+
+  // Chase zoom: from just clear of the rocket to 400 m away, where the site is still in view and the haze
+  // hasn't swallowed it. (Both move with the step back under the chute, this.zoom.)
+  zoomLimits() {
+    this.controls.minDistance = (0.16 + 0.5 * (this.L || 0.61)) * this.zoom;
+    this.controls.maxDistance = 400 * this.zoom;
   }
 
   // ------------------------------------------------------------ per frame
@@ -1207,8 +1286,8 @@ FV.Scene = class {
     for (const p of this.tabs) p.rotation.x = -(s.tab || 0) * Math.PI / 180;
 
     // Flame while burning (axial accel above ~1.5 g between launch and burnout + a little).
-    const burning = t >= 0 && t <= this.tBurn + 0.05 && s.axialG > 1.5;
-    const thrust = Math.min(1, Math.max(0.15, s.axialG / 10));
+    const burning = t >= 0 && t <= this.tBurn + 0.05 && (F.derived_acc || s.axialG > 1.5);
+    const thrust = F.derived_acc ? 0.8 : Math.min(1, Math.max(0.15, s.axialG / 10));
     this.flame.visible = burning;
     for (const m of this.flameMats) { m.uniforms.uT.value = t; m.uniforms.uThrust.value = thrust; }
     const flash = t >= 0 && t < 0.12 ? 1 - t / 0.12 : 0;
@@ -1284,7 +1363,7 @@ FV.Scene = class {
       const off = this.camera.position.clone().sub(this.controls.target);
       off.multiplyScalar(zoom / (this.zoom || 1));
       this.camera.position.copy(this.controls.target).add(off);
-      this.zoom = zoom;
+      if (zoom !== this.zoom) { this.zoom = zoom; this.zoomLimits(); }
       this.anchor = anchor;
     }
     if (this.mode === "chase") {
@@ -1362,15 +1441,19 @@ FV.Scene = class {
     if (dt < 0) {
       lw.position.copy(rk.position);
       lw.quaternion.copy(rk.quaternion);
-      this.canopy.visible = this.canopyFlat.visible = this.shrouds.visible = this.cord.visible = this.swivel.visible = false;
+      this.canopy.visible = this.canopyFlat.visible = this.shrouds.visible = this.cord.visible = this.swivel.visible = this.drogue.visible = false;
       return;
     }
     // When the chute opened measurably later than the charge (gap), it trails as a narrow streamer on
     // its lines until then, and inflates with the opening jolt.
     const gap = this.tOpen - this.tEj, late = gap > 0.2;
     const sep = sm(0, 0.3, dt), hang = sm(0.25, late ? gap + 0.6 : 1.0, dt);
-    const infl = late ? 0.12 * sm(0.3, gap, dt) + 0.88 * sm(gap - 0.05, gap + 0.45, dt) : sm(0.35, 1.0, dt);
-    const lineOut = late ? sm(0.2, gap * 0.85, dt) : 0;
+    const dual = this.tMain != null, dtm = dual ? t - this.tMain : 0;
+    const infl0 = late ? 0.12 * sm(0.3, gap, dt) + 0.88 * sm(gap - 0.05, gap + 0.45, dt) : sm(0.35, 1.0, dt);
+    // The big canopy: the only chute, or the main of a dual deployment, which streams out of the joint
+    // on its lines for a moment before it fills.
+    const infl = dual ? 0.12 * sm(0.1, 0.7, dtm) + 0.88 * sm(0.6, 1.5, dtm) : infl0;
+    const lineOut = dual ? sm(0, 0.6, dtm) : late ? sm(0.2, gap * 0.85, dt) : 0;
     const lying = sm(land + 0.2, land + 1.6, t);
     const ck = this.chuteK || 1, cordLen = 0.5 * k * ck;
     const conf = P.pos.clone().addScaledVector(up, cordLen);
@@ -1402,7 +1485,7 @@ FV.Scene = class {
     const canopyBase = conf.clone().addScaledVector(up, 0.2 * k * ck * Math.max(0.3, infl));
     // The chute comes out of the joint and is pulled up past the line junction as it opens, so the lines
     // always run down from the canopy.
-    const nosePos = upBot.clone().lerp(conf, sm(0, 0.25, dt));
+    const nosePos = upBot.clone().lerp(conf, dual ? sm(0, 0.25, dtm) : sm(0, 0.25, dt));
     const groundCanopy = new THREE.Vector3(L[0] + 0.55 * k, ly + 0.01, L[1] + 0.4 * k);
     this.canopy.visible = true;
     this.canopy.position.copy(nosePos.clone().lerp(canopyBase, Math.min(1, Math.max(infl * 1.4, lineOut)))).lerp(groundCanopy, lying);
@@ -1438,6 +1521,35 @@ FV.Scene = class {
     }
     for (let i = 0; i < 16; i++) this.strand(this.cord.children[i], cps[i], cps[i + 1], 0.0012 * k);
     this.cord.visible = true;
+    if (dual && dtm < 0) this.canopy.visible = this.canopyFlat.visible = this.shrouds.visible = false;
+    this.updateDrogue(t, dual, { infl: infl0, dt, conf, upBot, up, k, ck, lying, flat, sm, dtm });
+  }
+
+  // The drogue flies above the joint until the main opens, then trails beside it on its cord, half
+  // collapsed in the main's wake; after landing it lies flat nearby.
+  updateDrogue(t, dual, { infl, dt, conf, upBot, up, k, ck, lying, flat, sm, dtm }) {
+    this.drogue.visible = dual;
+    if (!dual) return;
+    const c = this.drogueCanopy, size = 0.36, aside = sm(0, 1.4, dtm), L = this.landXZ;
+    const at = conf.clone().lerp(upBot.clone().lerp(conf, 0.25), aside); // where its cord is tied
+    const sway = new THREE.Vector3(Math.sin(t * 2.6), 0, Math.cos(t * 2.1)).multiplyScalar(0.02 * ck);
+    const open = infl * (1 - 0.45 * aside), wob = 1 + 0.06 * Math.sin(t * 9);
+    const len = (0.12 + 0.2 * Math.max(0.2, infl)) * ck;
+    const away = new THREE.Vector3(0.75, 0.55, -0.5).normalize();
+    const tow = upBot.clone().lerp(at, sm(0, 0.25, dt));
+    const junction = tow.clone().addScaledVector(up.clone().lerp(away, aside).normalize(), 0.1 * ck * Math.max(0.2, infl) * k).add(sway);
+    const base = junction.clone().addScaledVector(up.clone().lerp(away, aside * 0.7).normalize(), len * 0.8 * k);
+    const ground = new THREE.Vector3(L[0] - 0.4 * ck * k, this.landY + 0.012, L[1] - 0.25 * ck * k);
+    base.lerp(ground, lying); junction.lerp(ground.clone().add(new THREE.Vector3(0.1, 0, 0.12).multiplyScalar(ck * k)), lying);
+    c.position.copy(base);
+    c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), base.clone().sub(junction).normalize().lerp(up, flat ? 1 : 0).normalize());
+    const r = size * k * Math.max(0.12, open) * wob, h = size * k * Math.max(0.35, open);
+    c.scale.set(r, h * (1 - 0.85 * lying), r);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2, rim = new THREE.Vector3(Math.cos(a) * this.Rc * 0.95, 0, Math.sin(a) * this.Rc * 0.95).multiply(c.scale).applyQuaternion(c.quaternion).add(base);
+      this.strand(this.drogueLines.children[i], junction, rim, 0.0004 * k);
+    }
+    this.strand(this.drogueLines.children[6], tow, junction, 0.001 * k);
   }
 
   // Cinematic scenery on or off (after env.loadCinematic): 4K ground photos, terrain and plants

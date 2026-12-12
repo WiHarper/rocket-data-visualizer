@@ -3,14 +3,13 @@
 // canvases (3D, charts, HUD) are composited. Nothing is screen-recorded.
 "use strict";
 
-// Export views: the dashboard as laid out on screen, or the 3D view alone, full frame, with a given camera.
-FV.EXPORT_VIEWS = {
-  dash: { id: "dash", label: "dashboard", full: false, cam: null, tag: "" },
-  chase: { id: "chase", label: "3D chase", full: true, cam: "chase", tag: "_3d_chase" },
-  ground: { id: "ground", label: "3D tripod", full: true, cam: "ground", tag: "_3d_tripod" },
-  onboard: { id: "onboard", label: "3D onboard", full: true, cam: "onboard", tag: "_3d_onboard" },
-  reel: { id: "reel", label: "highlight reel", full: true, cam: "chase", tag: "_highlight_reel" },
+// What an export films: layout "dash" (the dashboard as laid out on screen) or "3d" (the 3D view alone,
+// full frame), with one of the live cameras; "highlights" cuts between the others (reel).
+FV.exportView = function (layout, cam) {
+  const full = layout === "3d", reel = cam === "highlights";
+  return { full, reel, cam: reel ? "chase" : cam, tag: `${full ? "_3d" : ""}_${cam === "ground" ? "tripod" : cam}` };
 };
+FV.DASH = { full: false, reel: false, cam: null, tag: "" };
 
 FV.Exporter = class {
   constructor(app) { this.app = app; this.cancel = false; }
@@ -30,20 +29,24 @@ FV.Exporter = class {
     }
   }
 
-  // Highlight reel: the whole flight in one video, cutting between the cameras at the key moments,
-  // slow on the launch and the ejection, quick through the coast and the descent. Returns each frame's
-  // flight time and camera.
-  reelPlan(fps) {
-    const F = this.app.F, times = [], cams = [];
+  // Each frame's flight time and, with cuts, its camera. slow: the key moments slowed down and the long
+  // stretches sped up (FV.reelSegs); otherwise the current speed and Auto slow-mo settings.
+  plan(kind, fps, view, slow) {
+    const F = this.app.F, [from, to] = this.range(kind);
+    if (!slow) {
+      const times = this.frameTimes(from, to, fps);
+      return { times, cams: view.reel ? times.map((t) => FV.liveCamAt(F, t)) : null };
+    }
+    const times = [], cams = [];
     for (const [a0, b0, cam, speed] of FV.reelSegs(F)) {
-      const a = Math.max(a0, F.tMin, -2.2), b = Math.min(b0, F.tMax);
+      const a = Math.max(a0, F.tMin, from), b = Math.min(b0, F.tMax, to);
       for (let t = a; t < b; t += speed / fps) { times.push(t); cams.push(cam); }
     }
     return { times, cams };
   }
 
   // Flight times of each video frame, using the current speed and auto slow-mo settings.
-  frameTimes(a, b, fps, max = 20000) {
+  frameTimes(a, b, fps, max = 120000) {
     const tl = new FV.Timeline();
     tl.speed = this.app.tl.speed;
     tl.auto = this.app.tl.auto;
@@ -59,7 +62,7 @@ FV.Exporter = class {
 
   // Lay out for a W x H device-px output, run fn, restore. cine: render the 3D view at output
   // resolution. A full-frame view sizes the 3D canvas to the whole output and switches its camera.
-  async atSize(W, H, fn, cine, view = FV.EXPORT_VIEWS.dash) {
+  async atSize(W, H, fn, cine, view = FV.DASH) {
     const app = this.app, sc = app.scene, dpr = devicePixelRatio;
     const oldMode = sc.mode, oldRest = sc.REST, oldQ = sc.qi;
     await sc.env.ready; // photo textures decoded
@@ -99,7 +102,7 @@ FV.Exporter = class {
   // Output size: 1920x1080, or 3840x2160 for a cinematic 4K export.
   size(o) { return o && o.res === "4k" ? [3840, 2160] : [1920, 1080]; }
 
-  composite(out, view = FV.EXPORT_VIEWS.dash) {
+  composite(out, view = FV.DASH) {
     const app = this.app, c = out.getContext("2d");
     if (view.full) {
       c.drawImage(app.el.c3d, 0, 0, out.width, out.height);
@@ -133,13 +136,14 @@ FV.Exporter = class {
     c.restore();
   }
 
-  async png(o, progress, view = FV.EXPORT_VIEWS.dash) {
+  async png(o, progress, view = FV.DASH) {
     this.progress = progress;
     const t = this.app.tl.t, [W, H] = this.size(o);
+    if (view.reel) view = { ...view, cam: FV.liveCamAt(this.app.F, t) };
     const ft = this.frameTimes(t, Math.min(this.app.F.tMax, t + 1), 30, 2);
     const dt = ft.length > 1 ? ft[1] - ft[0] : 1 / 30;
     await this.atSize(W, H, async () => {
-      await this.frame(t, dt, o, async (k, n) => { progress(k / n, `sample ${k} / ${n}`); await yieldUI(); return this.cancel; });
+      await this.frame(t, dt, o, async (k, n) => { progress(k / n, `Sample ${k} of ${n}`); await yieldUI(); return this.cancel; });
       const out = canvas(W, H);
       this.composite(out, view);
       if (!this.cancel) download(await new Promise((r) => out.toBlob(r, "image/png")), this.name("frame_" + tag(t) + view.tag + (o ? "_cinematic" : ""), "png"));
@@ -147,8 +151,7 @@ FV.Exporter = class {
     this.app.seek(t);
   }
 
-  // plan: { times, cams } (the highlight reel) instead of a range at the current speed.
-  async mp4(kind, fps, progress, o, view = FV.EXPORT_VIEWS.dash, plan = null) {
+  async mp4(kind, fps, progress, o, view = FV.DASH, slow = false) {
     this.progress = progress;
     if (typeof VideoEncoder === "undefined") throw new Error("This browser has no WebCodecs VideoEncoder. Use Chrome or Edge.");
     const [W, H] = this.size(o), k4 = W > 1920;
@@ -178,11 +181,9 @@ FV.Exporter = class {
     let nOut = 0;
     const cto = (ts) => (depth ? ts - Math.round(((nOut++ - depth) * 1e6) / fps) : undefined);
     const qOpt = cfg.bitrateMode === "quantizer" ? { avc: { quantizer: QP } } : {};
-    const times = plan ? plan.times : this.frameTimes(...this.range(kind), fps);
-    // The Highlights camera on a dashboard export: its cuts, frame by frame.
-    const cams = plan ? plan.cams : !view.cam && this.app.tl.reel ? times.map((t) => FV.liveCamAt(this.app.F, t)) : null;
+    const { times, cams } = this.plan(kind, fps, view, slow);
     // Soundtrack: rendered from the same frame times before the video (it takes a second or two).
-    if (this.app.el.xsound.checked) progress(0, "sound");
+    if (this.app.el.xsound.checked) progress(0, "Sound");
     const audio = this.app.el.xsound.checked ? await this.soundtrack(times, fps, view, cams) : null;
     const muxer = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec: "avc", width: W, height: H, frameRate: fps },
       ...(audio ? { audio: { codec: "opus", numberOfChannels: 2, sampleRate: 48000 } } : {}), fastStart: "in-memory", firstTimestampBehavior: "offset" });
@@ -195,6 +196,7 @@ FV.Exporter = class {
         if (!H264.isAnnexB(raw)) {
           // The browser ignored the Annex B request: pass through, starting at the first chunk with a config.
           if (!haveConfig && !meta?.decoderConfig?.description) return;
+          if (meta?.decoderConfig) meta.decoderConfig.colorSpace = BT709;
           muxer.addVideoChunk(ch, meta, undefined, cto(ch.timestamp));
           haveConfig = true;
           return;
@@ -212,7 +214,7 @@ FV.Exporter = class {
           if (!avcC) { if (ch.type === "key") throw new Error("The video encoder gave no SPS/PPS (stream setup) for the first keyframe."); return; }
           m = { decoderConfig: {
             codec: H264.codec(sps), codedWidth: W, codedHeight: H, description: avcC,
-            colorSpace: dc?.colorSpace || { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false },
+            colorSpace: BT709,
           } };
           haveConfig = true;
         }
@@ -224,8 +226,6 @@ FV.Exporter = class {
     const t0 = this.app.tl.t;
     await this.atSize(W, H, async () => {
       const out = canvas(W, H);
-      const start = performance.now();
-      const eta = (f) => { const s = ((performance.now() - start) / 1000) * (1 / f - 1); return f > 0.002 ? `, about ${s > 90 ? Math.round(s / 60) + " min" : Math.round(s) + " s"} left` : ""; };
       for (let i = 0; i < times.length; i++) {
         if (this.cancel || err) break;
         const dt = (times[i + 1] ?? times[i] + (times[i] - (times[i - 1] ?? times[i] - 1 / fps))) - times[i];
@@ -233,7 +233,7 @@ FV.Exporter = class {
         if (cams && cams[i] !== this.app.scene.mode) this.app.scene.setMode(cams[i], true); // a cut
         await this.frame(times[i], dt, o, async (k, n) => {
           const f = (i + k / n) / times.length;
-          progress(f, `frame ${i + 1} / ${times.length}, sample ${k} / ${n}${eta(f)}`);
+          progress(f, `Frame ${i + 1} of ${times.length}`);
           await yieldUI();
           return this.cancel;
         });
@@ -243,7 +243,7 @@ FV.Exporter = class {
         enc.encode(vf, { keyFrame: i % (fps * 2) === 0, ...qOpt });
         vf.close();
         while (enc.encodeQueueSize > 4) await new Promise((r) => enc.addEventListener("dequeue", r, { once: true }));
-        if (o || i % 3 === 0) { progress((i + 1) / times.length, `frame ${i + 1} / ${times.length}${eta((i + 1) / times.length)}`); await yieldUI(); }
+        if (o || i % 3 === 0) { progress((i + 1) / times.length, `Frame ${i + 1} of ${times.length}`); await yieldUI(); }
       }
       await enc.flush();
     }, o, view);
@@ -253,7 +253,7 @@ FV.Exporter = class {
     if (!haveConfig) throw new Error("The video encoder produced no usable frames.");
     if (audio) for (const a of audio) muxer.addAudioChunkRaw(a.data, a.type, a.ts, a.dur, a.meta);
     muxer.finalize();
-    download(new Blob([muxer.target.buffer], { type: "video/mp4" }), this.name((plan ? "highlights" : kind) + "_" + fps + "fps" + (plan ? "" : view.tag) + (o ? "_cinematic_" + (k4 ? "4k" : "1080p") : ""), "mp4"));
+    download(new Blob([muxer.target.buffer], { type: "video/mp4" }), this.name(kind + "_" + fps + "fps" + view.tag + (o ? "_cinematic_" + (k4 ? "4k" : "1080p") : ""), "mp4"));
   }
 
   // The video's sound (FV.Sound.render) encoded as Opus, 48 kHz stereo: [{ data, type, ts, dur, meta }],
@@ -308,6 +308,10 @@ FV.Exporter = class {
     return `burnout_${slug ? slug + "_" : ""}${what}.${ext}`;
   }
 };
+
+// How the frames are coded, written into the MP4 so players show the right colours. The encoder's own
+// description isn't used: some report the RGB canvas they were given instead of the video they made.
+const BT709 = { primaries: "bt709", transfer: "bt709", matrix: "bt709", fullRange: false };
 
 // How many frames the encoder holds back for reordering (B-frames): 0 for Chrome, 1 for Firefox.
 async function reorderDepth(cfg) {
