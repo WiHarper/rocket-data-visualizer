@@ -118,6 +118,19 @@ FV.Scene.prototype.buildStack = function (spec) {
     Y = y0;
   }
   BL = -half - Y;
+  if (lower.length) {
+    // Its open front end, where the upper stage's motor sat: the tube's rim and inner wall down to a bulkhead
+    // with an eyebolt and two threaded rods.
+    const st = lower[0], rOut = (at) => { let d = at; for (const g of st.segs) { if (d <= g.len) return g.kind === "tube" ? g.r0 : g.r1 >= g.r0 ? FV.noseRadius(g.shape, d / g.len, g.len, g.r0, g.r1, g.param) : FV.noseRadius(g.shape, 1 - d / g.len, g.len, g.r1, g.r0, g.param); d -= g.len; } return R; };
+    const depth = Math.min(0.14, 0.5 * FV.stageLen(st)), wall = 0.06 * rOut(0) + 0.001, yb = -half - depth, rb = rOut(depth) - wall, pts = [];
+    for (let i = 0; i <= 12; i++) pts.push(new THREE.Vector2(Math.max(0.002, rOut((depth * i) / 12) - wall), -half - (depth * i) / 12));
+    const skin = inner.clone(); skin.side = THREE.DoubleSide; skin.color.set(0x6f6250);
+    add(bo, new THREE.LatheGeometry(pts, 64), skin);
+    add(bo, new THREE.RingGeometry(rOut(0) - wall, rOut(0), 64).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xa89a82, roughness: 0.8 }), -half - 0.0002);
+    add(bo, new THREE.CylinderGeometry(rb, rb, 6 * mm, 48), wood, yb);
+    add(bo, new THREE.TorusGeometry(rb * 0.2, rb * 0.045, 10, 24), metal, yb + rb * 0.24);
+    for (const sx of [-1, 1]) { const rod = add(bo, new THREE.CylinderGeometry(rb * 0.06, rb * 0.06, 14 * mm, 10), metal, yb + 8 * mm); rod.position.x = sx * rb * 0.55; }
+  }
   if (BL > 0) { const st = lower[lower.length - 1], r = Math.max(0.006, tailR(st)); this.nozzleMats.unshift(motorEnd(bo, Y, r)); this.addFlame(bo, r, Y); this.flames.reverse(); }
 
   // Rail buttons, between two fins of the lowest stage.
@@ -148,27 +161,43 @@ FV.Scene.prototype.buildStack = function (spec) {
   this.buildPad(Rl);
 };
 
-// The spent booster on its own: from the moment it is dropped it has no data, so it flies a made-up path with
-// the speed it had, tumbling, comes over the top and drifts down under its own parachute.
+// The spent booster on its own. It has no data, so its path is made up. Until the second motor lights it
+// slides back from the upper stage, slowly at first: both are coasting and slow down almost alike. After
+// that it flies on with the speed it had, starts to tumble, comes over the top and drifts down under its own
+// parachute.
+FV.boosterGap = (s) => 0.5 * s + 1.3 * s * s; // metres behind, s seconds after separation
 FV.Scene.prototype.planBooster = function () {
   this.bpath = null;
   if (!this.booster || this.tStage == null) return;
-  const F = this.F, t0 = this.tStage, e = 0.1, dt = 1 / 30, A = FV.trackAt(F, t0 - e), B = FV.trackAt(F, t0 + e);
-  const P = this.pose(FV.sample(F, t0 - 0.02)), c = P.pos.clone().addScaledVector(P.axis, this.boosterC);
-  const v = new THREE.Vector3((B[0] - A[0]) / (2 * e), (FV.viewAlt(F, t0) - FV.viewAlt(F, t0 - 2 * e)) / (2 * e), -(B[1] - A[1]) / (2 * e)).addScaledVector(P.axis, -3);
-  const p = c.clone(), pos = [], W = this.env.wind;
-  let open = null, n = 0;
+  const F = this.F, t0 = this.tStage, lit = Math.max(t0, this.burns[1][0]), dt = 1 / 30, W = this.env.wind;
+  // The middle of the booster while it slides back: where it would be still attached, less the gap.
+  const near = (t) => { const P = this.pose(FV.sample(F, t)); return P.pos.addScaledVector(P.axis, -this.tailToCg - this.BL / 2 - FV.boosterGap(t - t0)); };
+  const pos = [], n0 = Math.ceil((lit - t0) / dt);
+  let p = near(t0);
+  for (let k = 0; k <= n0; k++) { p = near(t0 + k * dt); pos.push(p.x, p.y, p.z); }
+  const e = 0.1, v = near(t0 + n0 * dt).sub(near(t0 + n0 * dt - e)).divideScalar(e), axis = this.pose(FV.sample(F, t0)).axis;
+  let open = null, n = n0;
   for (; n < 60000; n++) {
-    pos.push(p.x, p.y, p.z);
     if (open == null && v.y < 0) open = n * dt + 1;
-    const chute = open != null && n * dt > open, air = Math.exp(-Math.max(0, p.y) / 8500), k = (chute ? 0.055 : 0.0011) * air, sp = v.length();
-    const damp = 1 / (1 + k * sp * dt); // implicit drag: stable when the parachute snaps open
-    v.y -= FV.G * dt; v.multiplyScalar(damp);
+    const s = (n - n0) * dt, chute = open != null && n * dt > open, air = Math.exp(-Math.max(0, p.y) / 8500);
+    const k = (chute ? 0.055 : 0.0002 + 0.0009 * Math.min(1, s / 5)) * air, sp = v.length(); // more drag as it turns sideways
+    v.y -= FV.G * dt; v.multiplyScalar(1 / (1 + k * sp * dt)); // implicit drag: stable when the parachute snaps open
     if (chute) { v.x += (W.x * 2 - v.x) * 0.5 * dt; v.z += (W.z * 2 - v.z) * 0.5 * dt; }
     p.addScaledVector(v, dt);
+    pos.push(p.x, p.y, p.z);
     if (p.y < this.env.groundY(p.x, p.z) + this.R) break;
   }
-  this.bpath = { t0, dt, pos: new Float32Array(pos), n, open: open ?? Infinity, axis: P.axis.clone(), q: this.toThreeQuat(FV.viewQuat(F, t0)) };
+  this.bpath = { t0, dt, lit: lit - t0, pos: new Float32Array(pos), n: pos.length / 3 - 1, open: open ?? Infinity, axis: axis.clone(), q: this.toThreeQuat(FV.viewQuat(F, t0)) };
+};
+
+// While the booster is close, the chase camera frames both: how much (0 to 1), and how far below the upper
+// stage's middle to look.
+FV.Scene.prototype.stackView = function (t) {
+  if (!this.BL) return { k: 0, down: 0, back: 0 };
+  if (this.tStage == null || t <= this.tStage) return { k: 1, down: this.BL / 2, back: 0 };
+  const lit = Math.max(this.tStage, this.burns[1][0]), ease = (x) => { const u = Math.min(1, Math.max(0, x)); return u * u * (3 - 2 * u); };
+  const k = 1 - ease((t - lit - 0.1) / 0.9);
+  return { k, down: (k * (this.BL + FV.boosterGap(Math.min(t, lit) - this.tStage))) / 2, back: 0.45 * k * ease((t - this.tStage) / 1.1) };
 };
 
 FV.Scene.prototype.updateBooster = function (t) {
@@ -182,7 +211,7 @@ FV.Scene.prototype.updateBooster = function (t) {
   b.visible = c.distanceTo(this.camera.position) < 4000;
   const ease = (x) => { const w = Math.min(1, Math.max(0, x)); return w * w * (3 - 2 * w); };
   const side = new THREE.Vector3(0.6, 0.1, 0.8).cross(bp.axis).normalize();
-  const tumble = new THREE.Quaternion().setFromAxisAngle(side, 0.9 * Math.max(0, s - 0.6 + 0.6 * Math.exp(-s / 0.6))).multiply(bp.q);
+  const tumble = new THREE.Quaternion().setFromAxisAngle(side, 0.02 * Math.min(s, 3) + 0.8 * (() => { const x = Math.max(0, s - bp.lit); return x - 1.5 + 1.5 * Math.exp(-x / 1.5); })()).multiply(bp.q);
   const hang = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.1 * Math.sin(1.9 * t), 0.2 * t, 0.08 * Math.sin(1.5 * t + 1), "YXZ"));
   const q = tumble.slerp(hang, ease((s - bp.open) / 1.5));
   if (landed) { q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2); c.y = this.env.groundY(c.x, c.z) + this.R; }

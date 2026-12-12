@@ -76,7 +76,9 @@ FV.Cinematic = class {
     const ts = Math.max(F.tMin, Math.min(F.tMax, t + shutter * ((k - 1 + halton(k, 7)) / n - 0.5)));
     const s = FV.sample(F, ts);
     if (sc.mode === "chase") s.chase = FV.chaseAt(F, ts, +app.el.chase.value);
+    sc.env.cloudSeed = k; // another grain each time: the average has none
     sc.update(s, ts, true);
+    sc.env.cloudSeed = 0;
     const pos0 = cam.position.clone(), q0 = cam.quaternion.clone();
     if (dof) {
       // Lens: move the camera over the aperture, keep the rocket in focus.

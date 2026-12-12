@@ -5,25 +5,27 @@
 // events (burnout, ejection shock, landing); they never move the rocket.
 "use strict";
 
-// Cloud shadows (cinematic): materials with FV_CLOUDS defined dim the sun (directional light 0) by a
+// Cloud shadows: materials with FV_CLOUDS defined dim the sun (directional light 0) by the
 // clouds of clouds.js (the same field), projected along the sun and drifting with the wind. Patched into three's
-// shared shader chunks once; it only compiles in where the define is set (FV.Scene.setCinematicScene).
-FV.CLOUD_U = { fvCloudTex: { value: null }, fvCloud: { value: new THREE.Vector4(0, 0, 0, 0.72) }, fvSunDir: { value: new THREE.Vector3(0, 1, 0) } };
+// shared shader chunks once; it only compiles in where the define is set (shadeByClouds).
+FV.CLOUD_U = { fvCloudTex: { value: null }, fvCloud: { value: new THREE.Vector4(0, 0, 0, 0.72) }, fvSunDir: { value: new THREE.Vector3(0, 1, 0) }, fvCloudOff: { value: new THREE.Vector2() } };
 (() => {
   const C = THREE.ShaderChunk, on = "#if defined( FV_CLOUDS ) && defined( USE_SHADOWMAP )";
   C.shadowmap_pars_vertex += `\n${on}\nvarying vec3 vFvCW;\n#endif\n`;
   C.worldpos_vertex += `\n${on}\nvFvCW = worldPosition.xyz;\n#endif\n`;
   C.shadowmap_pars_fragment += `\n${on}
-varying vec3 vFvCW; uniform vec4 fvCloud; uniform vec3 fvSunDir;
+varying vec3 vFvCW; uniform vec4 fvCloud; uniform vec3 fvSunDir; uniform vec2 fvCloudOff;
 // The ground shader already uses 15 of the 16 texture units: it points this at its own noise texture.
 #ifndef FV_CLOUD_SAMPLER
 uniform sampler2D fvCloudTex;
 #define FV_CLOUD_SAMPLER fvCloudTex
 #endif
 ${FV.CLOUD_FIELD("FV_CLOUD_SAMPLER")}
+${FV.CLOUD_INSIDE("FV_CLOUD_SAMPLER", false, FV.CLOUD.cover + 0.02, FV.CLOUD.cover + 0.1)}
 float fvCloudShade(vec3 w) {
-  vec2 q = w.xz + fvSunDir.xz / max(fvSunDir.y, 0.12) * (${(FV.CLOUD.base + 300).toFixed(1)} - w.y) + fvCloud.xy;
-  return 1.0 - fvCloud.w * smoothstep(${(FV.CLOUD.cover + 0.02).toFixed(3)}, ${(FV.CLOUD.cover + 0.09).toFixed(3)}, fvCloudField(q));
+  if (w.y > ${FV.CLOUD.base.toFixed(1)}) return 1.0;
+  vec2 q = w.xz + fvSunDir.xz / max(fvSunDir.y, 0.12) * (${(FV.CLOUD.base + 300).toFixed(1)} - w.y) + fvCloud.xy; // (fvCloud.xy: offset less drift)
+  return 1.0 - fvCloud.w * cloudIn(q - fvCloudOff, fvCloudOff);
 }
 #endif\n`;
   const k = "getDirectionalLightInfo( directionalLight, directLight );";
@@ -180,7 +182,7 @@ FV.Scene = class {
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFShadowMap; // soft edges from shadow.radius
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.01, 30000);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.01, 1.5e6); // to the horizon from 100 km up
     this.controls = new THREE.OrbitControls(this.camera, canvas);
     this.controls.enableDamping = false;
     this.controls.zoomSpeed = 1.2;
@@ -193,6 +195,8 @@ FV.Scene = class {
     // Scenery and image-based lighting from the sky photo; the photo's sun is a real light.
     this.env = new FV.Env(r);
     this.scene.add(this.env.group);
+    this.env.earth.receiveShadow = true; // (so that it takes the clouds' shadows)
+    this.shadeByClouds(this.env.group);
     this.scene.fog = new THREE.FogExp2(0xffffff, 1.25e-4);
     this.scene.environmentIntensity = 1;
     // Sun with an 8k shadow map over the pad area.
@@ -1048,6 +1052,10 @@ FV.Scene = class {
         for (let i = 0; i < n; i++) emit(o.clone().add(sph(0.02)), sph(1).multiplyScalar(1 + rnd() * 3), at + rnd() * 0.06, 6 + rnd() * 5, 0.06, 0.4, 0.4, 0.3, [0.8, 0.79, 0.77]);
       };
       if (this.tMain != null) puff(this.tMain, 140);
+      if (this.tStage != null) {
+        const s = FV.sample(F, this.tStage), P = this.pose(s), o = P.pos.clone().addScaledVector(P.axis, -this.tailToCg);
+        for (let i = 0; i < 90; i++) emit(o.clone().add(sph(0.03)), sph(1).multiplyScalar(0.5 + rnd() * 2), this.tStage + rnd() * 0.05, 2 + rnd() * 2, 0.05, 0.25, 0.3, 0.25, [0.8, 0.79, 0.77]);
+      }
       for (let i = 0; i < 220; i++) emit(top.clone().add(sph(0.02)), sph(1).multiplyScalar(1 + rnd() * 3).addScaledVector(P.axis, 2), this.tEj + rnd() * 0.06, 8 + rnd() * 6, 0.06, 0.5, 0.42, 0.3, [0.8, 0.79, 0.77]);
     }
     // Dust kicked up where the rocket lands.
@@ -1296,7 +1304,7 @@ FV.Scene = class {
     this.controls.target.copy(p).y -= this.REST;
     // Further back for a longer rocket (the 2 ft one at 1).
     const back = Math.min(5.5, Math.max(0.8, (this.Lall || 0.61) / 0.61 * (this.BL ? 0.75 : 1)));
-    if (this.BL) p.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(this.rocket.quaternion), (-this.BL / 2) * this.boosterOn(this.F ? this.lastT ?? -1 : -1));
+    if (this.BL) p.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(this.rocket.quaternion), -this.stackView(this.lastT ?? -1).down);
     this.camera.position.copy(p).add(new THREE.Vector3(1.2 * back, 0.28 - this.REST, 1.45 * back));
     this.anchor = p.clone();
     this.zoom = 1;
@@ -1391,14 +1399,15 @@ FV.Scene = class {
       // The camera tracks an anchor: the rocket minus the acceleration-driven chase offset
       // (ENU -> three.js), so the rocket moves within the frame.
       const anchor = this.rocket.position.clone();
-      if (this.BL) anchor.addScaledVector(P.axis, (-this.BL / 2) * this.boosterOn(t)); // the middle of the whole stack
+      const sv = this.stackView(t);
+      if (sv.down) anchor.addScaledVector(P.axis, -sv.down); // the middle of the whole stack
       if (s.chase) anchor.sub(new THREE.Vector3(s.chase[0], s.chase[2], -s.chase[1]));
       // Under the chute: frame rocket and canopy together (aim higher, step back), until it lands.
       const land = F.ev.landing ?? Infinity;
       const frame = Math.min(1, Math.max(0, (t - this.tOpen - 0.2) / 1.2)) * (1 - Math.min(1, Math.max(0, (t - land - 0.5) / 1.5)));
       const fr = frame * frame * (3 - 2 * frame);
       anchor.y += 0.3 * fr * k;
-      const zoom = 1 + 0.8 * fr;
+      const zoom = (1 + 0.8 * fr) * (1 + sv.back);
       if (!this.anchor) this.anchor = anchor.clone();
       this.camera.position.add(anchor.clone().sub(this.anchor));
       this.controls.target.copy(anchor).y -= this.REST;
@@ -1424,16 +1433,12 @@ FV.Scene = class {
     if (!noRender) this.render(false, t);
   }
 
-  // High up, the view reaches the horizon hundreds of kilometres away, and the haze turns blue.
+  // What changes as the camera climbs: the haze turns blue, and contact shading (for things a few metres away;
+  // on ground far below it only leaves a weave) fades out.
   reach() {
-    const h = this.camera.position.y, far = h > 1000 ? 1.5e6 : this.cineOn ? 40000 : 30000;
-    if (this.camera.far !== far) {
-      this.camera.far = far;
-      this.camera.updateProjectionMatrix();
-      for (const m of [this.aoPass.gtaoMaterial, this.aoPass.pdMaterial]) m.uniforms.fvFar.value = far;
-    }
-    // Contact shading is for things a few metres away; on ground kilometres below it only leaves a weave.
-    this.aoPass.enabled = this.q.ao && h < 600;
+    const h = this.camera.position.y, ao = 1 - Math.min(1, Math.max(0, (h - 40) / 160));
+    this.aoPass.enabled = this.q.ao && ao > 0;
+    this.aoPass.blendIntensity = 0.9 * ao;
     this.scene.fog.color.copy(this.env.hazeAt(h));
     this.env.fogDensity = this.scene.fog.density;
   }
@@ -1613,6 +1618,23 @@ FV.Scene = class {
     this.strand(this.drogueLines.children[6], tow, junction, 0.001 * k);
   }
 
+  // Let the clouds' shadows fall on everything under root. (Shared by the live and the cinematic view.)
+  shadeByClouds(root) {
+    const E = this.env, U = FV.CLOUD_U;
+    U.fvCloudTex.value = E.noiseTex; U.fvSunDir.value = E.sunDir; U.fvCloudOff.value = E.clouds.offset;
+    root.traverse((o) => {
+      for (const m of o.isMesh ? (Array.isArray(o.material) ? o.material : [o.material]) : []) {
+        if (!m.isMeshStandardMaterial || m.userData.fvCloudPatched) continue;
+        const prev = m.onBeforeCompile;
+        m.onBeforeCompile = function (sh, r) { if (prev) prev.call(this, sh, r); Object.assign(sh.uniforms, FV.CLOUD_U); };
+        m.userData.fvCloudPatched = true;
+        m.defines = m.defines || {};
+        m.defines.FV_CLOUDS = "";
+        m.needsUpdate = true;
+      }
+    });
+  }
+
   // Cinematic scenery on or off (after env.loadCinematic): 4K ground photos, terrain and plants
   // reaching much further, a camera range to match with lighter haze, sun shadows over a wider area
   // from a sharper map, and finer ambient occlusion. Soft shadow edges come from FV.Cinematic, which
@@ -1631,25 +1653,7 @@ FV.Scene = class {
     this.bounce.groundColor.setRGB(0.34, 0.27, 0.19).multiplyScalar((E.skyIrr + E.sunIrr) * 0.7);
     this.scene.environmentIntensity = on ? 0.3 : 1;
     this.grade.uniforms.uSat.value = on ? 0.98 : 1.06; // (cinematic's light is richer by itself: this matches the live view)
-    FV.CLOUD_U.fvCloudTex.value = E.noiseTex;
-    FV.CLOUD_U.fvSunDir.value = E.sunDir;
-    this.scene.traverse((o) => {
-      const ms = o.isMesh ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
-      for (const m of ms) {
-        if (!m.isMeshStandardMaterial) continue;
-        if (!m.userData.fvCloudPatched) {
-          const prev = m.onBeforeCompile;
-          m.onBeforeCompile = function (sh, r) { if (prev) prev.call(this, sh, r); Object.assign(sh.uniforms, FV.CLOUD_U); };
-          m.userData.fvCloudPatched = true;
-        }
-        m.defines = m.defines || {};
-        if (on) m.defines.FV_CLOUDS = ""; else delete m.defines.FV_CLOUDS;
-        m.needsUpdate = true;
-      }
-    });
-    this.camera.far = on ? 40000 : 30000;
-    this.camera.updateProjectionMatrix();
-    for (const m of [this.aoPass.gtaoMaterial, this.aoPass.pdMaterial]) m.uniforms.fvFar.value = this.camera.far;
+    this.shadeByClouds(this.scene);
     this.aoPass.updateGtaoMaterial({ samples: on ? 32 : 16 });
     // The motor flame casts shadows (rod, deflector, the rocket on the ground) at ignition.
     const gl = this.glow;
@@ -1702,6 +1706,7 @@ FV.Scene = class {
     this.aoPass.enabled = q.ao;
     this.bloom.enabled = q.bloom;
     this.env.setDetail(q.plants || "full");
+    this.env.cloudDiv = i <= 1 ? 2 : i === 2 ? 2 : 2.5; // the cloud picture's share of the view's resolution
     // Multisampling of the scene target (the depth texture comes along); a change rebuilds the targets.
     const ms = q.msaa ?? 4, C = this.composer;
     for (const rt of [C.renderTarget1, C.renderTarget2]) if (rt.samples !== ms) { rt.samples = ms; rt.dispose(); }

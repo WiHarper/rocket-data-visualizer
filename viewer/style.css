@@ -69,6 +69,7 @@ button.key { font: 500 14px Roboto, "Segoe UI", system-ui, sans-serif; width: 28
 .seg button[hidden] { display: none; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button.on { background: var(--accent); color: var(--on-accent); }
+.seg button:hover:not(:disabled) { border-color: var(--line); } /* (its only border is the divider on its left) */
 .seg button:hover:not(.on) { background: var(--raised2); color: var(--strong); }
 
 /* Scrubber with event marks */

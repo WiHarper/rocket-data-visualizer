@@ -37,12 +37,13 @@ Plain scripts, loaded in this order by `index.html`. Everything hangs off one gl
 ## The 3D view
 
 - The renderer uses a logarithmic depth buffer, so a bolt 1 cm away and the horizon hundreds of kilometres away both sort correctly. `polygonOffset` has no effect with it. Lift overlapping surfaces apart instead.
-- Terrain is modelled out to 25 km. Above 1 km a curved disc in the same material continues it for 1,200 km.
+- Terrain is modelled out to 25 km. A curved disc in the same material continues it for 1,200 km.
+- Nothing should switch on or off at a set height, because it shows as a pop. Fade it, or leave it on.
 - Things laid on the ground must use `env.meshY` (the drawn mesh), not `env.H` (the height function). They differ on slopes far out.
 - The site's layout depends on the order of calls to `env.rnd()`. New scenery should save and restore `env.seed`, as `buildOutskirts` does.
 - Shaders are compiled behind the loading screen by `scene.warm()`. A shader first used in flight would freeze playback for a moment.
 
-**Clouds.** Cumulus clouds come from one density field. At start-up it is drawn into two pictures: the whole sky as seen from the pad, and the same clouds from above. Near the ground, the sky shader only looks up the first picture. From 400 m up, it marches through the cloud layer live, using the second picture as a map. Three thin layers sit above, at 4.6, 6.9 and 9.8 km.
+**Clouds.** Cumulus clouds come from one density field. At start-up it is drawn into two pictures: the whole sky as seen from the pad, and the same clouds from above. Near the ground, the sky shader only looks up the first picture. From 400 m up, the clouds within 24 km are marched live into a half-size picture that is laid over the scene once, for sky and ground alike. Further ones come from the second picture, filtered, because clouds smaller than the march's steps would flicker. All of these, and the shadows on the ground, take the layout from one function (`cloudIn`), so they agree. Three thin layers sit above, at 4.6, 6.9 and 9.8 km.
 
 **Auto quality** times a few frames to pick a level. While playing it steps down below 40 fps, or when more than 7% of the time goes to stutters in two of three windows. It steps up only after timing a frame to see if the next level fits.
 

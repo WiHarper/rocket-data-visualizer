@@ -691,13 +691,13 @@ FV.Import = (() => {
     const tApo = tb[ia], apo = derivedAcc ? median(Array.from(agl.subarray(Math.max(0, ia - 2), ia + 3))) : agl[ia];
     checkFlight(tb, agl, tLaunch, tApo, apo, vz);
     // A second burn on the way up (two stages): another push of 3 g for 0.4 s. The booster is dropped when the
-    // log says, else as the second motor lights.
+    // log says, else a moment before the second motor lights.
     let burn2 = null, tStage = said(/stag|separat|sustainer/i);
     if (!derivedAcc && tBurn != null) {
       const [a] = firstSustained(ti, Array.from(az, (v, i) => v >= 3 * G && ti[i] < tApo - 2), 0.4, tBurn + 0.5);
       if (a != null) { const [b] = firstSustained(ti, Array.from(az, (v) => v < 0), 0.05, a + 0.3); burn2 = [a, b ?? a + 2]; }
     }
-    if (!burn2) tStage = null; else if (tStage == null || tStage < tBurn || tStage > burn2[1]) tStage = burn2[0];
+    if (!burn2) tStage = null; else if (tStage == null || tStage < tBurn || tStage > burn2[1]) tStage = Math.max(tBurn + 0.2, burn2[0] - 1.2);
     let ish = null;
     if (!derivedAcc) { let m = Infinity; for (let i = 0; i < ti.length; i++) if (ti[i] >= tApo - 3 && ti[i] <= Math.min(tApo + 15, (tMain ?? Infinity) - 1) && az[i] < m) { m = az[i]; ish = i; } }
     // The strongest pull against the axis is the chute opening (the lines going taut). When the
