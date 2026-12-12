@@ -97,6 +97,8 @@ FV.Scene.prototype.buildStack = function (spec) {
   add(hi, new THREE.CylinderGeometry(rj * 0.955, rj * 0.955, cl, 48, 1, true), new THREE.MeshStandardMaterial({ color: 0xc9b48c, roughness: 0.8 }), yj - cl / 2 + 0.01);
   add(hi, new THREE.CylinderGeometry(rj * 0.95, rj * 0.95, 6 * mm, 48), wood, yj - cl + 0.013);
   add(hi, new THREE.TorusGeometry(rj * 0.18, rj * 0.035, 8, 20), metal, yj - cl + 0.01 - rj * 0.2);
+  this.eyes = { lo: yj - 0.16 + rj * 0.38, hi: yj - cl + 0.01 - rj * 0.38, r: rj * 0.95 };
+  lo.add(FV.cordKnot(rj, this.eyes.lo)); hi.add(FV.cordKnot(rj, this.eyes.hi));
 
   // Motor end of a stage: a closure, the casing and a nozzle.
   const motorEnd = (grp, Y, r) => {
@@ -131,6 +133,8 @@ FV.Scene.prototype.buildStack = function (spec) {
     add(bo, new THREE.RingGeometry(rOut(0) - wall, rOut(0), 64).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xa89a82, roughness: 0.8 }), -half - 0.0002);
     add(bo, new THREE.CylinderGeometry(rb, rb, 6 * mm, 48), wood, yb);
     add(bo, new THREE.TorusGeometry(rb * 0.2, rb * 0.045, 10, 24), metal, yb + rb * 0.24);
+    this.bEye = { eye: yb + rb * 0.44, top: -half, r: rOut(0) - wall };
+    bo.add(FV.cordKnot(rb, this.bEye.eye));
     for (const sx of [-1, 1]) { const rod = add(bo, new THREE.CylinderGeometry(rb * 0.06, rb * 0.06, 14 * mm, 10), metal, yb + 8 * mm); rod.position.x = sx * rb * 0.55; }
   }
   if (BL > 0) { const st = lower[lower.length - 1], r = Math.max(0.006, tailR(st)); this.nozzleMats.unshift(motorEnd(bo, Y, r)); this.addFlame(bo, r, Y); this.flames.reverse(); }
@@ -140,8 +144,11 @@ FV.Scene.prototype.buildStack = function (spec) {
   const lugA = f0 ? Math.PI / f0.n + (f0.rot || 0) : 0, lugDir = new THREE.Vector3(Math.cos(lugA), 0, -Math.sin(lugA)), Ltot = L + BL;
   if (Ltot > 0.9) {
     const btn = new THREE.LatheGeometry([[0.001, 0], [5, 0], [5, 2], [3.5, 2.6], [3.5, 5], [8, 5.2], [8, 7.5], [0.001, 7.6]].map(([a, b]) => new THREE.Vector2(a * mm, b * mm)), 24).rotateZ(-Math.PI / 2), bm = new THREE.MeshPhysicalMaterial({ color: 0x1b1c1e, roughness: 0.35, clearcoat: 0.4 });
-    const ytop = lower.length ? Y + FV.stageLen(last) : half, ats = last.rail?.length ? last.rail.map((r) => r.at) : [FV.stageLen(last) * 0.4, f0 ? f0.at - 0.04 : FV.stageLen(last) * 0.85];
-    for (const at of ats) { const m = new THREE.Mesh(btn, bm); m.position.copy(lugDir).multiplyScalar(Rl - 0.5 * mm).setY(ytop - at); m.rotation.y = lugA; grp.add(m); }
+    // Where the design has them, each on the section it is on; else two, below the joint.
+    const ytop = lower.length ? Y + FV.stageLen(last) : half, low = f0 ? f0.at - 0.04 : FV.stageLen(last) * 0.85;
+    const ats = last.rail?.length ? last.rail.map((r) => r.at) : [lower.length ? FV.stageLen(last) * 0.4 : Math.max(L * 0.4, Math.min(joint + 0.08, low)), low];
+    const rAt = (at) => { let d = at; for (const g of last.segs) { if (d <= g.len) return g.kind === "tube" ? g.r0 : g.r0 + ((g.r1 - g.r0) * d) / g.len; d -= g.len; } return Rl; };
+    for (const at of ats) { const m = new THREE.Mesh(btn, bm); m.position.copy(lugDir).multiplyScalar(rAt(at) - 0.5 * mm).setY(ytop - at); m.rotation.y = lugA; (!lower.length && at < joint ? hi : grp).add(m); }
   }
 
   // Onboard camera fairing, above the joint, over a gap between the upper stage's fins.
@@ -206,7 +213,7 @@ FV.Scene.prototype.updateBooster = function (t) {
   const b = this.booster;
   if (!b) return;
   const bp = this.bpath;
-  if (!bp || t < bp.t0) { b.visible = true; b.position.copy(this.lower.position); b.quaternion.copy(this.lower.quaternion); if (this.bchute) this.bchute.visible = false; return; }
+  if (!bp || t < bp.t0) { b.visible = true; b.position.copy(this.lower.position); b.quaternion.copy(this.lower.quaternion); if (this.bchute) this.bchute.visible = this.bcord.visible = false; return; }
   const u = Math.min(bp.n - 0.001, (t - bp.t0) / bp.dt), i = Math.max(0, Math.floor(u)), f = u - i, j = Math.min(bp.n, i + 1), at = (k) => bp.pos[3 * i + k] + (bp.pos[3 * j + k] - bp.pos[3 * i + k]) * f;
   const c = new THREE.Vector3(at(0), at(1), at(2)), s = t - bp.t0, landed = u >= bp.n - 0.01, up = new THREE.Vector3(0, 1, 0);
   // Far away it is less than a pixel.
@@ -221,23 +228,27 @@ FV.Scene.prototype.updateBooster = function (t) {
   b.position.copy(c).sub(new THREE.Vector3(0, this.boosterC, 0).applyQuaternion(q));
   const ch = this.bchute;
   if (!ch) return;
-  ch.visible = b.visible && s > bp.open && !landed;
+  ch.visible = this.bcord.visible = b.visible && s > bp.open && !landed;
   if (!ch.visible) return;
   const k = 0.15 + 0.85 * ease((s - bp.open) / 0.9), head = c.clone().add(new THREE.Vector3(0, this.BL / 2, 0).applyQuaternion(q));
   ch.position.copy(head).addScaledVector(up, 0.5);
   ch.scale.set(k, 0.4 + 0.6 * k, k);
+  // Its cord, from the eyebolt inside the booster's front end.
+  const E = this.bEye, pts = [...this.cordOut(b.position, q, 1, E.eye, E.top, E.r, ch.position), ch.position];
+  for (let i = 0; i < 2; i++) this.strand(this.bcord.children[i], pts[i], pts[i + 1], 0.0014);
 };
 
-// The booster's parachute: canopy, lines and cord as one piece, its foot at the booster's top.
+// The booster's parachute: canopy and lines as one piece, and the cord down to the booster.
 FV.Scene.prototype.buildBoosterChute = function () {
-  this.bchute = null;
+  this.bchute = this.bcord = null;
   if (!this.booster) return;
   const g = new THREE.Group(), m = this.canopy.material.clone(), r = this.Rc * 1.1, h = 1.3 * r * 2, line = new THREE.MeshStandardMaterial({ color: 0xece6d8, roughness: 0.7 }), unit = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0);
   m.color.set(0xffb070);
   const c = new THREE.Mesh(this.drogueCanopy.geometry, m); c.scale.setScalar(1.1); c.position.y = h; c.castShadow = true; g.add(c);
   for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2, s = new THREE.Mesh(unit, line); this.strand(s, new THREE.Vector3(0, 0, 0), new THREE.Vector3(Math.cos(a) * r, h, Math.sin(a) * r), 0.0006); g.add(s); }
-  const s = new THREE.Mesh(unit, new THREE.MeshStandardMaterial({ color: 0xe8b830, roughness: 0.6 })); this.strand(s, new THREE.Vector3(0, -0.5, 0), new THREE.Vector3(0, 0, 0), 0.0014); g.add(s);
-  g.visible = false;
+  const cm = new THREE.MeshStandardMaterial({ color: 0xe8b830, roughness: 0.6 });
+  this.bcord = new THREE.Group(); this.bcord.add(new THREE.Mesh(unit, cm), new THREE.Mesh(unit, cm));
+  g.visible = this.bcord.visible = false;
   this.bchute = g;
-  this.world.add(g);
+  this.world.add(g, this.bcord);
 };

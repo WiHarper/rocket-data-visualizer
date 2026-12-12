@@ -543,6 +543,9 @@ FV.Scene = class {
       const by = body + cpl - cl + 0.012;
       cyl(R * 0.955, 6 * mm, wood, by, hi, 48);
       const e2 = new THREE.Mesh(new THREE.TorusGeometry(R * 0.18, R * 0.035, 8, 20), metal); e2.position.y = by - R * 0.2; hi.add(e2);
+      // Where the shock cord is tied: the far side of each eyebolt (rocket frame; see updateRecovery).
+      this.eyes = { lo: body + cpl - 0.16 + R * 0.38 - L / 2, hi: by - R * 0.38 - L / 2, r: R * 0.95 };
+      for (const [g, y] of [[lo, this.eyes.lo], [hi, this.eyes.hi]]) g.add(FV.cordKnot(R, y + L / 2));
       for (const s of [-1, 1]) { const rod = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.04, R * 0.04, 8 * mm, 8), metal); rod.position.set(s * R * 0.45, by - 4 * mm, 0); hi.add(rod); }
     }
     cyl(R, band, accent, body + cpl + pay - band / 2, hi);
@@ -1544,7 +1547,6 @@ FV.Scene = class {
     if (t > this.F.ev.apogee + 2 && mid.y < low) lp.y += low - mid.y;
     lw.position.copy(lp);
     lw.quaternion.copy(lq);
-    const lowTop = new THREE.Vector3(0, this.sepY * k, 0).applyQuaternion(lq).add(lp);
     const upBot = new THREE.Vector3(0, this.sepY * k, 0).applyQuaternion(rk.quaternion).add(rk.position);
 
     // Canopy above the confluence point, breathing a little; flattened on the ground after landing.
@@ -1579,18 +1581,30 @@ FV.Scene = class {
     this.swivel.visible = true;
     this.swivel.position.copy(cp);
     this.swivel.scale.setScalar(k);
-    // Shock cord: booster top -> upper section's base -> swivel, sagging between.
-    const pts = [lowTop, upBot, cp], cps = [];
-    for (let i = 0; i <= 16; i++) {
-      const f = (i / 16) * 2, j = Math.min(1, Math.floor(f)), u = f - j;
-      const p = pts[j].clone().lerp(pts[j + 1], u);
-      p.y -= 0.04 * k * Math.sin(Math.PI * u) * (1 - lying);
+    // Shock cord: the booster's eyebolt, out of its tube -> the upper section's eyebolt -> swivel, sagging
+    // between.
+    const E = this.eyes, eyeHi = new THREE.Vector3(0, E.hi * k, 0).applyQuaternion(rk.quaternion).add(rk.position);
+    const [eyeLo, mouth] = this.cordOut(lp, lq, k, E.lo, this.sepY, E.r, eyeHi), cps = [eyeLo];
+    for (const [a, b, n, sag] of [[eyeLo, mouth, 2, 0], [mouth, eyeHi, 8, 0.04], [eyeHi, cp, 6, 0.04]]) for (let i = 1; i <= n; i++) {
+      const p = a.clone().lerp(b, i / n);
+      p.y -= sag * k * Math.sin((Math.PI * i) / n) * (1 - lying) * Math.min(1, a.distanceTo(b) / (0.3 * k));
       cps.push(p);
     }
     for (let i = 0; i < 16; i++) this.strand(this.cord.children[i], cps[i], cps[i + 1], 0.0012 * k);
     this.cord.visible = true;
     if (dual && dtm < 0) this.canopy.visible = this.canopyFlat.visible = this.shrouds.visible = false;
     this.updateDrogue(t, dual, { infl: infl0, dt, conf, upBot, up, k, ck, lying, flat, sm, dtm });
+  }
+
+  // A cord tied to an eyebolt inside a tube (at height eye, the tube's mouth at height top, both in the
+  // tube's own frame, inner radius r) and leading to a point: its two first points, the eyebolt and where
+  // it leaves the tube. Straight if it can be, else over the rim.
+  cordOut(pos, quat, k, eye, top, r, to) {
+    const T = to.clone().sub(pos).applyQuaternion(quat.clone().invert()).divideScalar(k), side = Math.hypot(T.x, T.z), out = new THREE.Vector3(T.x, 0, T.z);
+    if (T.y > top) { out.multiplyScalar((top - eye) / (T.y - eye)); const s = out.length(); if (s > r) out.multiplyScalar(r / s); out.y = top; }
+    else if (side < r) out.multiplyScalar(0.5).setY((eye + T.y) / 2); // the other end is still inside the tube
+    else out.multiplyScalar(r / side).setY(top);
+    return [new THREE.Vector3(0, eye, 0), out].map((p) => p.multiplyScalar(k).applyQuaternion(quat).add(pos));
   }
 
   // The drogue flies above the joint until the main opens, then trails beside it on its cord, half
@@ -1738,6 +1752,13 @@ FV.Scene = class {
     this.camera.aspect = wCss / hCss;
     this.camera.updateProjectionMatrix();
   }
+};
+
+// The knot of a shock cord on an eyebolt of a rocket of radius R.
+FV.cordKnot = (R, y) => {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.0022, R * 0.07), 12, 10), new THREE.MeshStandardMaterial({ color: 0xe8b830, roughness: 0.6 }));
+  m.position.y = y;
+  return m;
 };
 
 // Height of a lying nose cone's axis above the ground.
