@@ -111,10 +111,11 @@ FV.LoadUI = class {
     const c = this.cfg, T = c.tables, esc = (x) => String(x).replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);
     const col = (f, j) => esc(T[f].head[j]);
     const rows = [["Time", [...new Set(T.map((_, f) => `${col(f, c.time[f].col)} (${c.time[f].unit})`))].join(", ")]];
-    rows.push(["Altitude", c.alt ? `${col(c.alt.file, c.alt.col)} (${c.alt.kind === "pressure" ? "pressure, " : ""}${c.alt.unit})` : "<b>not found</b>, pick it under Adjust columns"]);
+    rows.push(["Altitude", c.alt ? `${col(c.alt.file, c.alt.col)} (${c.alt.kind === "pressure" ? "pressure, " : ""}${c.alt.unit}${c.alt.unitSaid === false ? ", guessed from the climb" : ""})` : "<b>not found</b>, pick it under Adjust columns"]);
     rows.push(["Acceleration", c.acc ? `${c.acc.cols.filter((j) => j != null).map((j) => col(c.acc.file, j)).join(", ")} (${c.acc.unit})` : "none, worked out from altitude"]);
     rows.push(["Gyro", c.gyro ? `${c.gyro.cols.map((j) => col(c.gyro.file, j)).join(", ")} (${c.gyro.unit})` : "none"]);
     if (c.tab) rows.push(["Fin tab angle", `${col(c.tab.file, c.tab.col)} (${c.tab.unit === "rad" ? "radians" : "degrees"})`]);
+    if (c.flags?.length) rows.push(["Events", c.flags.map((f) => col(f.file, f.col)).join(", ")]);
     if (c.state || c.events) rows.push(["Flight log", [c.state && "states", c.events && "events"].filter(Boolean).join(" and ")]);
     this.found.innerHTML = `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>`;
     this.found.hidden = false;
@@ -128,7 +129,9 @@ FV.LoadUI = class {
     c.title = $("m_title").value.trim() || "Your flight";
     c.tables.forEach((T, f) => { c.time[f] = { col: fj("m_t" + f)[1], unit: $("m_tu" + f).value }; });
     const a = fj("m_alt");
-    c.alt = a ? { file: a[0], col: a[1], kind: $("m_altk").value, unit: $("m_altu").value } : null;
+    // (The note about a guessed unit stays only while the guess does.)
+    const same = a && c.alt && c.alt.file === a[0] && c.alt.col === a[1] && c.alt.unit === $("m_altu").value;
+    c.alt = a ? { file: a[0], col: a[1], kind: $("m_altk").value, unit: $("m_altu").value, unitSaid: same ? c.alt.unitSaid : true } : null;
     const triple = (p, unitId, name) => {
       const v = [0, 1, 2].map((k) => fj(p + k));
       if (v.every((x) => !x)) return null;

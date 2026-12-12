@@ -752,9 +752,12 @@ FV.Env = class {
       }
       // Ranges a few tens of kilometres long, with ridges and foothills: 0 in the valleys, 1 on the crests.
       float fvLand(vec2 p){
+        float home = 1.0 - smoothstep(38000.0, 95000.0, length(p));
         p = mat2(0.8, -0.6, 0.6, 0.8) * p;
         float a = 1.0 - abs(2.0 * texture2D(uNoise, p / 61000.0 + 0.2).r - 1.0), b = 1.0 - abs(2.0 * texture2D(uNoise, p.yx / 23000.0).r - 1.0);
-        return a * a * 0.55 + a * b * 0.35 + a * texture2D(uNoise, p / 6100.0).r * 0.2;
+        // Ranges in some regions, plains in others; ranges around the modelled ones near the pad.
+        float w = max(home, smoothstep(0.4, 0.62, texture2D(uNoise, p / 270000.0 + 0.6).r * 0.65 + texture2D(uNoise, p.yx / 88000.0).r * 0.35));
+        return (a * a * 0.55 + a * b * 0.35 + a * texture2D(uNoise, p / 6100.0).r * 0.2) * (0.16 + 0.84 * w) + 0.12 * (1.0 - w);
       }
       vec3 fvReliefN(vec2 q, vec3 N, float amp){
         float e = 3.0, h0 = fvRelief(q), hx = fvRelief(q + vec2(e, 0.0)), hz = fvRelief(q + vec2(0.0, e));
