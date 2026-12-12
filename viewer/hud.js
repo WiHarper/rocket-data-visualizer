@@ -58,8 +58,8 @@ FV.Hud = class {
     c.fillStyle = grd;
     c.fillRect(P.x, P.y - 40, P.w, P.h + 40);
 
-    const dp = (v) => (Math.abs(v) >= 1000 ? 0 : 1); // thousands: no decimals, to fit the cell
-    const sgn = (v, d) => (v >= 0 ? "+" : "-") + Math.abs(v).toFixed(Math.min(d, Math.abs(v) >= 1000 ? 0 : d));
+    const dp = (v) => (Math.abs(v) >= 1000 ? 0 : 1); // no decimals on big numbers (signed ones from 100), to fit the cell
+    const sgn = (v, d) => (v >= 0 ? "+" : "-") + Math.abs(v).toFixed(Math.abs(v) >= 100 ? 0 : d);
     const gMax = F.clip_mps2 ? Math.ceil(F.clip_mps2 / G + 1) : Math.max(5, Math.ceil(F.stats.max_axial_mps2 / G / 5) * 5);
     const vzMax = Math.max(5, F.stats.max_vz_mps), spinMax = Math.max(90, F.stats.max_spin_dps || 0);
     const cells = [

@@ -6,15 +6,15 @@ This repo is vibe-coded -- partially because I thought the final result would be
 
 ## What it does
 
-Burnout replays a rocket flight in 3D from its sensor log, next to charts of altitude, speed, acceleration, tilt and roll. It opens on a simulated flight. **Load data** opens your own CSV, which is read in the browser and never uploaded.
+Burnout replays a rocket flight in 3D from its sensor log, next to charts of altitude, speed, acceleration, tilt and roll. It opens on a simulated flight. **Load data** opens your own CSV log or OpenRocket file, which is read in the browser and never uploaded.
 
 It is one HTML page and plain JavaScript. There is no framework and no build step. You can double-click `index.html`, or use the website at <https://burnout.wilsonharper.net/>.
 
-![Boost of the simulated flight](docs/dashboard.png)
+![Boost of the simulated flight](docs/dashboard.jpg)
 
-![A barometer-only flight under its main parachute](docs/dual_deploy.png)
+![A barometer-only flight under its main parachute](docs/dual_deploy.jpg)
 
-![The 200,000 ft flight at apogee](docs/high_apogee.png)
+![The simulated 200,000 ft flight just after staging](docs/staging.jpg)
 
 ## Using it
 
@@ -43,13 +43,13 @@ On flights above 2.5 km, Highlights uses the tripod only for liftoff, because th
 
 **Charts you can add.** Sideways acceleration and pitch and yaw rate are off at first. Commanded fin angle appears when the log has a column for it (see below).
 
-**Settings** has the rocket (a 2 ft one and two 4 ft ones), time of day, theme, 3D quality and Auto slow-mo. Auto quality picks a level for your graphics card and lowers it if playback stutters.
+**Settings** has the rocket (one 2 ft, two 4 ft and a two-stage one, plus any you open from OpenRocket), time of day, theme, 3D quality and Auto slow-mo. Auto quality picks a level for your graphics card and lowers it if playback stutters.
 
 **Links.** `?flight=high&t=110&cam=onboard` opens a flight at a moment. The options are:
 
 - `flight`: `synthetic`, `stabilized` or `high`
 - `cam`: `highlights`, `chase`, `ground` or `onboard`
-- `t` (seconds), `speed`, `auto=1`, `chase` (strength), `light=midday`, `rocket=classic|delta|tabs`
+- `t` (seconds), `speed`, `auto=1`, `chase` (strength), `light=midday`, `rocket=classic|delta|tabs|twostage`
 - `win`: the charts' range, as `full`, `boost`, a number of seconds, or `a,b`
 
 ## Loading your own data
@@ -63,6 +63,10 @@ Drop files anywhere on the page. You need a time column and an altitude or press
 **Drogue and main.** If the log marks them, with `Drogue` and `Main` columns, an events file or a flight state written in words, those times are used. Otherwise Burnout looks for a descent that slows by at least 1.7 times and stays slower. If it finds neither, it shows one parachute.
 
 **Fin angle.** A column named like `tab`, `servo`, `canard` or `deflection` becomes the Commanded fin angle chart, and moves the tabs on the **Fins with roll tabs** rocket.
+
+**Two stages.** If the accelerometer shows a second burn on the way up, the flight gets the two-stage rocket. The booster drops when the log says so, in a `Staging` column or a flight state, or else when the second motor lights. You can correct the time under **Events**. After that the booster has no data, so its fall is made up.
+
+**OpenRocket files.** Opening an `.ork` file builds its rocket in 3D: nose shapes, transitions, trapezoidal, elliptical and freeform fins, and stages. You can fly one of its simulations, or put the rocket on the flight on screen. To see a real flight with your own rocket, drop the `.ork` and the log together. The simulation's curves must be saved in the file, so in OpenRocket run the simulation and save with simulation data included. Pods, side boosters and tube fins aren't drawn.
 
 **Files that aren't flights** are refused with the reason: pressure that isn't outside air, a climb or fall no rocket could make, or plain noise. Odd flights still load.
 
@@ -97,14 +101,18 @@ The launch site is loosely based on FAR in the Mojave. It isn't a map of it.
 
 ## Included flights
 
-- **`synthetic`** is a simulated model rocket with a 960 Hz IMU and a 100 Hz barometer (`prep/make_synthetic.py`).
-- **`stabilized`** is a real roll control test from December 5.
-- **`high`** is a simulated flight to 200,000 ft with a drogue and a main, at Mach 4 (`prep/make_high.py`).
+| Link | Flight |
+|---|---|
+| <https://burnout.wilsonharper.net/> | Simulated model rocket, with a 960 Hz IMU and a 100 Hz barometer (`prep/make_synthetic.py`) |
+| <https://burnout.wilsonharper.net/?flight=stabilized> | Real roll control test from December 5 |
+| <https://burnout.wilsonharper.net/?flight=high> | Simulated two-stage flight to 200,000 ft, peaking at 566 m/s² and Mach 4 (`prep/make_high.py`) |
+
+The last two aren't listed on the page, so people only find them with the link.
 
 To add one, run this and open `?flight=<id>`:
 
 ```powershell
-node tools/save_flight.js log.csv my_flight --title "My flight" --rocket tabs
+node tools/save_flight.js log.csv my_flight --title "My flight"
 ```
 
 ## Running and hosting

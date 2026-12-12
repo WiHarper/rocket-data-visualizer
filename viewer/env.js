@@ -348,9 +348,7 @@ FV.Env = class {
   // ------------------------------------------------------------ procedural textures
   // Tileable value noise (several octaves), grey.
   makeNoise(N) {
-    const c = document.createElement("canvas");
-    c.width = c.height = N;
-    const x = c.getContext("2d"), img = x.createImageData(N, N), acc = new Float32Array(N * N);
+    const acc = new Float32Array(N * N);
     let amp = 1, tot = 0;
     for (let cells = 4; cells <= 64; cells *= 2, amp *= 0.55) {
       const g = new Float32Array(cells * cells).map(() => this.rnd());
@@ -364,14 +362,20 @@ FV.Env = class {
       }
       tot += amp;
     }
+    // Half floats: slopes are taken from this noise over hundreds of metres, where 8-bit steps showed as a
+    // woven pattern. Rows are stored bottom up.
+    const px = new Uint16Array(N * N * 4), H = THREE.DataUtils.toHalfFloat, one = H(1);
     for (let k = 0; k < N * N; k++) {
-      const v = Math.round((acc[k] / tot) * 255);
-      img.data.set([v, v, v, 255], k * 4);
+      acc[k] /= tot;
+      const o = 4 * ((N - 1 - Math.floor(k / N)) * N + (k % N));
+      px[o] = px[o + 1] = px[o + 2] = H(acc[k]); px[o + 3] = one;
     }
-    x.putImageData(img, 0, 0);
-    const t = new THREE.CanvasTexture(c);
+    const t = new THREE.DataTexture(px, N, N, THREE.RGBAFormat, THREE.HalfFloatType);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
     t.anisotropy = this.aniso;
+    t.userData = { values: acc, size: N }; // (top row first, for lookups on the CPU)
+    t.needsUpdate = true;
     return t;
   }
 
@@ -451,11 +455,11 @@ FV.Env = class {
         uSky: { value: null }, uRot: { value: 0 }, uGain: { value: 1 }, uSun: { value: this.sunDir },
         uSunRad: { value: new THREE.Vector3() }, uGround: { value: new THREE.Vector3() }, uDisc: { value: 1 },
         uNoise: { value: this.noiseTex }, uDome: { value: this.clouds.dome.texture }, uFar: { value: this.clouds.dome.texture }, uFarAt: { value: new THREE.Vector2() }, uFarK: { value: 0 }, uT: { value: 0 },
-        uTopTex: { value: this.clouds.top.texture }, uVol: { value: null }, uMarch: { value: 0 }, uPx: { value: 0.0007 },
+        uTopTex: { value: this.clouds.top.texture }, uVol: { value: null }, uOff: { value: this.clouds.offset }, uMarch: { value: 0 }, uPx: { value: 0.0007 },
         uCloudSun: { value: new THREE.Vector3() }, uCloudAmb: { value: new THREE.Vector3() },
       },
       vertexShader: `varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }`,
-      fragmentShader: `precision highp sampler3D; uniform sampler3D uVol; uniform sampler2D uSky, uNoise, uDome, uFar, uTopTex; uniform vec2 uFarAt; uniform float uMarch, uPx, uFarK, uRot, uGain, uDisc, uT; uniform vec3 uSun, uSunRad, uGround, uCloudSun, uCloudAmb;
+      fragmentShader: `precision highp sampler3D; uniform sampler3D uVol; uniform sampler2D uSky, uNoise, uDome, uFar, uTopTex; uniform vec2 uFarAt, uOff; uniform float uMarch, uPx, uFarK, uRot, uGain, uDisc, uT; uniform vec3 uSun, uSunRad, uGround, uCloudSun, uCloudAmb;
         varying vec3 vD;
         const vec2 WIND = vec2(${C.wind.map((v) => v.toFixed(1)).join(", ")});
         ${FV.CLOUD_MARCH()}
@@ -490,7 +494,9 @@ FV.Env = class {
           if (s1 <= 0.0) return vec4(0.0);
           float s0 = max(0.0, (cB - y) / d.y);
           if (s0 > 70000.0) return vec4(0.0);
-          vec4 m = cloudMarch(cameraPosition, d, s0, min(s1, s0 + 30000.0), 0.0, log2(max(1.0, max(s0, 400.0) * uPx / ${(C.tile / 2048).toFixed(1)})));
+          // Among the clouds, only those within about 20 km: further ones are below eye level (the Earth curves).
+          float in_ = smoothstep(cB - 300.0, cB, y);
+          vec4 m = cloudMarch(cameraPosition, d, s0, min(s1, s0 + mix(30000.0, 20000.0, in_)), 0.0, log2(max(1.0, max(s0, 400.0) * uPx / ${(C.tile / 2048).toFixed(1)})));
           if (m.a < 0.003) return vec4(0.0);
           return vec4(mix(haze, m.rgb / m.a, exp(-s0 / 42000.0)), m.a * (1.0 - smoothstep(45000.0, 70000.0, s0)) * uMarch);
         }
@@ -822,8 +828,10 @@ FV.Env = class {
       vec3 base = vec3(0.485, 0.356, 0.202);
       vec3 tint = texture2D(uMap, clamp(p / uExt + 0.5, 0.001, 0.999)).rgb / base;
       alb *= mix(vec3(1.0), tint, 0.5 * (1.0 - lake * 0.8));
-      alb *= 0.86 + 0.28 * texture2D(uNoise, p / 190.0).r;
-      alb *= mix(0.84 + 0.2 * texture2D(uNoise, p / 53.0).r + 0.12 * texture2D(uNoise, p / 17.0).r, 1.0, fa);
+      // (Patterns a few hundred metres across repeat; from kilometres up the repeats showed as a weave.)
+      float hi = smoothstep(2500.0, 9000.0, dist);
+      alb *= mix(0.86 + 0.28 * texture2D(uNoise, p / 190.0).r, 1.0, hi);
+      alb *= mix(0.84 + 0.2 * texture2D(uNoise, p / 53.0).r + 0.12 * texture2D(uNoise, p / 17.0).r, 1.0, max(fa, hi));
       float al = dot(alb, vec3(0.3, 0.59, 0.11));
       alb = mix(vec3(al), alb, 0.62) * vec3(1.08, 1.02, 0.94) * 1.18;
       // Rock on slopes and peaks (biplanar, two scales).
@@ -844,7 +852,7 @@ FV.Env = class {
         // Mountains seen from km away: procedural relief (not faded with range), darker
         // desert-varnish patches and steeper faces.
         rock *= (0.68 + 0.6 * texture2D(uNoise, p / 900.0).r) * (1.0 - 0.25 * smoothstep(0.35, 0.8, slope));
-        farN = normalize(mix(fvReliefN(p, Ng, 18.0), landN, landK));
+        farN = normalize(mix(fvReliefN(p, Ng, 18.0 * (1.0 - 0.9 * hi)), landN, landK));
         alb = mix(alb, rock, rk);
         nrm = normalize(mix(nrm, TRI_N(7.0, vec3(1.0)), rk));        arm = mix(arm, vec3(0.9, 0.85, 0.0), rk);
       }

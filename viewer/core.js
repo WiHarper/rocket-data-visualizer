@@ -125,7 +125,7 @@ function prefixMax(t, v, from) {
 // ---------------------------------------------------------------- flight
 // ov: event times set by hand ({ launch, burnout, apogee, eject, shock, main, landing }, seconds on the
 // flight's own detected timeline), which replace the detected ones. A launch time moves T0.
-FV.EV_KEYS = ["launch", "burnout", "apogee", "eject", "shock", "main", "landing"];
+FV.EV_KEYS = ["launch", "burnout", "apogee", "eject", "shock", "main", "stage", "landing"];
 FV.prepare = function (raw, ov) {
   const F = FV.decode(raw);
   const G = FV.G;
@@ -170,13 +170,15 @@ FV.prepare = function (raw, ov) {
     eject: F.stats.t_ejection != null ? F.stats.t_ejection - F.t_launch_abs : null,
     // main: the main parachute of a dual deployment (the first chute is then the drogue).
     main: F.stats.t_main != null ? F.stats.t_main - F.t_launch_abs : null,
+    // stage: a spent booster is dropped.
+    stage: F.stats.t_stage != null ? F.stats.t_stage - F.t_launch_abs : null,
     landing: F.stats.t_landing != null ? F.stats.t_landing - F.t_launch_abs : null,
     pyro: (find("pyro") || { t: null }).t,
   };
   // Detected times (on this timeline), for the event editor.
   F.evAuto = { ...F.ev, eject: F.ev.eject ?? F.ev.shock, launch: -L };
   const set = (k) => (ov[k] != null ? ov[k] - L : null);
-  for (const k of ["burnout", "apogee", "main", "landing"]) if (set(k) != null) F.ev[k] = set(k);
+  for (const k of ["burnout", "apogee", "main", "stage", "landing"]) if (set(k) != null) F.ev[k] = set(k);
   if (set("eject") != null || set("shock") != null) {
     // Ejection (the charge) and the chute opening: one event when they coincide, two when the opening is later.
     const sep = set("eject") ?? (F.ev.eject ?? F.ev.shock);
@@ -184,10 +186,12 @@ FV.prepare = function (raw, ov) {
     if (open == null || sep == null || open <= sep + 0.05) { F.ev.shock = sep ?? open; F.ev.eject = null; }
     else { F.ev.eject = sep; F.ev.shock = open; }
   }
+  // A second burn: [ignition, burnout].
+  F.burn2 = F.stats.t_burn2 ? F.stats.t_burn2.map((v) => v - F.t_launch_abs) : null;
   F.overridden = Object.keys(ov).filter((k) => ov[k] != null);
   if (F.overridden.length) {
     // Chart markers for the data-derived events follow the times in use.
-    const names = { burnout: "burnout", apogee: "apogee", eject: "ejection", shock: "shock", main: "main", landing: "landing" };
+    const names = { burnout: "burnout", apogee: "apogee", eject: "ejection", shock: "shock", main: "main", stage: "staging", landing: "landing" };
     F.events = F.events.filter((e) => e.source !== "data");
     F.events.push({ t: 0, event: "launch", source: "data" });
     for (const k in names) if (F.ev[k] != null) F.events.push({ t: F.ev[k], event: names[k], source: "data" });
@@ -355,6 +359,14 @@ FV.viewQuat = function (F, t) {
 // track is real relative to the pad attitude, its compass bearing is not known. Needs the gyro.
 FV.computeTrack = function (F) {
   F.track = null;
+  // A simulation knows where the rocket was.
+  if (F.path) {
+    const P = F.path, dt = 1 / 60, end = F.tMax + 1, N = Math.ceil(end / dt) + 2, x = new Float32Array(N), y = new Float32Array(N), shift = F.shift || 0;
+    for (let k = 0; k < N; k++) { const t = k * dt + shift; x[k] = FV.interp(P.t, P.x, t); y[k] = FV.interp(P.t, P.y, t); }
+    const at = Math.min(N - 1, Math.round(Math.max(0, F.ev.apogee) / dt));
+    F.track = { dt, x, y, tEnd: end, end: [x[N - 1], y[N - 1]], top: [x[at], y[at]] };
+    return;
+  }
   if (!F.has_gyro) return;
   const imu = F.imu, e = F.ev;
   const tStop = (e.sep != null && e.sep > e.apogee - 3 ? e.sep : e.apogee + 1) - 0.03;
@@ -517,13 +529,23 @@ FV.sample = function (F, x) {
 FV.shotTimes = function (F) {
   const e = F.ev, burn = e.burnout ?? 1.6, apo = e.apogee, sep = e.sep ?? apo + 1, open = e.shock ?? sep;
   const land = e.landing ?? Math.min(F.tMax - 2, open + 20), end = F.track ? F.track.end : [0, 0];
-  return { burn, apo, sep, open, land, main: e.main, high: F.stats.apogee_agl_m > 2500, far: Math.hypot(end[0], end[1]) > 1200 };
+  return { b2: F.burn2, stage: e.stage ?? F.burn2?.[0], burn, apo, sep, open, land, main: e.main, high: F.stats.apogee_agl_m > 2500, far: Math.hypot(end[0], end[1]) > 1200 };
 };
 FV.reelSegs = function (F) {
   if (F._reel) return F._reel;
-  const { burn, apo, sep, open, land, main, high, far } = FV.shotTimes(F);
+  const { b2, stage, burn, apo, sep, open, land, main, high, far } = FV.shotTimes(F);
   // speed null: fit the stretch into `fit` seconds (at least 1x).
-  const raw = high ? [
+  const raw = high && b2 ? [
+    [-Infinity, -0.35, "chase", 1],
+    [-0.35, 1.6, "ground", 0.4],
+    [1.6, burn + 1, "chase", null, 3.5],
+    [burn + 1, stage - 0.6, "onboard", null, 3],
+    [stage - 0.6, stage + 1.4, "chase", 0.35],
+    [stage + 1.4, b2[1] + 1, "onboard", 0.8],
+    [b2[1] + 1, apo - 20, "chase", null, 4],
+    [apo - 20, apo - 6, "onboard", null, 4],
+    [apo - 6, sep - 0.4, "chase", null, 3],
+  ] : high ? [
     [-Infinity, -0.35, "chase", 1],
     [-0.35, 2.5, "ground", 0.4],
     [2.5, burn * 0.6, "onboard", null, 4],
@@ -560,8 +582,11 @@ FV.reelAt = function (F, t) {
 // in real time. [from, to, camera]; cached per flight.
 FV.liveSegs = function (F) {
   if (F._live) return F._live;
-  const { burn, apo, sep, open, land, main, high, far } = FV.shotTimes(F);
-  const raw = high ? [
+  const { b2, stage, burn, apo, sep, open, land, main, high, far } = FV.shotTimes(F);
+  const raw = high && b2 ? [
+    [-Infinity, -1.5, "chase"], [-1.5, 2, "ground"], [2, burn + 1.5, "chase"], [burn + 1.5, stage - 2, "onboard"], [stage - 2, stage + 1.5, "chase"], [stage + 1.5, b2[1] + 1.5, "onboard"],
+    [b2[1] + 1.5, b2[1] + 18, "chase"], [b2[1] + 18, apo - 10, "onboard"], [apo - 10, open + 5, "chase"], [open + 5, open + 20, "onboard"],
+  ] : high ? [
     [-Infinity, -1.5, "chase"], [-1.5, 3, "ground"], [3, burn * 0.6, "onboard"], [burn * 0.6, burn + 8, "chase"],
     [burn + 8, apo - 10, "onboard"], [apo - 10, open + 5, "chase"], [open + 5, open + 20, "onboard"],
   ] : [
@@ -589,6 +614,7 @@ FV.autoFactor = function (F, x) {
   const zones = [
     [e.launch - 0.6, (e.burnout ?? 1.5) + 0.6, 0.1],
     [e.sep != null ? e.sep - 0.4 : NaN, e.shock + 0.9, 0.15],
+    [F.burn2 ? F.burn2[0] - 0.5 : NaN, F.burn2 ? F.burn2[1] + 0.4 : NaN, 0.3],
     [e.main != null ? e.main - 0.5 : NaN, e.main + 2, 0.3],
     [e.apogee - 1.2, e.apogee + 0.8, 0.4],
     [e.landing != null ? e.landing - 0.6 : NaN, e.landing + 1.5, 0.4],

@@ -72,17 +72,22 @@ FV.ROCKETS = {
 FV.finSection = (u) => (u < 0.4 ? Math.sqrt(Math.max(0, 1 - Math.pow((0.4 - u) / 0.4, 2.2))) : 1 - 0.65 * Math.pow((u - 0.4) / 0.6, 1.4));
 // One fin, in its own frame (x out from the axis, y along the body from the tail, z across): the airfoil
 // section above along the swept chord, with a rounded tip, and the notch a roll tab sits in.
-FV.finGeometry = function ({ x0, root, tip, span, sweep, fy, ft, notch }) {
-  const pos = [], nor = [], idx = [], le = fy + root, te = fy, NW = 26, cap = Math.min(0.5, (ft * 0.5) / span);
-  const teAt = (s) => Math.max(te, te + root - sweep - tip) * s + te * (1 - s);
+// plan(s), if given: how far the leading and trailing edges are behind the root's leading edge at share s of
+// the span, for shapes other than a trapezoid.
+FV.finEdges = ({ root, tip, sweep, fy, plan }) => {
+  const le = fy + root;
+  return { lead: (s) => (plan ? le - plan(s)[0] : le - sweep * s), trail: (s) => (plan ? le - plan(s)[1] : fy + (root - sweep - tip) * s) };
+};
+FV.finGeometry = function ({ x0, root, tip, span, sweep, fy, ft, notch, plan }) {
+  const pos = [], nor = [], idx = [], { lead, trail: teAt } = FV.finEdges({ root, tip, sweep, fy, plan }), NW = 26, cap = Math.min(0.5, (ft * 0.5) / span);
   // Point on the skin: s along the span, w from -1 (trailing edge, one side) through 0 (nose) to 1.
   const P = (s, w, end) => {
-    const u = w * w * end, lx = le - sweep * s, c = lx - teAt(s), q = Math.max(0, (s - (1 - cap)) / cap);
-    return [x0 + s * span, lx - u * c, Math.sign(w) * ft * 0.5 * FV.finSection(u) * Math.sqrt(Math.max(0.0004, 1 - q * q))];
+    const u = w * w * end, lx = lead(s), c = Math.max(1e-4, lx - teAt(s)), q = Math.max(0, (s - (1 - cap)) / cap);
+    return [x0 + s * span, lx - u * c, Math.sign(w) * ft * 0.5 * Math.min(1, c / (2.2 * ft)) * FV.finSection(u) * Math.sqrt(Math.max(0.0004, 1 - q * q))];
   };
   const strip = (s0, s1, cut, NSp) => {
     const base = pos.length / 3, W = 2 * NW + 1;
-    const end = (s) => (cut ? 1 - cut / (le - sweep * s - teAt(s)) : 1);
+    const end = (s) => (cut ? 1 - cut / (lead(s) - teAt(s)) : 1);
     for (let i = 0; i <= NSp; i++) {
       const s = s0 + (s1 - s0) * (s1 === 1 ? 1 - Math.pow(1 - i / NSp, 2) : i / NSp);
       for (let j = 0; j < W; j++) {
@@ -105,8 +110,8 @@ FV.finGeometry = function ({ x0, root, tip, span, sweep, fy, ft, notch }) {
     strip(0, notch.s0, 0, 8); strip(notch.s0, notch.s1, notch.chord, 8); strip(notch.s1, 1, 0, 16);
     // The notch's two side walls.
     for (const [s, sg] of [[notch.s0, 1], [notch.s1, -1]]) {
-      const base = pos.length / 3, c = le - sweep * s - teAt(s), u0 = 1 - notch.chord / c, N = 6;
-      for (let i = 0; i <= N; i++) { const u = u0 + ((1 - u0) * i) / N, h = ft * 0.5 * FV.finSection(u); for (const z of [-h, h]) { pos.push(x0 + s * span, le - sweep * s - u * c, z); nor.push(sg, 0, 0); } }
+      const base = pos.length / 3, c = lead(s) - teAt(s), u0 = 1 - notch.chord / c, N = 6;
+      for (let i = 0; i <= N; i++) { const u = u0 + ((1 - u0) * i) / N, h = ft * 0.5 * FV.finSection(u); for (const z of [-h, h]) { pos.push(x0 + s * span, lead(s) - u * c, z); nor.push(sg, 0, 0); } }
       for (let i = 0; i < N; i++) { const a = base + 2 * i; if (sg > 0) idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); else idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     }
   }
@@ -117,13 +122,14 @@ FV.finGeometry = function ({ x0, root, tip, span, sweep, fy, ft, notch }) {
   return g;
 };
 // Both fillets of one fin, in the fin's frame (x out, y along the axis from the tail, z across).
-FV.filletGeometry = function ({ R, rf, x0, root, span, sweep, fy, ft }) {
+FV.filletGeometry = function ({ R, rf, x0, root, tip, span, sweep, fy, ft, plan }) {
+  const { lead, trail } = FV.finEdges({ root, tip, sweep, fy, plan }), rise = Math.max(1e-3, (lead(0) - lead(0.25)) / (0.25 * span)); // how fast the leading edge falls back, per metre out
   const NS = 96, NA = 14, pos = [], nor = [], idx = [], le = fy + root, ahead = rf * 1.2;
   // Half the fin's thickness at height x and station y, 0 in front of its (swept, rounded) leading edge.
   const half = (x, y) => {
-    const s = Math.max(0, (x - x0) / span), lx = le - sweep * s, d = lx - y;
+    const s = Math.min(1, Math.max(0, (x - x0) / span)), lx = lead(s), d = lx - y;
     if (d <= 0) return 0;
-    return ft * 0.5 * FV.finSection(Math.min(1, d / (lx - fy)));
+    return ft * 0.5 * FV.finSection(Math.min(1, d / Math.max(1e-4, lx - trail(s))));
   };
   for (const sd of [1, -1]) {
     const base = pos.length / 3;
@@ -132,8 +138,8 @@ FV.filletGeometry = function ({ R, rf, x0, root, span, sweep, fy, ft }) {
       const f = 1 - Math.pow(1 - i / NS, 1.6), y = fy + f * (root + ahead);
       const past = Math.max(0, (y - le) / ahead);
       // It climbs no higher than the leading edge is at this station, so it runs out to a point at the front.
-      const room = 0.22 * rf + (0.85 * Math.max(0, le - y) * span) / sweep;
-      const r = past > 0 ? Math.max(0.004 * rf, 0.22 * rf * (1 - past) * (1 - past)) : rf * Math.tanh(room / rf) / Math.tanh(Math.max(1, (0.22 * rf + (0.85 * root * span) / sweep) / rf));
+      const room = 0.22 * rf + (0.85 * Math.max(0, le - y)) / rise;
+      const r = past > 0 ? Math.max(0.004 * rf, 0.22 * rf * (1 - past) * (1 - past)) : rf * Math.tanh(room / rf) / Math.tanh(Math.max(1, (0.22 * rf + (0.85 * root) / rise) / rf));
       const h = 0.98 * half(R + r * 0.8, y);
       const zc = Math.min(h + r, (R + r) * 0.98), xc = Math.sqrt((R + r) * (R + r) - zc * zc);
       // From the fin's side round to the tube, as angles about the arc's centre in the (z, x) plane.
@@ -353,8 +359,9 @@ FV.Scene = class {
     this.F = F;
     this.world.clear();
     // Launch pad: the 2 ft rocket on a rod pad, the 4 ft ones on a pad half as big again with a rail.
-    const dims = (FV.ROCKETS[this.model] || FV.ROCKETS.classic).dims;
-    this.padK = dims && dims.length_mm > 900 ? 1.5 : 1;
+    this.spec = this.model === "ork" ? FV.orkSpec : this.model === "twostage" ? FV.TWO_STAGE : null;
+    const dims = (FV.ROCKETS[this.model] || FV.ROCKETS.classic).dims, tall = this.spec ? this.spec.stages.reduce((s, st) => s + FV.stageLen(st), 0) * 1000 : dims ? dims.length_mm : 0;
+    this.padK = tall > 900 ? 1.5 : 1;
     this.PAD = 0.3 * this.padK; // launch pad height (m): the blast plate the rocket sits on
     this.rocketDims = F.rocket;
     this.apo = Math.max(30, F.stats.apogee_agl_m);
@@ -366,6 +373,10 @@ FV.Scene = class {
     // Dual deployment: the first chute is a small drogue, and the main opens here (else null).
     this.tMain = e.main != null && e.main > this.tOpen + 0.5 ? e.main : null;
     this.tBurn = e.burnout ?? 1.6;
+    // Burns, as [start, end]; a staged rocket drops its booster at e.stage.
+    this.burns = [[0, this.tBurn]].concat(F.burn2 ? [F.burn2] : []);
+    this.tBurnLast = this.burns[this.burns.length - 1][1];
+    this.tStage = this.spec && this.spec.stages.length > 1 && F.burn2 ? e.stage ?? F.burn2[0] : null;
     // Sideways estimate (see FV.computeTrack): the rocket weathercocks into the wind, so the
     // decorative wind blows back along the track; ground height where it lands.
     const end = F.track ? F.track.end : [0, 0], top = F.track?.top || end;
@@ -378,6 +389,8 @@ FV.Scene = class {
     this.buildRuler();
     this.buildRocket(F.rocket);
     this.buildChute();
+    this.buildBoosterChute();
+    this.planBooster();
     this.buildTrail();
     this.buildSmoke();
     this.buildSparks();
@@ -473,6 +486,8 @@ FV.Scene = class {
   // command angle. The avionics (the IMU the data comes from) ride in the upper section, under the nose:
   // after separation that section follows the data, and the booster hangs below it on the shock cord.
   buildRocket(rk0) {
+    if (this.spec) return this.buildStack(this.spec);
+    this.flames = []; this.booster = null; this.BL = 0;
     const mm = 0.001, M = FV.ROCKETS[this.model] || FV.ROCKETS.classic, rk = { ...rk0, ...M.dims };
     const R = (rk.diameter_mm / 2) * mm, L = rk.length_mm * mm;
     const nose = rk.nose_mm * mm, pay = rk.payload_mm * mm, cpl = rk.coupler_mm * mm;
@@ -638,6 +653,7 @@ FV.Scene = class {
     this.rocket = hi; // follows the data all flight
     this.lower = lo; // follows it until separation, then hangs on the cord
     this.world.add(hi, lo);
+    this.nozzleMats = [this.nozzleMat]; this.Lall = L;
     this.R = R; this.L = L; this.tailToCg = cgFromTail; this.noseToCg = L - cgFromTail;
     this.sepY = body + cpl - cgFromTail; // the joint between the sections, rocket frame
     this.upC = (body + cpl + L) / 2 - cgFromTail; // middle of the upper section
@@ -777,7 +793,7 @@ FV.Scene = class {
       const rail = new THREE.Group();
       const alu = new THREE.MeshStandardMaterial({ color: 0xc7ccd2, metalness: 0.85, roughness: 0.32 });
       const slot = new THREE.MeshStandardMaterial({ color: 0x3a3d42, metalness: 0.6, roughness: 0.5 });
-      const RL = 2.4, W = 0.0381;
+      const RL = Math.max(2.4, 1.25 * (this.Lall || 0)), W = 0.0381;
       const body = new THREE.Mesh(new THREE.BoxGeometry(W, RL, W), alu); body.position.y = RL / 2; rail.add(body);
       for (const [x, z, w, d] of [[W / 2, 0, 0.002, 0.0082], [-W / 2, 0, 0.002, 0.0082], [0, W / 2, 0.0082, 0.002], [0, -W / 2, 0.0082, 0.002]]) {
         const s = new THREE.Mesh(new THREE.BoxGeometry(w, RL, d), slot); s.position.set(x, RL / 2, z); rail.add(s);
@@ -836,9 +852,10 @@ FV.Scene = class {
     this.glowSprite.position.y = -8 * mm;
     fl.add(this.glowSprite);
     g.add(fl);
-    this.flame = fl;
-    this.flameMats = [plume.material, core.material];
+    (this.flames = this.flames || []).push({ obj: fl, mats: [plume.material, core.material], sprite: this.glowSprite, r: R });
   }
+  // A flame under a stage whose tail is at y in its group's frame.
+  addFlame(g, R, y) { this.buildFlame(g, R); this.flames[this.flames.length - 1].obj.position.y = y; }
 
   // Parachute: 12 in ripstop canopy, 8 red/white gores with stitched seams, a reinforced hem and a
   // spill hole. Each gore billows out between the seams and the hem is pulled in at the line
@@ -947,7 +964,8 @@ FV.Scene = class {
     const side = Math.sqrt(Math.max(0, 1 - up.y * up.y));
     // After separation the data follows the upper (avionics) section alone: lift it by its own length.
     const sb = this.sepBlend(s.t);
-    const lift = (1 - sb) * ((up.y >= 0 ? this.tailToCg * up.y : this.noseToCg * -up.y) + this.R * side) + sb * (this.upHalf * Math.abs(up.y) + this.R * side);
+    const on = this.boosterOn(s.t);
+    const lift = (1 - sb) * ((up.y >= 0 ? (this.tailToCg + this.BL * on) * up.y : this.noseToCg * -up.y) + this.R * side) + sb * (this.upHalf * Math.abs(up.y) + this.R * side);
     const sd = s.side || [0, 0], land = this.F.ev.landing ?? Infinity;
     // Height is measured from the pad, but the ground where it lands can be higher or lower: that
     // difference comes in over the lower part of the descent.
@@ -959,6 +977,13 @@ FV.Scene = class {
     return { q, axis: up, pos: new THREE.Vector3(sd[0], s.aglView + gy + pad + lift * k, -sd[1]) };
   }
 
+  // Is the booster attached: 1, easing to 0 over the second after it is dropped (the rocket is placed by its
+  // tail, and the tail is suddenly higher up).
+  boosterOn(t) { if (!this.BL) return 0; if (this.tStage == null) return 1; const u = Math.min(1, Math.max(0, t - this.tStage)); return 1 - u * u * (3 - 2 * u); }
+  // From the rocket's middle to the nozzle that is burning at time t.
+  tailAt(t) { return this.tailToCg + (this.BL && (this.tStage == null || t < this.tStage) ? this.BL : 0); }
+  // In a burn at time t?
+  burningAt(t) { return this.burns.some(([a, b]) => t >= a && t <= b + 0.05); }
   // 0 before separation, easing to 1 over the second after it: the tracked point moves from the whole
   // rocket's middle to the upper section's.
   sepBlend(t) { const u = Math.min(1, Math.max(0, (t - this.tEj) / 1.0)); return u * u * (3 - 2 * u); }
@@ -995,10 +1020,10 @@ FV.Scene = class {
       pos.push(p.x, p.y, p.z); vel.push(v.x, v.y, v.z);
       prm.push(birth, life, size0, grow); prm2.push(a0, tau); tint.push(col[0], col[1], col[2]);
     };
-    const tail = (t) => { const s = FV.sample(F, t), P = this.pose(s); return { p: P.pos.clone().addScaledVector(P.axis, -this.tailToCg - 6 * mm), a: P.axis, s }; };
+    const tail = (t) => { const s = FV.sample(F, t), P = this.pose(s); return { p: P.pos.clone().addScaledVector(P.axis, -this.tailAt(t) - 6 * mm), a: P.axis, s }; };
     const white = [0.93, 0.93, 0.92], grey = [0.6, 0.6, 0.6], dust = [0.78, 0.66, 0.5];
     // Exhaust during the burn.
-    for (let t = 0.0; t < this.tBurn; t += 1 / 1100) {
+    for (const [b0, b1] of this.burns) for (let t = b0; t < b1; t += 1 / 1100) {
       const T = tail(t);
       const v = T.a.clone().multiplyScalar(-(9 + rnd() * 6)).add(sph(1.5));
       emit(T.p.clone().add(sph(0.005)), v, t, 55 + rnd() * 30, 0.07, 0.26 + rnd() * 0.1, 0.62, 0.12, [0.88, 0.88, 0.87]);
@@ -1011,7 +1036,7 @@ FV.Scene = class {
         isDust ? 0.06 : 0.08, isDust ? 0.25 : 0.4, isDust ? 0.25 : 0.32, 0.45, isDust ? dust : white);
     }
     // Delay-charge smoke: thin and grey, from burnout to ejection.
-    for (let t = this.tBurn; t < Math.min(this.tEj, this.tBurn + 14); t += 1 / 650) {
+    for (let t = this.tBurnLast; t < Math.min(this.tEj, this.tBurnLast + 14); t += 1 / 650) {
       const T = tail(t);
       emit(T.p, T.a.clone().multiplyScalar(-1.5).add(sph(0.3)), t, 35 + rnd() * 15, 0.05, 0.17, 0.3, 0.2, grey);
     }
@@ -1110,7 +1135,8 @@ FV.Scene = class {
     const du = Object.assign({}, su, { uPxO: { value: 60 }, uSeed: { value: 0 } });
     this.smokeDepth = du;
     const vs = this.smokeMat.vertexShader.replace("uniform float uT, uScale, uPx,", "uniform float uPxO; uniform float uT, uScale, uPx,")
-      .replace("gl_PointSize = min(size * uPx / -mv.z, 1400.0);", "gl_PointSize = min(size * uPxO, 2048.0);");
+      .replace("float px = size * uPx / -mv.z,", "float px = size * uPxO,");
+    if (!vs.includes("size * uPxO")) console.warn("smoke shadows: the smoke shader changed");
     this.smoke.customDepthMaterial = new THREE.ShaderMaterial({
       uniforms: du, vertexShader: vs,
       fragmentShader: LOGD_F + `uniform sampler2D uNoise; uniform float uSeed; varying float vA; varying vec2 vSeed;
@@ -1125,7 +1151,7 @@ FV.Scene = class {
         }`,
     });
     // The flame's point light: no smoke shadows (the puffs would draw as specks there).
-    this.smoke.customDistanceMaterial = new THREE.ShaderMaterial({ vertexShader: "void main(){ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }", fragmentShader: "void main(){ discard; }" });
+    this.smoke.customDistanceMaterial = new THREE.ShaderMaterial({ vertexShader: "void main(){ gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }", fragmentShader: "void main(){ gl_FragColor = vec4(1.0); discard; }" });
     this.smoke.renderOrder = 4;
     this.world.add(this.smoke);
   }
@@ -1136,8 +1162,8 @@ FV.Scene = class {
     let seed = 11;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const pos = [], vel = [], prm = [];
-    for (let t = 0; t < this.tBurn; t += 1 / 500) {
-      const s = FV.sample(F, t), P = this.pose(s), p = P.pos.clone().addScaledVector(P.axis, -this.tailToCg - 8 * mm);
+    for (const [b0, b1] of this.burns) for (let t = b0; t < b1; t += 1 / 500) {
+      const s = FV.sample(F, t), P = this.pose(s), p = P.pos.clone().addScaledVector(P.axis, -this.tailAt(t) - 8 * mm);
       const v = P.axis.clone().multiplyScalar(-(12 + rnd() * 14)).add(new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(6));
       pos.push(p.x, p.y, p.z); vel.push(v.x, v.y, v.z); prm.push(t, 0.08 + rnd() * 0.3);
     }
@@ -1269,7 +1295,8 @@ FV.Scene = class {
     // Aim a little below the rocket so it rests above the readout panel at the bottom of the view.
     this.controls.target.copy(p).y -= this.REST;
     // Further back for a longer rocket (the 2 ft one at 1).
-    const back = Math.min(2, Math.max(0.8, (this.L || 0.61) / 0.61));
+    const back = Math.min(5.5, Math.max(0.8, (this.Lall || 0.61) / 0.61 * (this.BL ? 0.75 : 1)));
+    if (this.BL) p.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(this.rocket.quaternion), (-this.BL / 2) * this.boosterOn(this.F ? this.lastT ?? -1 : -1));
     this.camera.position.copy(p).add(new THREE.Vector3(1.2 * back, 0.28 - this.REST, 1.45 * back));
     this.anchor = p.clone();
     this.zoom = 1;
@@ -1296,20 +1323,24 @@ FV.Scene = class {
     for (const p of this.tabs) p.rotation.x = -(s.tab || 0) * Math.PI / 180;
 
     // Flame while burning (axial accel above ~1.5 g between launch and burnout + a little).
-    const burning = t >= 0 && t <= this.tBurn + 0.05 && (F.derived_acc || s.axialG > 1.5);
+    this.lastT = t;
+    const burning = this.burningAt(t) && (F.derived_acc || s.axialG > 1.5);
+    // The stage that is burning: the booster's nozzle until it is dropped.
+    const stage = this.flames.length > 1 && !(this.tStage == null || t < this.tStage) ? 1 : 0, fl = this.flames[stage];
     const thrust = F.derived_acc ? 0.8 : Math.min(1, Math.max(0.15, s.axialG / 10));
-    this.flame.visible = burning;
-    for (const m of this.flameMats) { m.uniforms.uT.value = t; m.uniforms.uThrust.value = thrust; }
+    for (const x of this.flames) x.obj.visible = burning && x === fl;
+    for (const m of fl.mats) { m.uniforms.uT.value = t; m.uniforms.uThrust.value = thrust; }
     const flash = t >= 0 && t < 0.12 ? 1 - t / 0.12 : 0;
-    this.glowSprite.scale.setScalar(this.R * (2.2 + 2.5 * thrust + 6 * flash));
+    fl.sprite.scale.setScalar(fl.r * (2.2 + 2.5 * thrust + 6 * flash));
     this.glow.intensity = burning ? (0.3 * Math.min(1.6, s.axialG / 6) + 0.6 * flash) * k * k : 0;
     this.glow.distance = 25 * k;
-    this.glow.position.copy(P.pos).addScaledVector(P.axis, -(this.tailToCg + 0.35) * k);
+    this.glow.position.copy(P.pos).addScaledVector(P.axis, -(this.tailAt(t) + 0.35) * k);
     // Nozzle ember after burnout.
-    this.nozzleMat.emissiveIntensity = t > this.tBurn ? 2.5 * Math.exp(-(t - this.tBurn) / 0.7) : burning ? 2.5 : 0;
+    this.nozzleMats.forEach((m, i) => { const b = this.burns[Math.min(i, this.burns.length - 1)]; m.emissiveIntensity = t > b[1] ? 2.5 * Math.exp(-(t - b[1]) / 0.7) : burning && i === stage ? 2.5 : 0; });
 
     // Nose cone, shock cord and chute.
     this.updateRecovery(t, P, k);
+    this.updateBooster(t);
 
     if (this.mode === "onboard") {
       // Onboard: the pod's lens on the avionics bay, looking aft down the body to the fins (and their
@@ -1360,6 +1391,7 @@ FV.Scene = class {
       // The camera tracks an anchor: the rocket minus the acceleration-driven chase offset
       // (ENU -> three.js), so the rocket moves within the frame.
       const anchor = this.rocket.position.clone();
+      if (this.BL) anchor.addScaledVector(P.axis, (-this.BL / 2) * this.boosterOn(t)); // the middle of the whole stack
       if (s.chase) anchor.sub(new THREE.Vector3(s.chase[0], s.chase[2], -s.chase[1]));
       // Under the chute: frame rocket and canopy together (aim higher, step back), until it lands.
       const land = F.ev.landing ?? Infinity;
@@ -1400,6 +1432,8 @@ FV.Scene = class {
       this.camera.updateProjectionMatrix();
       for (const m of [this.aoPass.gtaoMaterial, this.aoPass.pdMaterial]) m.uniforms.fvFar.value = far;
     }
+    // Contact shading is for things a few metres away; on ground kilometres below it only leaves a weave.
+    this.aoPass.enabled = this.q.ao && h < 600;
     this.scene.fog.color.copy(this.env.hazeAt(h));
     this.env.fogDensity = this.scene.fog.density;
   }
@@ -1435,11 +1469,11 @@ FV.Scene = class {
 
   // Place the heat-shimmer band on screen: from the nozzle back along the exhaust, ~1.2 m.
   updateShimmer(t, P, k, s) {
-    const sh = this.shimmer, u = sh.uniforms, after = t - this.tBurn;
+    const sh = this.shimmer, u = sh.uniforms, lb = this.burns.filter((b) => t >= b[0]).pop() || this.burns[0], after = t - lb[1];
     const str = t < 0 ? 0 : after < 0 ? Math.min(1, Math.max(0.3, s.axialG / 8)) : Math.max(0, 1 - after / 0.4);
     sh.enabled = str > 0.001;
     if (!sh.enabled) return;
-    const cam = this.camera, noz = P.pos.clone().addScaledVector(P.axis, -this.tailToCg * k);
+    const cam = this.camera, noz = P.pos.clone().addScaledVector(P.axis, -this.tailAt(t) * k);
     const end = noz.clone().addScaledVector(P.axis, -1.2 * k);
     const d = Math.max(0.05, noz.distanceTo(cam.position)), fovH = 2 * Math.tan((cam.fov * Math.PI) / 360) * d;
     const toUv = (v) => { const q = v.clone().project(cam); return new THREE.Vector2(q.x * 0.5 + 0.5, q.y * 0.5 + 0.5); };

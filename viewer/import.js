@@ -173,7 +173,7 @@ FV.Import = (() => {
   // altimeters write. Returns the event's name, or null.
   function flagEvent(h, T, j) {
     const k = normHead(h).key, ev = /^(drogue|drogue_deploy(ed)?|drogue_fired?|drogue_pyro)$/.test(k) ? "drogue" : /^(main|main_deploy(ed)?|main_fired?|main_pyro|main_chute)$/.test(k) ? "main"
-      : /^apogee$/.test(k) ? "apogee" : /^(n_o|nose_over)$/.test(k) ? "nose-over" : null;
+      : /^apogee$/.test(k) ? "apogee" : /^(n_o|nose_over)$/.test(k) ? "nose-over" : /^(stage|staging|stage_sep|separation|stage_separation)$/.test(k) ? "staging" : null;
     if (!ev || T.str[j]) return null;
     let on = 0;
     for (let i = 0; i < T.n; i++) if (T.cols[j][i] > 0) on++;
@@ -669,8 +669,9 @@ FV.Import = (() => {
     for (const e of events) e.source = "flight logic";
     const words = stateWords(cfg);
     if (words) for (let i = 1; i < words.length; i++) {
-      const m = words[i].w.toLowerCase().match(/drogue|main/);
-      if (m && !events.some((e) => e.event === m[0])) events.push({ t: words[i].t, event: m[0], source: "flight logic" });
+      const m = words[i].w.toLowerCase().match(/drogue|main|stag|separat/);
+      const name = m && (/^(drogue|main)$/.test(m[0]) ? m[0] : "staging");
+      if (m && !events.some((e) => e.event === name)) events.push({ t: words[i].t, event: name, source: "flight logic" });
     }
     const said = (re) => events.find((e) => re.test(e.event) && e.t > tLaunch)?.t ?? null;
     const saidDrogue = said(/^drogue/i);
@@ -689,6 +690,14 @@ FV.Import = (() => {
     }
     const tApo = tb[ia], apo = derivedAcc ? median(Array.from(agl.subarray(Math.max(0, ia - 2), ia + 3))) : agl[ia];
     checkFlight(tb, agl, tLaunch, tApo, apo, vz);
+    // A second burn on the way up (two stages): another push of 3 g for 0.4 s. The booster is dropped when the
+    // log says, else as the second motor lights.
+    let burn2 = null, tStage = said(/stag|separat|sustainer/i);
+    if (!derivedAcc && tBurn != null) {
+      const [a] = firstSustained(ti, Array.from(az, (v, i) => v >= 3 * G && ti[i] < tApo - 2), 0.4, tBurn + 0.5);
+      if (a != null) { const [b] = firstSustained(ti, Array.from(az, (v) => v < 0), 0.05, a + 0.3); burn2 = [a, b ?? a + 2]; }
+    }
+    if (!burn2) tStage = null; else if (tStage == null || tStage < tBurn || tStage > burn2[1]) tStage = burn2[0];
     let ish = null;
     if (!derivedAcc) { let m = Infinity; for (let i = 0; i < ti.length; i++) if (ti[i] >= tApo - 3 && ti[i] <= Math.min(tApo + 15, (tMain ?? Infinity) - 1) && az[i] < m) { m = az[i]; ish = i; } }
     // The strongest pull against the axis is the chute opening (the lines going taut). When the
@@ -762,6 +771,7 @@ FV.Import = (() => {
     derived.push({ t: tApo, event: "apogee", source: "data", value: apo });
     if (iej != null) derived.push({ t: ti[iej], event: "ejection", source: "data", value: magT[iej] });
     if (ish != null) derived.push({ t: ti[ish], event: "shock", source: "data", value: az[ish] });
+    if (burn2) derived.push({ t: burn2[0], event: "ignition 2", source: "data" }, { t: burn2[1], event: "burnout 2", source: "data" }, { t: tStage, event: "staging", source: "data" });
     if (tFirst != null) derived.push({ t: tFirst, event: "shock", source: "data" });
     if (tMain != null) derived.push({ t: tMain, event: "main", source: "data" });
     if (tLand != null) derived.push({ t: tLand, event: "landing", source: "data" });
@@ -814,7 +824,7 @@ FV.Import = (() => {
       ground_alt_m: ground, apogee_agl_m: apo, t_apogee: tApo, max_axial_mps2: maxAx, max_mag_mps2: maxMag, max_vz_mps: maxVz,
       descent_rate_mps: descentRate, boost_s: tBurn != null ? tBurn - tLaunch : null, boost_imu_samples: boostN,
       imu_hz: imuHz, baro_hz: baroHz, imu_gaps: gaps, clipped_samples: clipped,
-      t_shock: ish != null ? ti[ish] : tFirst, t_main: tMain, shock_mps2: ish != null ? az[ish] : null, t_landing: tLand,
+      t_shock: ish != null ? ti[ish] : tFirst, t_main: tMain, t_burn2: burn2, t_stage: tStage, shock_mps2: ish != null ? az[ish] : null, t_landing: tLand,
       t_ejection: iej != null ? ti[iej] : null,
     };
     if (hasGyro) { stats.max_spin_dps = maxSpin; stats.gyro_bias_dps = att.bias; stats.pad_tilt_deg = att.padTilt; }

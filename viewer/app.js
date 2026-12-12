@@ -23,14 +23,14 @@ FV.Seg = class {
 
 const EVENT_MARKS = [
   { ev: "launch", label: "Launch", c: "#ff8a3d" }, { ev: "burnout", label: "Burnout", c: "#4ea1ff" },
-  { ev: "apogee", label: "Apogee", c: "#3ccf91" }, { ev: "eject", label: "Ejection", c: "#ff5a6a" },
+  { ev: "stage", label: "Staging", c: "#e8c14a" }, { ev: "burn2", label: "Burnout 2", c: "#4ea1ff" }, { ev: "apogee", label: "Apogee", c: "#3ccf91" }, { ev: "eject", label: "Ejection", c: "#ff5a6a" },
   { ev: "shock", label: "Ejection", open: "Chute open", c: "#ff5a6a" },
   { ev: "main", label: "Main", c: "#ffb347" },
   { ev: "landing", label: "Landing", c: "#b38cff" },
 ];
 
 // The airframe a flight shows by default: its own, else the tab rocket when the log has tab commands.
-FV.defaultRocket = (F) => F.rocket_model || (F.tab ? "tabs" : "classic");
+FV.defaultRocket = (F) => F.rocket_model || (F.burn2 ? "twostage" : F.tab ? "tabs" : "classic"); // (two burns: the two-stage rocket)
 
 class App {
   constructor() {
@@ -83,7 +83,7 @@ class App {
     }
     const want = new URLSearchParams(location.search).get("flight");
     const rk = new URLSearchParams(location.search).get("rocket");
-    this.urlRocket = ["classic", "delta", "tabs"].includes(rk) ? rk : null;
+    this.urlRocket = ["classic", "delta", "tabs", "twostage"].includes(rk) ? rk : null;
     // One built-in flight (synthetic); ?flight= can pick another bundle if one is added.
     this.curId = want && list.includes(want) ? want : list.includes("synthetic") ? "synthetic" : list[0];
     this.loader = new FV.LoadUI(this);
@@ -155,6 +155,15 @@ class App {
     this.setFlight(this.prepared("upload", raw));
   }
 
+  // A rocket read from an .ork file: a choice in Settings from now on.
+  setOrk(spec) {
+    FV.orkSpec = spec;
+    const o = this.el.rocket.querySelector('option[value="ork"]');
+    o.hidden = false;
+    o.textContent = `${spec.name} (.ork)`;
+  }
+  flyOrk() { this.el.rocket.value = "ork"; this.el.rocket.onchange(); }
+
   // New hand-set event times (from the Events panel): rebuild the flight, keep the moment and view.
   setOverride(k, v) {
     const key = this.evKey(), ov = this.overrides(this.curId, { title: this.raw.title });
@@ -182,7 +191,7 @@ class App {
   // The Events panel: one row per event, the detected time and a box for your own.
   buildEvents() {
     const F = this.F, box = this.el.evtab, ov = F.overridden || [];
-    const rows = [["launch", "Launch"], ["burnout", "Burnout"], ["apogee", "Apogee"], ["eject", "Ejection"], ["shock", F.ev.main != null ? "Drogue open" : "Chute open"], ["main", "Main chute"], ["landing", "Landing"]];
+    const rows = [["launch", "Launch"], ["burnout", "Burnout"], ...(F.burn2 ? [["stage", "Staging"]] : []), ["apogee", "Apogee"], ["eject", "Ejection"], ["shock", F.ev.main != null ? "Drogue open" : "Chute open"], ["main", "Main chute"], ["landing", "Landing"]];
     const cur = { ...F.ev, eject: F.ev.sep, shock: F.ev.shock };
     box.innerHTML = "<tr><td></td><td class='auto'>detected</td><td class='auto'>in use</td><td></td></tr>";
     for (const [k, label] of rows) {
@@ -476,7 +485,7 @@ class App {
 
   jumpTime(ev) {
     const e = this.F.ev;
-    return { launch: -0.5, burnout: e.burnout != null ? e.burnout - 0.4 : null, apogee: e.apogee - 1.5,
+    return { launch: -0.5, burnout: e.burnout != null ? e.burnout - 0.4 : null, stage: e.stage != null ? e.stage - 1 : null, burn2: this.F.burn2 ? this.F.burn2[1] - 0.6 : null, apogee: e.apogee - 1.5,
       eject: e.eject != null ? e.eject - 0.6 : null,
       shock: e.shock != null ? e.shock - (e.eject != null ? 0.4 : 0.6) : null, main: e.main != null ? e.main - 1 : null, landing: e.landing != null ? e.landing - 2 : null }[ev];
   }
@@ -542,7 +551,7 @@ class App {
   buildMarks() {
     const F = this.F, box = this.el.marks;
     box.replaceChildren();
-    const at = { launch: 0, burnout: F.ev.burnout, apogee: F.ev.apogee, eject: F.ev.eject, shock: F.ev.shock, main: F.ev.main, landing: F.ev.landing };
+    const at = { launch: 0, burnout: F.ev.burnout, stage: F.ev.stage, burn2: F.burn2 ? F.burn2[1] : null, apogee: F.ev.apogee, eject: F.ev.eject, shock: F.ev.shock, main: F.ev.main, landing: F.ev.landing };
     let lastEnd = -Infinity;
     const w = box.clientWidth || 600;
     for (const m0 of EVENT_MARKS) {
