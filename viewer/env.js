@@ -156,6 +156,7 @@ FV.Env = class {
     this.sunDir = new THREE.Vector3();
     this.wind = new THREE.Vector3(0.8, 0, -0.6).normalize(); // decorative wind (three.js world), 3 m/s
     this.windSpeed = 3;
+    this.plantPx = { value: 0.001 }; // size of a pixel as an angle, for fading plants out as they shrink
     this.swayT = { value: 0 }; // flight time, for plants swaying in the wind (deterministic)
     this.seed = 12345;
     this.aniso = renderer.capabilities.getMaxAnisotropy();
@@ -1081,11 +1082,14 @@ FV.Env = class {
   // height. Driven by flight time, so scrubbing and export match.
   // upright: light both faces of each card from above (a two-sided material turns the normal round on
   // its back faces, which left half the grass dark).
-  sway(mat, amp, upright = false) {
-    const u = { uSwayT: this.swayT, uSwayW: { value: this.wind }, uSwayAmp: { value: amp } };
+  // size: metres across. Plants a few pixels wide flash on and off as the camera moves, a disc of
+  // sparkles round the pad from the air, so each shrinks away as it gets that small, at its own moment.
+  // The ground is tinted where they stand. Seen across the ground they overlap, so they stay longer.
+  sway(mat, amp, upright = false, size = 1.3) {
+    const u = { uPlantPx: this.plantPx, uPlantSize: { value: size }, uSwayT: this.swayT, uSwayW: { value: this.wind }, uSwayAmp: { value: amp } };
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u);
-      sh.vertexShader = "uniform float uSwayT, uSwayAmp; uniform vec3 uSwayW;\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      sh.vertexShader = "uniform float uSwayT, uSwayAmp, uPlantPx, uPlantSize; uniform vec3 uSwayW;\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
         {
           float hgt = max(transformed.y, 0.0);
           vec3 wp = vec3(0.0), lw = uSwayW;
@@ -1098,6 +1102,13 @@ FV.Env = class {
           float s = (0.55 + 0.3 * sin(uSwayT * 1.9 + ph) + 0.15 * sin(uSwayT * 4.3 + ph * 1.7)) * gust;
           transformed += lw * uSwayAmp * hgt * hgt * s;
           transformed.xz += vec2(0.6, -0.4) * uSwayAmp * 0.12 * hgt * sin(uSwayT * 11.0 + transformed.y * 17.0 + ph * 5.0);
+          #ifdef USE_INSTANCING
+            vec3 away = cameraPosition - wp;
+            float far = max(length(away), 0.1), across = uPlantSize * length(instanceMatrix[0].xyz) / (far * uPlantPx);
+            float above = smoothstep(0.06, 0.4, away.y / far), own = fract(sin(dot(wp.xz, vec2(12.9898, 78.233))) * 43758.5453);
+            across /= mix(0.3, 1.0, above) * (1.0 + 0.8 * own);
+            transformed *= smoothstep(3.0, 6.0, across);
+          #endif
         }`);
     };
     if (upright) {
@@ -1196,7 +1207,7 @@ FV.Env = class {
     }
     const geo = this.merge(parts, true);
     const mat = new THREE.MeshStandardMaterial({ map: tex, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.9 });
-    this.sway(mat, 0.9, true);
+    this.sway(mat, 0.9, true, 0.45);
     this.grass = { geo, mat };
     const o = new THREE.Object3D();
     const items = this.scatter(24000, 6, 420).map(([X, Y, Z]) => {
@@ -1314,14 +1325,14 @@ FV.Env = class {
       }
       return this.merge(parts, true);
     };
-    const material = (map, amp) => this.sway(new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.95 }), amp, true);
+    const material = (map, amp, size) => this.sway(new THREE.MeshStandardMaterial({ map, vertexColors: true, alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.95 }), amp, true, size);
     const put = (list, x, z, sx, sy, light) => {
       o.position.set(x, this.H(x, z) - 0.015, z); o.rotation.set(0, this.rnd() * 6.3, 0); o.scale.set(sx, sy, sx); o.updateMatrix();
       list.push({ p: o.position.clone(), m: o.matrix.clone(), c: this.straw(this.rnd(), this.rnd(), light) });
     };
 
     // Short: 10-20 cm, thickest near the site, thinning out to 450 m. Kept off the pad itself.
-    const low = [], lowGeo = clump(6, 0.3, 0.16, 0.3), lowMat = material(this.strawTexture(128, 64, 34, 0.55, 2.2), 1.2);
+    const low = [], lowGeo = clump(6, 0.3, 0.16, 0.3), lowMat = material(this.strawTexture(128, 64, 34, 0.55, 2.2), 1.2, 0.7);
     const c = Math.cos(G.rot), s = Math.sin(G.rot);
     for (let i = 0; i < 15000; i++) {
       const u = (this.rnd() * 2 - 1) * G.hx, v = (this.rnd() * 2 - 1) * G.hz, x = G.cx + u * c - v * s, z = G.cz + u * s + v * c;
@@ -1339,7 +1350,7 @@ FV.Env = class {
 
     // Tall: 45-90 cm stands about 2 m across. Distance from the site's levelled ground sets how many
     // and how tall; noise breaks them into patches.
-    const tall = [], far = [], tallGeo = clump(12, 0.72, 0.66, 1.0), tallMat = material(this.strawTexture(256, 256, 64, 0.5, 2.6), 0.22);
+    const tall = [], far = [], tallGeo = clump(12, 0.72, 0.66, 1.0), tallMat = material(this.strawTexture(256, 256, 64, 0.5, 2.6), 0.22, 2);
     for (let i = 0; i < 165000; i++) {
       const r = 85 + 1515 * Math.pow(this.rnd(), 1.45), a = this.rnd() * 6.2832, x = Math.cos(a) * r, z = Math.sin(a) * r;
       const { near, patch } = this.meadow(x, z);
@@ -2584,6 +2595,7 @@ FV.Env = class {
     this.sky.material.uniforms.uHaze.value.copy(haze);
     this.cview.draw(camera, k, this.cloudDiv || 2, this.cloudSeed || 0, haze, fog);
     this.swayT.value = t;
+    this.plantPx.value = this.sky.material.uniforms.uPx.value;
     if (this.sock) {
       this.sock.rotation.y = Math.atan2(-this.wind.z, this.wind.x) + 0.12 * Math.sin(t * 1.7) + 0.05 * Math.sin(t * 4.3);
       this.sock.rotation.z = -0.25 + 0.06 * Math.sin(t * 2.9);
