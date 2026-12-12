@@ -370,7 +370,8 @@ FV.Scene = class {
     // decorative wind blows back along the track; ground height where it lands.
     const end = F.track ? F.track.end : [0, 0], top = F.track?.top || end;
     this.landXZ = [end[0], -end[1]];
-    this.landY = this.env.H(this.landXZ[0], this.landXZ[1]);
+    this.landY = this.env.groundY(this.landXZ[0], this.landXZ[1]);
+    this.env.setLanding(this.landXZ[0], this.landXZ[1], F.ev.landing ?? F.tMax, e.apogee);
     this.env.keepClear(this.landXZ[0], this.landXZ[1], 6); // nothing standing where it lands
     if (Math.hypot(top[0], top[1]) > 1) this.env.wind.set(-top[0], 0, top[1]).normalize();
     else this.env.wind.set(0.8, 0, -0.6).normalize();
@@ -579,18 +580,21 @@ FV.Scene = class {
     }
     // Onboard camera pod: between two fins (not the lug's), halfway up, lens looking aft.
     const camA = 3 * Math.PI / nf, out = new THREE.Vector3(Math.cos(camA), 0, -Math.sin(camA));
-    const pod = new THREE.Mesh(new THREE.CapsuleGeometry(3.2 * mm, 14 * mm, 4, 16), new THREE.MeshPhysicalMaterial({ color: 0x1d2024, roughness: 0.35, clearcoat: 0.6 }));
     // On the avionics bay, so after separation it moves with the IMU and position data.
     const camY = body + cpl + pay * 0.3;
-    // On a short standoff arm, so it sees the fins' faces (and the tabs) at an angle, not edge-on.
-    const podOut = Math.max(2.6 * mm, R * 0.9);
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(podOut, 6 * mm, 10 * mm), new THREE.MeshStandardMaterial({ color: 0x2a2c30, metalness: 0.5, roughness: 0.5 }));
-    arm.position.copy(out).multiplyScalar(R + podOut / 2).setY(camY); arm.rotation.y = camA; hi.add(arm);
-    pod.position.copy(out).multiplyScalar(R + podOut).setY(camY);
+    // A slim fairing lying along the tube, standing about a quarter of its radius proud, the lens in its
+    // flat aft end.
+    const fr = R * 0.3, fl = R * 2.2, pod = new THREE.Group(), shell = new THREE.MeshPhysicalMaterial({ color: 0x1d2024, roughness: 0.35, clearcoat: 0.6 });
+    const nosePart = new THREE.Mesh(new THREE.SphereGeometry(fr, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, fl * 0.55 / fr, 1), shell); nosePart.position.y = fl * 0.2;
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(fr, fr, fl * 0.4, 24), shell);
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(fr * 0.5, fr * 0.5, 1 * mm, 20), new THREE.MeshPhysicalMaterial({ color: 0x0a0c10, roughness: 0.05, metalness: 0.2, clearcoat: 1 }));
+    lens.position.set(fr * 0.35, -fl * 0.2 - 0.3 * mm, 0);
+    pod.add(nosePart, barrel, lens);
+    pod.position.copy(out).multiplyScalar(R - fr * 0.1).setY(camY); pod.rotation.y = camA;
     hi.add(pod);
-    const lens = new THREE.Mesh(new THREE.CylinderGeometry(1.8 * mm, 1.8 * mm, 1 * mm, 20), new THREE.MeshPhysicalMaterial({ color: 0x0a0c10, roughness: 0.05, metalness: 0.2, clearcoat: 1 }));
-    lens.position.copy(out).multiplyScalar(R + podOut).setY(camY - 10.2 * mm);
-    hi.add(lens);
+    // The picture is taken from a little further out than the lens is drawn, so it sees the fins' faces
+    // (and the tabs) at an angle, not edge-on.
+    const podOut = Math.max(2.6 * mm, R * 0.9);
     // Motor: casing poking out of the tail, nozzle, retainer hook; sized to the airframe (18 mm in a
     // 25 mm tube, scaled up for larger ones).
     cyl(R * 0.98, 2 * mm, dark, 1 * mm, lo, 48);
@@ -945,7 +949,9 @@ FV.Scene = class {
     const sb = this.sepBlend(s.t);
     const lift = (1 - sb) * ((up.y >= 0 ? this.tailToCg * up.y : this.noseToCg * -up.y) + this.R * side) + sb * (this.upHalf * Math.abs(up.y) + this.R * side);
     const sd = s.side || [0, 0], land = this.F.ev.landing ?? Infinity;
-    const u = Math.min(1, Math.max(0, (s.t - (land - 3)) / 3)), gy = this.landY * u * u * (3 - 2 * u);
+    // Height is measured from the pad, but the ground where it lands can be higher or lower: that
+    // difference comes in over the lower part of the descent.
+    const u = s.t <= this.F.ev.apogee ? 0 : s.t >= land ? 1 : 1 - Math.min(1, s.aglView / Math.max(60, 5 * Math.abs(this.landY))), gy = this.landY * u * u * (3 - 2 * u);
     // On the pad the rocket stands on the blast plate, PAD up; drawn that much higher until it is
     // 2 m up (decoration: the measured altitude is unchanged).
     // (+6.5 mm: the motor's nozzle sticks out below the tail and rests on the plate.)
@@ -1005,7 +1011,7 @@ FV.Scene = class {
         isDust ? 0.06 : 0.08, isDust ? 0.25 : 0.4, isDust ? 0.25 : 0.32, 0.45, isDust ? dust : white);
     }
     // Delay-charge smoke: thin and grey, from burnout to ejection.
-    for (let t = this.tBurn; t < this.tEj; t += 1 / 650) {
+    for (let t = this.tBurn; t < Math.min(this.tEj, this.tBurn + 14); t += 1 / 650) {
       const T = tail(t);
       emit(T.p, T.a.clone().multiplyScalar(-1.5).add(sph(0.3)), t, 35 + rnd() * 15, 0.05, 0.17, 0.3, 0.2, grey);
     }
@@ -1064,9 +1070,12 @@ FV.Scene = class {
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
           float size = uScale * (prm.z + prm.w * sqrt(age) * (1.0 + 0.04 * age));
-          gl_PointSize = min(size * uPx / -mv.z, 1400.0);
+          // Far off, a puff is smaller than a pixel: draw it a pixel and a half wide and fainter by as much,
+          // or the trail breaks up into dashes.
+          float px = size * uPx / -mv.z, thin = min(1.0, px / 1.5);
+          gl_PointSize = clamp(px, 1.5, 1400.0);
           float grow = (prm.z + prm.w * sqrt(age)) / prm.z;
-          vA = prm2.x * clamp(age * 25.0, 0.0, 1.0) * pow(1.0 - age / prm.y, 1.4) * clamp(4.0 / grow, 0.22, 1.0);
+          vA = prm2.x * clamp(age * 25.0, 0.0, 1.0) * pow(1.0 - age / prm.y, 1.4) * clamp(4.0 / grow, 0.22, 1.0) * thin;
           vTint = tint; vSeed = vec2(fract(float(gl_VertexID) * 0.1234), fract(float(gl_VertexID) * 0.5678));
           // Self-shadowing: a puff on the far side of the trail from the sun is in the trail's shade,
           // more so where the smoke is still thick (young), so the trail reads as a column.
@@ -1186,7 +1195,7 @@ FV.Scene = class {
       let frameH;
       if (t < 0) frameH = 4.5;
       else if (t < coast) frameH = 4.5 + 0.45 * alt;
-      else if (t < land + 1) frameH = Math.max(4, 0.05 * dist);
+      else if (t < land + 1) frameH = Math.max(4, dist * (0.05 + 0.3 * Math.min(1, Math.max(0, dist - 1500) / 5000))); // far too high to see the rocket: show the sky and its trail
       else { want[0] = L[0]; want[1] = this.landY + 0.3; want[2] = L[1]; frameH = 5; }
       if (t > this.tOpen && t < land + 1) want[1] += 0.35; // rocket and chute together
       const d = Math.hypot(want[0] - C.x, want[1] - C.y, want[2] - C.z);
@@ -1370,7 +1379,7 @@ FV.Scene = class {
     if (this.mode === "chase") {
       this.controls.update();
       // Keep the chase camera at least 30 cm above the ground under it.
-      const cp = this.camera.position, floor = this.env.H(cp.x, cp.z) + 0.3;
+      const cp = this.camera.position, floor = this.env.groundY(cp.x, cp.z) + 0.3;
       if (cp.y < floor) { cp.y = floor; this.camera.lookAt(this.controls.target); }
     }
     this.camera.updateMatrixWorld();
@@ -1488,6 +1497,10 @@ FV.Scene = class {
     const gpos = new THREE.Vector3(L[0] + 0.12 * k, ly + this.R * k, L[1] + 0.32 * k).sub(new THREE.Vector3(0, this.lowC * k, 0).applyQuaternion(qg));
     lp.lerp(gpos, lying);
     lq.slerp(qg, lying);
+    // It touches down first: it stands on its tail on the ground while the cord above goes slack.
+    const la = new THREE.Vector3(0, 1, 0).applyQuaternion(lq), lh = (this.sepY - this.lowC) * k;
+    const mid = new THREE.Vector3(0, this.lowC * k, 0).applyQuaternion(lq).add(lp), low = this.env.groundY(mid.x, mid.z) + lh * Math.abs(la.y) + this.R * k * Math.sqrt(Math.max(0, 1 - la.y * la.y));
+    if (t > this.F.ev.apogee + 2 && mid.y < low) lp.y += low - mid.y;
     lw.position.copy(lp);
     lw.quaternion.copy(lq);
     const lowTop = new THREE.Vector3(0, this.sepY * k, 0).applyQuaternion(lq).add(lp);
@@ -1574,6 +1587,7 @@ FV.Scene = class {
     if (!!this.cineOn === on) return;
     this.cineOn = on;
     this.env.setCinematic(on);
+    this.landY = this.env.groundY(this.landXZ[0], this.landXZ[1]);
     // Sky light with shadows (70% of the sky's light; the image-based light keeps 30%, and its
     // reflections), ground bounce, and cloud shadows on the sun.
     const E = this.env;
@@ -1582,7 +1596,7 @@ FV.Scene = class {
     this.bounce.visible = on;
     this.bounce.groundColor.setRGB(0.34, 0.27, 0.19).multiplyScalar((E.skyIrr + E.sunIrr) * 0.7);
     this.scene.environmentIntensity = on ? 0.3 : 1;
-    this.grade.uniforms.uSat.value = on ? 1.12 : 1.06;
+    this.grade.uniforms.uSat.value = on ? 0.98 : 1.06; // (cinematic's light is richer by itself: this matches the live view)
     FV.CLOUD_U.fvCloudTex.value = E.noiseTex;
     FV.CLOUD_U.fvSunDir.value = E.sunDir;
     this.scene.traverse((o) => {
