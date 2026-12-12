@@ -66,6 +66,7 @@ FV.Exporter = class {
     const app = this.app, sc = app.scene, dpr = devicePixelRatio;
     const oldMode = sc.mode, oldRest = sc.REST, oldQ = sc.qi;
     await sc.env.ready; // photo textures decoded
+    await sc.env.lightClouds();
     // Cinematic: the 4K photos and wider scenery, loaded and built on the first cinematic export.
     if (cine) await sc.env.loadCinematic((s) => this.progress?.(0, s));
     app.exporting = true;

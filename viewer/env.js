@@ -334,7 +334,9 @@ FV.Env = class {
         if (far > 0) rg += (E.ridged(x / 2600 + 3, z / 2600 - 2, 3, 0.18) - rg) * far;
         h += f * f * 420 * rg; }
       // The main road (and the power line beside it) runs through a gap in the ranges, not over them.
-      const gap = Math.min(1, Math.max(0, (Math.abs(z - FV.mainRoadZ(x)) - 260) / 1300));
+      // Its sides wander, and it closes again past the end of the line.
+      const wide = 160 + 700 * E.fbm(x / 1300 + 31, z / 2600, 2), shut = Math.min(1, Math.max(0, (Math.abs(x) - 5200) / 3200));
+      const gap = Math.max(shut, Math.min(1, Math.max(0, (Math.abs(z - FV.mainRoadZ(x)) - wide) / 1300)));
       // Down to the plain by 25 km, where the modelled ground hands over to the far one (buildEarth).
       const rim = Math.min(1, Math.max(0, (25000 - r) / 5000));
       h = base + (h - base) * gap * gap * (3 - 2 * gap) * rim * rim * (3 - 2 * rim);
@@ -438,7 +440,7 @@ FV.Env = class {
 
   // ------------------------------------------------------------ sky
   // The sky photo's colours (upper hemisphere, sun painted out) plus an analytic sun disc, the cumulus
-  // of clouds.js and thin cirrus ~8 km up. Below the horizon: a ground colour, so the reflection and
+  // and the thin higher layers of clouds.js. Below the horizon: a ground colour, so the reflection and
   // lighting map has a floor. As the camera climbs, the horizon drops, the sky overhead thins to black
   // and the air is left as a bright band along the horizon.
   buildSky() {
@@ -448,11 +450,11 @@ FV.Env = class {
       uniforms: {
         uSky: { value: null }, uRot: { value: 0 }, uGain: { value: 1 }, uSun: { value: this.sunDir },
         uSunRad: { value: new THREE.Vector3() }, uGround: { value: new THREE.Vector3() }, uDisc: { value: 1 },
-        uNoise: { value: this.noiseTex }, uDome: { value: this.clouds.dome.texture }, uT: { value: 0 },
+        uNoise: { value: this.noiseTex }, uDome: { value: this.clouds.dome.texture }, uFar: { value: this.clouds.dome.texture }, uFarAt: { value: new THREE.Vector2() }, uFarK: { value: 0 }, uT: { value: 0 },
         uCloudSun: { value: new THREE.Vector3() }, uCloudAmb: { value: new THREE.Vector3() },
       },
       vertexShader: `varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }`,
-      fragmentShader: `uniform sampler2D uSky, uNoise, uDome; uniform float uRot, uGain, uDisc, uT; uniform vec3 uSun, uSunRad, uGround, uCloudSun, uCloudAmb;
+      fragmentShader: `uniform sampler2D uSky, uNoise, uDome, uFar; uniform vec2 uFarAt; uniform float uFarK, uRot, uGain, uDisc, uT; uniform vec3 uSun, uSunRad, uGround, uCloudSun, uCloudAmb;
         varying vec3 vD;
         const vec2 WIND = vec2(${C.wind.map((v) => v.toFixed(1)).join(", ")});
         vec3 skyAt(vec3 d){
@@ -461,37 +463,33 @@ FV.Env = class {
           vec2 uv = vec2(atan(q.z, q.x) * 0.15915494 + 0.5, asin(clamp(q.y, 0.0, 1.0)) * 0.63661977);
           return texture2D(uSky, vec2(uv.x, max(uv.y, 0.002))).rgb * uGain;
         }
-        float fbm(vec2 p, int oct){
-          float s = 0.0, a = 0.5; mat2 R = mat2(0.8, -0.6, 0.6, 0.8);
-          for (int i = 0; i < 8; i++) { if (i >= oct) break; s += a * texture2D(uNoise, p).r; p = R * p * 2.07 + 0.31; a *= 0.5; }
-          return clamp((s / (1.0 - pow(0.5, float(oct))) - 0.5) * 2.8 + 0.5, 0.0, 1.0); // normalised, contrast-stretched
-        }
+        ${FV.VEIL_GLSL}
         // The picture of the clouds from the pad, moved as a layer: where this line of sight meets the
         // layer, less the wind's drift, seen from the pad again.
+        vec4 dome(sampler2D t, vec2 p){ vec3 e = normalize(vec3(p.x, ${C.mid.toFixed(1)}, p.y)); return texture2D(t, e.xz / (1.0 + e.y) * 0.5 + 0.5); }
         vec4 cumulus(vec3 d, vec3 haze){
           float H = ${C.mid.toFixed(1)} - cameraPosition.y;
           if (H < 100.0) return vec4(0.0);
           float dist = H / d.y;
           vec2 p = cameraPosition.xz + d.xz * dist - WIND * uT;
-          vec3 e = normalize(vec3(p.x, ${C.mid.toFixed(1)}, p.y));
-          vec4 c = texture2D(uDome, e.xz / (1.0 + e.y) * 0.5 + 0.5);
+          vec4 c = uFarK < 1.0 ? dome(uDome, p) : vec4(0.0);
+          if (uFarK > 0.0) c = mix(c, dome(uFar, p - uFarAt), uFarK);
           if (c.a < 0.004) return vec4(0.0);
           // Finer wisps at the edges than the picture holds, for the tripod's long lens.
-          float edge = 4.0 * c.a * (1.0 - c.a), a = c.a;
-          if (edge > 0.05) a = clamp(a + (fbm(p / 900.0, 6) - 0.5) * 0.55 * edge * smoothstep(0.1, 0.35, d.y), 0.0, 1.0);
-          vec3 col = uCloudSun * c.r * 2.0 + uCloudAmb * c.g;
+          float near = smoothstep(0.1, 0.35, d.y), n = near > 0.0 ? vFbm(p / 900.0, 7) - 0.5 : 0.0;
+          float a = clamp(c.a + n * 0.55 * near * 4.0 * c.a * (1.0 - c.a), 0.0, 1.0);
+          vec3 col = (uCloudSun * c.r * 2.0 + uCloudAmb * c.g) * (1.0 + 0.3 * n * near);
           col = mix(haze, col, exp(-dist / 42000.0));
           return vec4(col, a * smoothstep(0.02, 0.06, d.y) * (1.0 - smoothstep(500.0, 1250.0, cameraPosition.y)));
         }
-        vec4 cirrus(vec3 d){
-          float H = 8000.0 - cameraPosition.y;
-          if (H < 100.0) return vec4(0.0);
+        // A thin layer overhead (see FV.VEILS), gone once the camera is nearly level with it.
+        vec4 over(int k, float y, float drift, vec3 d, vec3 haze){
+          float H = y - cameraPosition.y;
+          if (H < 150.0) return vec4(0.0);
           float dist = H / d.y;
-          vec2 cp = cameraPosition.xz + d.xz * dist - WIND * 2.0 * uT;
-          vec2 q = mat2(0.94, -0.34, 0.34, 0.94) * cp / vec2(16000.0, 3500.0);
-          float n = fbm(q, 6) * 0.88 + fbm(cp / 2600.0, 3) * 0.12;
-          float a = smoothstep(0.5, 1.0, n) * 0.2 * smoothstep(0.08, 0.35, d.y) * exp(-dist / 60000.0) * (1.0 - smoothstep(4500.0, 7500.0, cameraPosition.y));
-          return vec4(uCloudSun * 0.85 + uCloudAmb * 1.1, a);
+          vec2 c = veil(k, cameraPosition.xz + d.xz * dist - WIND * drift * uT, normalize(uSun.xz));
+          vec3 col = mix(haze, (uCloudSun + uCloudAmb) * c.y, exp(-dist / 60000.0));
+          return vec4(col, c.x * smoothstep(0.035, 0.16, d.y) * smoothstep(150.0, 900.0, H));
         }
         void main(){
           vec3 d = normalize(vD);
@@ -506,7 +504,8 @@ FV.Env = class {
           c += uSunRad * 0.0006 * pow(max(s, 0.0), 2000.0) * uDisc;            // tight glow
           if (d.y > 0.012) {
             vec3 haze = skyAt(normalize(vec3(d.x, 0.05, d.z)));
-            vec4 ci = cirrus(d); c = mix(c, ci.rgb, ci.a);
+            vec4 o;
+            ${[2, 1, 0].map((k) => `o = over(${k}, ${FV.VEILS[k].toFixed(1)}, ${(1 + k * 0.5).toFixed(1)}, d, haze); c = mix(c, o.rgb, o.a);`).join("\n            ")}
             vec4 cu = cumulus(d, haze); c = mix(c, cu.rgb, cu.a);
           }
           if (el < 0.0) c = mix(c, uGround, smoothstep(0.0, -0.04, el));
@@ -521,56 +520,29 @@ FV.Env = class {
     this.sky.material.depthTest = true;
     this.sky.frustumCulled = false;
     this.group.add(this.sky);
-    this.deck = FV.cloudDeck(this.clouds, { uNoise: m.uniforms.uNoise, uT: m.uniforms.uT, uCloudSun: m.uniforms.uCloudSun, uCloudAmb: m.uniforms.uCloudAmb });
+    this.deck = FV.cloudDeck(this.clouds, { uNoise: m.uniforms.uNoise, uT: m.uniforms.uT, uCloudSun: m.uniforms.uCloudSun, uCloudAmb: m.uniforms.uCloudAmb, uSun: m.uniforms.uSun });
     this.group.add(this.deck);
-    this.buildEarth();
+    this.veils = FV.cloudVeils({ uNoise: m.uniforms.uNoise, uT: m.uniforms.uT, uCloudSun: m.uniforms.uCloudSun, uCloudAmb: m.uniforms.uCloudAmb, uSun: m.uniforms.uSun });
+    this.group.add(this.veils);
   }
 
   // The ground past the 25 km of modelled terrain, for flights that climb high enough to see it: a disc
-  // that falls away with the Earth's curve out to 1,200 km, coloured as more desert, with darker ranges
-  // and pale valley floors. Only shown once the camera is above 1 km.
+  // that falls away with the Earth's curve out to 1,200 km, in the same material (which paints broad
+  // ranges and valleys of its own out there), so nothing marks where one ends and the other begins.
+  // Only shown once the camera is above 1 km.
   buildEarth() {
-    const NR = 90, NA = 128, pos = [], idx = [];
+    const NR = 110, NA = 180, pos = [], nor = [], idx = [];
     for (let i = 0; i <= NR; i++) {
-      const r = 21000 + 1.2e6 * Math.pow(i / NR, 2.6);
-      for (let j = 0; j < NA; j++) { const a = (j / NA) * Math.PI * 2; pos.push(Math.cos(a) * r, -12 - (r * r) / (2 * FV.EARTH), Math.sin(a) * r); }
+      const r = 24300 + 1.2e6 * Math.pow(i / NR, 2.6);
+      for (let j = 0; j < NA; j++) { const a = (j / NA) * Math.PI * 2; pos.push(Math.cos(a) * r, -6 - (r * r) / (2 * FV.EARTH), Math.sin(a) * r); nor.push(0, 1, 0); }
     }
     for (let i = 0; i < NR; i++) for (let j = 0; j < NA; j++) { const a = i * NA + j, b = i * NA + ((j + 1) % NA), c = a + NA, d = b + NA; idx.push(a, b, c, b, d, c); }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
     g.setIndex(idx);
-    const m = new THREE.ShaderMaterial({
-      uniforms: { uNoise: { value: this.noiseTex }, uGround: this.sky.material.uniforms.uGround, uSun: { value: this.sunDir }, uHaze: { value: new THREE.Color() }, uFog: { value: 5e-5 } },
-      vertexShader: `#include <common>
-        #include <logdepthbuf_pars_vertex>
-        varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w;
-          #include <logdepthbuf_vertex>
-        }`,
-      fragmentShader: `#include <common>
-        #include <logdepthbuf_pars_fragment>
-        uniform sampler2D uNoise; uniform vec3 uGround, uSun, uHaze; uniform float uFog; varying vec3 vW;
-        ${FV.HAZE_GLSL}
-        float N(vec2 p, float s) { return texture2D(uNoise, mat2(0.8, -0.6, 0.6, 0.8) * p / s + s * 0.013).r; }
-        float land(vec2 p) { return (1.0 - abs(2.0 * N(p, 61000.0) - 1.0)) * 0.6 + (1.0 - abs(2.0 * N(p, 23000.0) - 1.0)) * 0.3 + N(p, 7000.0) * 0.16; }
-        void main(){
-          #include <logdepthbuf_fragment>
-          vec3 soil = uGround * vec3(0.7, 0.47, 0.27); // the modelled terrain's colour, seen from above
-          vec2 p = vW.xz; float h = land(p), hs = land(p + normalize(uSun.xz) * 900.0);
-          float range = smoothstep(0.74, 0.92, h), floorK = smoothstep(0.5, 0.36, h);
-          vec3 col = soil * mix(0.84, 1.14, N(p, 15000.0)) * (0.9 + 0.2 * N(p, 3100.0));
-          col = mix(col, soil * vec3(0.62, 0.68, 0.8), range * 0.8);
-          col = mix(col, soil * vec3(1.4, 1.62, 2.0), floorK * smoothstep(0.55, 0.8, N(p, 38000.0)));
-          col *= clamp(1.0 + (h - hs) * 6.0 * (0.25 + range), 0.6, 1.35); // slopes facing the sun
-          vec3 v = vW - cameraPosition; float f = uFog * fvHazePath(cameraPosition.y, v.y, length(v));
-          // Blue air between here and the horizon, seen edge-on.
-          float air = 0.85 * (1.0 - exp(-length(v) / 650000.0));
-          col = mix(col, uHaze, max(1.0 - exp(-f * f), air));
-          gl_FragColor = vec4(col, 1.0);
-          #include <colorspace_fragment>
-        }`,
-    });
-    this.earth = new THREE.Mesh(g, m);
-    this.earth.frustumCulled = false; this.earth.visible = false; this.earth.userData.noShadow = true;
+    this.earth = new THREE.Mesh(g, this.groundMat);
+    this.earth.frustumCulled = false; this.earth.visible = false;
     this.group.add(this.earth);
   }
 
@@ -760,6 +732,12 @@ FV.Env = class {
         float fw = length(fwidth(q)) / 6.0;
         return mix(m, 0.05, smoothstep(0.12, 0.5, fw));
       }
+      // Ranges a few tens of kilometres long, with ridges and foothills: 0 in the valleys, 1 on the crests.
+      float fvLand(vec2 p){
+        p = mat2(0.8, -0.6, 0.6, 0.8) * p;
+        float a = 1.0 - abs(2.0 * texture2D(uNoise, p / 61000.0 + 0.2).r - 1.0), b = 1.0 - abs(2.0 * texture2D(uNoise, p.yx / 23000.0).r - 1.0);
+        return a * a * 0.55 + a * b * 0.35 + a * texture2D(uNoise, p / 6100.0).r * 0.2;
+      }
       vec3 fvReliefN(vec2 q, vec3 N, float amp){
         float e = 3.0, h0 = fvRelief(q), hx = fvRelief(q + vec2(e, 0.0)), hz = fvRelief(q + vec2(0.0, e));
         return normalize(N - vec3(hx - h0, 0.0, hz - h0) * (amp / e));
@@ -813,6 +791,12 @@ FV.Env = class {
         // and the texture unit is needed for the cinematic sky light and flame shadows.)
         arm = mix(arm, vec3(1.0, 0.95, 0.0), lake);
       }
+      // Beyond the hills: broad ranges and valleys as colour and slope only (see fvLand).
+      float landK = smoothstep(11000.0, 23000.0, length(p)), landH = 0.0; vec3 landN = Ng;
+      if (landK > 0.0) {
+        landH = fvLand(p);
+        landN = normalize(Ng - vec3(fvLand(p + vec2(500.0, 0.0)) - landH, 0.0, fvLand(p + vec2(0.0, 500.0)) - landH) * 3.4 * landK);
+      }
       // Macro tint from the site map and large-scale variation (breaks up repetition far away).
       vec3 base = vec3(0.485, 0.356, 0.202);
       vec3 tint = texture2D(uMap, clamp(p / uExt + 0.5, 0.001, 0.999)).rgb / base;
@@ -824,7 +808,8 @@ FV.Env = class {
       // Rock on slopes and peaks (biplanar, two scales).
       float slope = 1.0 - Ng.y, n2 = texture2D(uNoise, p / 37.0).r;
       float rk = clamp(smoothstep(0.14, 0.4, slope + (n2 - 0.5) * 0.25) + smoothstep(40.0, 220.0, vFvW.y) * 0.6, 0.0, 1.0);
-      vec3 farN = Ng;
+      vec3 farN = landN;
+      alb *= mix(vec3(1.0), mix(0.86, 1.12, texture2D(uNoise, p / 15000.0).r) * mix(vec3(1.22, 1.26, 1.34), vec3(0.74, 0.76, 0.82), smoothstep(0.38, 0.86, landH)), landK);
       if (rk > 0.001) {
         // Triplanar with smooth weights: blend the three projections instead of switching between
         // them, which left blocky patches with straight seams on the hills.
@@ -838,7 +823,7 @@ FV.Env = class {
         // Mountains seen from km away: procedural relief (not faded with range), darker
         // desert-varnish patches and steeper faces.
         rock *= (0.68 + 0.6 * texture2D(uNoise, p / 900.0).r) * (1.0 - 0.25 * smoothstep(0.35, 0.8, slope));
-        farN = fvReliefN(p, Ng, 18.0);
+        farN = normalize(mix(fvReliefN(p, Ng, 18.0), landN, landK));
         alb = mix(alb, rock, rk);
         nrm = normalize(mix(nrm, TRI_N(7.0, vec3(1.0)), rk));        arm = mix(arm, vec3(0.9, 0.85, 0.0), rk);
       }
@@ -855,15 +840,16 @@ FV.Env = class {
       // so there is no bright band where the fade happens.
       float aoMean = textureLod(tSandA, vec2(0.5), 20.0).r;
       fvAlb = alb * mix(0.9, 1.0, fd);
-      fvNrm = normalize(mix(mix(Ng, farN, rk), nrm, fd));
+      fvNrm = normalize(mix(mix(landN, farN, rk), nrm, fd));
       fvAO = mix(aoMean, arm.r, fd);
-      fvRough = mix(arm.g, 1.0, 0.3);
+      fvRough = mix(arm.g, 1.0, max(0.3, landK));
       fvSh = mix(shA, shS, ws);`;
     this.groundMat = this.patch(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 }), u, decl, body, "fv-ground");
     this.groundMat.defines = { FV_CLOUD_SAMPLER: "uNoise" }; // see FV.CLOUD_U: no spare texture unit
     const ground = (this.ground = new THREE.Mesh(geo, this.groundMat));
     ground.receiveShadow = true;
     this.group.add(ground);
+    this.buildEarth();
   }
 
   // Photo rock, triplanar, for boulders and the bunker.
@@ -2518,13 +2504,28 @@ FV.Env = class {
   // Redraw the clouds for the sun's direction, once per change; resolves when they are in the sky and in
   // the lighting map.
   lightClouds() {
-    const key = this.sunDir.toArray().map((v) => v.toFixed(4)).join();
+    const at = this.clouds.farAt, key = this.sunDir.toArray().concat(at ? [at.x, at.y] : []).map((v) => v.toFixed(3)).join();
     if (key !== this.cloudKey) {
       this.cloudKey = key;
-      this.cloudsLit = this.clouds.bake(this.sunDir).then(() => { if (this.cloudKey === key) { this.buildEnvMap(); this.onSky?.(); } });
+      this.cloudsLit = this.clouds.bake(this.sunDir).then(() => {
+        if (this.cloudKey !== key) return;
+        const u = this.sky.material.uniforms;
+        if (at) { u.uFar.value = this.clouds.far.texture; u.uFarAt.value.copy(at); }
+        this.buildEnvMap(); this.onSky?.();
+      });
     }
     return this.cloudsLit;
   }
+  // A flight landing at (x, z) at time t: is a second dome of clouds needed, and from when it shows
+  // (fading over 6 s, halfway down)?
+  setLanding(x, z, t, tTop) {
+    const W = FV.CLOUD.wind, q = new THREE.Vector2(x - W[0] * t, z - W[1] * t);
+    this.clouds.farAt = q.length() > 1200 ? q : null;
+    this.farFrom = (tTop + t) / 2;
+    this.lightClouds();
+  }
+  // The ground's height as it is drawn now (the cinematic ground is finer than the live one).
+  groundY(x, z) { return this.cineGroup?.visible ? this.H(x, z) : this.meshY(x, z); }
   setPreset(name) {
     const P = FV.PRESETS[name] || FV.PRESETS.midday, A = window.FV_ASSETS.sky[P.sky];
     this.preset = P;
@@ -2556,12 +2557,18 @@ FV.Env = class {
   // Keep the sky dome centred on the camera; flutter the windsock.
   update(camera, t = 0) {
     this.sky.position.copy(camera.position);
+    const FK = this.sky.material.uniforms.uFarK;
+    FK.value = this.clouds.farAt && this.sky.material.uniforms.uFar.value === this.clouds.far.texture ? Math.min(1, Math.max(0, (t - this.farFrom) / 6)) : 0;
     const h = camera.position.y, up = h > 1000, D = this.deck.material.uniforms;
     this.earth.visible = up;
     this.deck.visible = !!this.clouds.ready && h > 2100;
+    if (this.deck.visible) D.uVol.value = this.clouds.vol.texture;
+    this.veils.children.forEach((v, k) => { v.visible = h > FV.VEILS[k] + 150; v.material.uniforms.uFade.value = Math.min(1, Math.max(0, (h - FV.VEILS[k] - 150) / 750)); });
     if (up) {
+      this.veils.userData.haze.value.copy(this.hazeAt(h)); this.veils.userData.fog.value = this.fogDensity || 5e-5;
       D.uFade.value = Math.min(1, Math.max(0, (h - 2100) / 500)); // (the layer itself is at CLOUD.mid, 2 km)
-      for (const x of [D, this.earth.material.uniforms]) { x.uHaze.value.copy(this.hazeAt(h)); x.uFog.value = this.fogDensity || 5e-5; }
+      D.uHaze.value.copy(this.hazeAt(h)); D.uFog.value = this.fogDensity || 5e-5;
+      D.uPx.value = (camera.fov * Math.PI) / 180 / 1000;
     }
     this.sky.material.uniforms.uT.value = t;
     this.swayT.value = t;
