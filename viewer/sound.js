@@ -108,7 +108,7 @@ FV.Sound = class {
 
     const r = FV.sample(F, clampT(F, te));
     const ev = F.ev, land = ev.landing ?? Infinity, ej = ev.shock ?? ev.apogee; // ej: chute open
-    const burning = playing && te >= 0 && te <= (ev.burnout ?? 2) + 0.05 && (F.derived_acc || r.axialG > 1.5);
+    const burning = playing && te >= 0 && (te <= (ev.burnout ?? 2) + 0.05 || (F.burn2 && te >= F.burn2[0] && te <= F.burn2[1] + 0.05)) && (F.derived_acc || r.axialG > 1.5);
     const thrust = Math.min(1, Math.max(0, r.axialG / 12));
     set(V.roar.g.gain, burning ? 0.1 + 0.35 * Math.sqrt(thrust) : 0, burning ? 0.02 : 0.15);
     set(V.roar.flt.frequency, 700 + 2600 * thrust);
@@ -116,8 +116,8 @@ FV.Sound = class {
     // Air rush in flight: louder and brighter with speed; fins wobble it at the roll rate.
     const flying = playing && te > 0 && te < land;
     const sp = Math.abs(r.vz), rps = (r.spinDps || 0) / 360, wob = 1 + 0.35 * Math.sin(2 * Math.PI * rps * te);
-    set(V.rush.g.gain, flying && te < ej ? Math.min(1, (sp / 70) ** 2) * 0.16 * wob : 0, 0.05);
-    set(V.rush.flt.frequency, 250 + sp * 22);
+    set(V.rush.g.gain, flying && te < ej ? Math.min(1, (sp / 70) ** 2) * 0.16 * wob * Math.exp(-Math.max(0, r.agl) / 9000) : 0, 0.05); // (no wind where there is no air)
+    set(V.rush.flt.frequency, Math.min(9000, 250 + sp * 22));
     // Chute flutter under the canopy.
     set(V.flutter.g.gain, flying && te > ej + 0.3 ? 0.05 * (1 + 0.5 * Math.sin(2 * Math.PI * 1.4 * te)) : 0, 0.1);
 
@@ -127,6 +127,8 @@ FV.Sound = class {
     const at = (x) => (step ? when - (step * (te - x)) / (te - te0) : when);
     const crossed = (x) => x != null && te0 < x && te >= x;
     if (crossed(0)) burst(V, at(0), 0.35, 1800, 0.6);
+    if (F.burn2 && crossed(F.burn2[0])) burst(V, at(F.burn2[0]), 0.35, 1800, 0.6);
+    if (F.burn2 && ev.stage != null && crossed(ev.stage)) charge(V, at(ev.stage));
     // A pyro channel firing is a black-powder charge. When it falls within a second of the visible
     // ejection (the measured shock), the bang plays at the ejection, so it matches the picture.
     const pyros = F.events.filter((e) => e.source === "flight logic" && e.event.startsWith("pyro")).map((e) => e.t);

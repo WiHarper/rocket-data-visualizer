@@ -1,13 +1,16 @@
-"""Simulate a single-stage flight to 200,000 ft (60.96 km) and write it as one CSV log.
+"""Simulate a two-stage flight to 200,000 ft (60.96 km) and write it as one CSV log.
 
     python prep/make_high.py <out.csv>
-    node tools/save_flight.js <out.csv> high --title "Synthetic flight to 200,000 ft" --rocket delta
+    node tools/save_flight.js <out.csv> high --title "Synthetic flight to 200,000 ft"
 
-Not real data: it checks that the viewer copes with long, fast, very high flights.
-- Point mass in an exponential atmosphere with a Mach-dependent drag coefficient; the burn time is
-  searched for the apogee. The nose follows the flight path in thick air and cones slowly where there is
-  too little air to steer the fins (above about 35 km).
-- Drogue a second after apogee, main at 460 m above the ground, 45 kg under each.
+Not real data: it checks that the viewer copes with staged, fast, very high flights. Round numbers, not
+any real rocket's.
+- Point mass in an exponential atmosphere with a Mach-dependent drag coefficient. The booster burns for
+  4.6 s, the stack coasts for 10 s, the booster is dropped and the upper stage lights. Its thrust and burn
+  time are searched for a peak of 566 m/s2 and the apogee.
+- The nose follows the flight path in thick air and cones slowly where there is too little air to steer the
+  fins (above about 35 km).
+- Drogue a second after apogee, main at 300 m above the ground.
 - IMU at 50 Hz (25 Hz on the way down) with noise and bias, altitude at 10 Hz, a flight state in words.
 """
 import sys
@@ -16,7 +19,10 @@ import numpy as np
 
 G0, RE, SITE = 9.80665, 6371e3, 640.0
 TARGET = 200000 * 0.3048
-M_DRY, MDOT, ISP, AREA = 45.0, 4.6, 228.0, np.pi * 0.0765 ** 2
+PEAK = 566.0                                       # m/s2, reached late in the second burn
+M0, PROP1, BURN1, ISP1 = 30.0, 10.0, 4.6, 215.0    # the whole stack, and the booster's propellant
+COAST, DROP, M_DRY, ISP2 = 10.0, 9.2, 6.4, 225.0   # coast before staging, the spent booster, the upper stage empty
+AREA1, AREA2 = np.pi * 0.05 ** 2, np.pi * 0.038 ** 2
 DT = 0.01
 rng = np.random.default_rng(200)
 
@@ -36,38 +42,51 @@ def cd(m):
     return np.interp(m, [0, 0.8, 1.05, 1.5, 2.5, 4, 6], [0.42, 0.42, 0.68, 0.55, 0.40, 0.30, 0.26])
 
 
-def fly(burn, keep=False):
-    """Returns the apogee, or with keep every step: t, position, velocity, non-gravity acceleration, phase."""
+def fly(burn2, thrust2, keep=False):
+    """Returns (apogee, peak acceleration in the second burn), or with keep every step: t, position, velocity,
+    non-gravity acceleration, phase."""
     th = np.radians(2.0)
     d = np.array([np.sin(th) * 0.8, np.sin(th) * 0.6, np.cos(th)])
-    p, v, t, m = np.zeros(3), np.zeros(3), 0.0, M_DRY + MDOT * burn
-    out, phase, t_apo = [], "BOOST", None
+    mdot2 = thrust2 / (ISP2 * G0)
+    p, v, t, m = np.zeros(3), np.zeros(3), 0.0, M0
+    t2 = BURN1 + COAST
+    out, phase, t_apo, peak = [], "BOOST", None, 0.0
     while t < 2000:
         h, s = p[2], np.linalg.norm(v)
         n = v / s if s > 20 else d
         f = np.zeros(3)
-        if t < burn:
-            f += MDOT * ISP * G0 * min(1, t / 0.15) * min(1, max(0.15, (burn - t) / 0.6)) * n
-            m -= MDOT * DT
-        elif phase == "BOOST":
-            phase = "COAST"
-        if phase in ("BOOST", "COAST"):
-            f -= 0.5 * rho(h) * s * s * cd(s / sound(h)) * AREA * n
+        if phase == "BOOST":
+            f += PROP1 / BURN1 * ISP1 * G0 * min(1, t / 0.1) * (1.16 - 0.32 * t / BURN1) * min(1, max(0.1, (BURN1 - t) / 0.4)) * n
+            m -= PROP1 / BURN1 * DT
+            if t >= BURN1:
+                phase = "COAST"
+        elif phase == "COAST" and t < t2 + 1 and t >= t2:
+            phase, m = "STAGE 2 BURN", M_DRY + mdot2 * burn2
+        if phase == "STAGE 2 BURN":
+            u = t - t2
+            f += thrust2 * min(1, u / 0.1) * min(1, max(0.1, (burn2 - u) / 0.3)) * n
+            m = max(M_DRY, m - mdot2 * DT)
+            if u >= burn2:
+                phase = "COAST 2"
+        if phase in ("BOOST", "COAST", "STAGE 2 BURN", "COAST 2"):
+            f -= 0.5 * rho(h) * s * s * cd(s / sound(h)) * (AREA1 if t < t2 else AREA2) * n
             if v[2] < 0 and t > 5:
                 if not keep:
-                    return h
+                    return h, peak
                 t_apo, phase = t, "APOGEE"
         elif phase == "APOGEE" and t > t_apo + 1:
             phase = "DROGUE"
-        elif phase == "DROGUE" and h < 460:
+        elif phase == "DROGUE" and h < 300:
             phase = "MAIN"
             t_main = t
         if phase in ("DROGUE", "MAIN"):
-            area = 1.3 if phase == "DROGUE" else 1.3 + 14 * min(1, ((t - t_main) / 1.2) ** 2)
+            area = 0.16 if phase == "DROGUE" else 0.16 + 1.7 * min(1, ((t - t_main) / 1.0) ** 2)
             w = v - np.array([-4.0, -2.0, 0]) * min(1, 4000 / (h + 500))
             f -= 0.5 * rho(h) * np.linalg.norm(w) * w * area
         a = f / m
         g = np.array([0, 0, -G0 * (RE / (RE + h + SITE)) ** 2])
+        if phase == "STAGE 2 BURN":
+            peak = max(peak, np.linalg.norm(a + g))
         v = v + (a + g) * DT
         p = p + v * DT
         out.append((t, *p, *v, *a, phase))
@@ -77,22 +96,35 @@ def fly(burn, keep=False):
     return out
 
 
-lo, hi = 8.0, 22.0
-for _ in range(40):
-    mid = (lo + hi) / 2
-    if fly(mid) < TARGET:
-        lo = mid
-    else:
-        hi = mid
-burn = (lo + hi) / 2
-S = fly(burn, True)
+burn2, thrust2 = 3.0, 4000.0
+for _ in range(12):
+    lo, hi = 1500.0, 9000.0
+    for _ in range(22):
+        thrust2 = (lo + hi) / 2
+        if fly(burn2, thrust2)[1] < PEAK:
+            lo = thrust2
+        else:
+            hi = thrust2
+    lo, hi = 0.8, 8.0
+    for _ in range(22):
+        mid = (lo + hi) / 2
+        if fly(mid, thrust2)[0] < TARGET:
+            lo = mid
+        else:
+            hi = mid
+    burn2 = (lo + hi) / 2
+S = fly(burn2, thrust2, True)
 t = np.array([s[0] for s in S])
 P, V, A = (np.array([s[i:i + 3] for s in S]) for i in (1, 4, 7))
 ph = [s[10] for s in S]
 iapo, iland = int(np.argmax(P[:, 2])), len(t) - 1
 idro, imain = ph.index("DROGUE"), ph.index("MAIN")
-print(f"burn {burn:.2f} s, apogee {P[iapo, 2]:.0f} m ({P[iapo, 2] / 0.3048:.0f} ft) at {t[iapo]:.1f} s, max speed "
-      f"{np.linalg.norm(V, axis=1).max():.0f} m/s, fastest fall {-V[:, 2].min():.0f} m/s, main {t[imain]:.1f} s, landing {t[-1]:.1f} s")
+ig2 = ph.index("STAGE 2 BURN")
+burn = t[ph.index("COAST 2")]
+firing = np.array([p in ("BOOST", "STAGE 2 BURN") for p in ph])
+G_V = np.array([0, 0, -G0])
+print(f"second burn {burn2:.2f} s at {thrust2:.0f} N from {t[ig2]:.1f} s, peak {np.linalg.norm(A + G_V, axis=1)[:iapo].max():.0f} m/s2, apogee {P[iapo, 2]:.0f} m "
+      f"({P[iapo, 2] / 0.3048:.0f} ft) at {t[iapo]:.1f} s, max speed {np.linalg.norm(V, axis=1).max():.0f} m/s, fastest fall {-V[:, 2].min():.0f} m/s, main {t[imain]:.1f} s, landing {t[-1]:.1f} s")
 
 # Attitude: nose axis per step, then a roll about it, as rotation matrices body -> world.
 speed = np.linalg.norm(V, axis=1)
@@ -149,8 +181,8 @@ D = np.einsum("nji,njk->nik", R[:-1], R[1:])
 w = np.stack([D[:, 2, 1] - D[:, 1, 2], D[:, 0, 2] - D[:, 2, 0], D[:, 1, 0] - D[:, 0, 1]], 1) / 2 / DT
 w = np.vstack([w, w[-1:]])
 f = np.einsum("nji,nj->ni", R, F)
-shake = np.r_[np.zeros(npre), np.where(t < burn, 1.0, 0.02), np.zeros(npost)][:, None]
-f = f + rng.standard_normal(f.shape) * (0.03 + 4.0 * shake) + [0.05, -0.04, 0.06]
+shake = np.r_[np.zeros(npre), np.where(firing, 1.0, 0.02), np.zeros(npost)][:, None]
+f = f + rng.standard_normal(f.shape) * (0.03 + 3.0 * shake) + [0.05, -0.04, 0.06]
 w = w + rng.standard_normal(w.shape) * np.radians(0.05) + np.radians([0.02, -0.015, 0.01])
 H = H + rng.standard_normal(len(H)) * 0.25
 

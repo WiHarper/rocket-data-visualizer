@@ -1,0 +1,212 @@
+// Rockets built from a description instead of by hand: the two-stage rocket in Settings, and any design
+// read from an OpenRocket file (ork.js).
+//
+// A description is { name, stages: [upper, ..., lowest] } in metres. A stage is
+//   { segs: [{ kind: "nose" | "tube" | "cone", len, r0, r1, shape, param, mat }], from the top down,
+//     fins: [{ n, at, r, root, tip, sweep, span, th, rot, plan, mat }], at: from the stage's top to the root's
+//       leading edge; plan(s): [leading, trailing] edge behind the root's leading edge, at share s of the span,
+//     rail: [{ at, angle }] }
+// mat: { color, metal, rough }.
+"use strict";
+
+FV.stageLen = (st) => st.segs.reduce((s, g) => s + g.len, 0);
+FV.stageR = (st) => Math.max(...st.segs.map((g) => Math.max(g.r0, g.r1)));
+
+// A generic two-stage rocket, 3 inch on 4 inch tube, about 3.8 m tall.
+FV.TWO_STAGE = (() => {
+  const white = { color: 0xf1f1ee }, dark = { color: 0x24262a, rough: 0.4 }, orange = { color: 0xe8641b }, alu = { color: 0xc6cbd0, metal: 0.9, rough: 0.28 };
+  return {
+    name: "Two stage",
+    stages: [
+      { segs: [{ kind: "nose", len: 0.05, r0: 0, r1: 0.0075, shape: "conical", mat: alu }, { kind: "cone", len: 0.5, r0: 0.0075, r1: 0.038, shape: "ogive", mat: orange },
+        { kind: "tube", len: 0.4, r0: 0.038, r1: 0.038, mat: white }, { kind: "tube", len: 0.03, r0: 0.0384, r1: 0.0384, mat: orange }, { kind: "tube", len: 0.87, r0: 0.038, r1: 0.038, mat: white }],
+        fins: [{ n: 4, at: 1.62, r: 0.038, root: 0.21, tip: 0.06, sweep: 0.15, span: 0.085, th: 0.0085, mat: orange }], rail: [] },
+      { segs: [{ kind: "cone", len: 0.2, r0: 0.038, r1: 0.05, shape: "conical", mat: dark }, { kind: "tube", len: 0.35, r0: 0.05, r1: 0.05, mat: white }, { kind: "tube", len: 0.03, r0: 0.0505, r1: 0.0505, mat: orange }, { kind: "tube", len: 1.3, r0: 0.05, r1: 0.05, mat: white }],
+        fins: [{ n: 4, at: 1.57, r: 0.05, root: 0.29, tip: 0.12, sweep: 0.17, span: 0.12, th: 0.01, mat: orange }], rail: [{ at: 0.62, angle: 45 }, { at: 1.48, angle: 45 }] },
+    ],
+  };
+})();
+
+// The radius of a nose or a shaped transition at share x (0 at the narrow end, 1 at the wide one).
+FV.noseRadius = function (shape, x, len, r0, r1, param) {
+  const R = r1 - r0, k = Math.max(0, Math.min(1, x));
+  switch (shape) {
+    case "ogive": { const rho = (R * R + len * len) / (2 * R); return r0 + Math.sqrt(Math.max(0, rho * rho - (len * (1 - k)) ** 2)) + R - rho; }
+    case "ellipsoid": return r0 + R * Math.sqrt(k * (2 - k));
+    case "power": return r0 + R * Math.pow(k, param ?? 0.5);
+    case "parabolic": { const p = param ?? 1; return r0 + (R * (2 * k - p * k * k)) / (2 - p); }
+    case "haack": { const a = Math.acos(1 - 2 * k), c = param ?? 0; return r0 + R * Math.sqrt(Math.max(0, (a - Math.sin(2 * a) / 2 + c * Math.sin(a) ** 3) / Math.PI)); }
+    default: return r0 + R * k;
+  }
+};
+
+FV.Scene.prototype.buildStack = function (spec) {
+  const mm = 0.001, top = spec.stages[0], lower = spec.stages.slice(1);
+  const L = FV.stageLen(top), R = FV.stageR(top), half = L / 2;
+  const hi = new THREE.Group(), lo = new THREE.Group(), bo = new THREE.Group();
+  const mats = new Map();
+  const mat = (m, fin) => {
+    const c = m || { color: fin ? 0xc8262c : 0xf1f1ee }, key = JSON.stringify(c) + fin;
+    if (!mats.has(key)) mats.set(key, weathered(new THREE.MeshPhysicalMaterial({ color: c.color, metalness: c.metal || 0, roughness: c.rough ?? 0.36, clearcoat: c.metal ? 0.2 : 0.7, clearcoatRoughness: 0.2 }), { dust: 0, grime: fin ? 0.28 : 0.14, scratch: fin ? 0.12 : 0.06, scale: 12 }));
+    return mats.get(key);
+  };
+  const add = (g, geo, m, y = 0) => { const o = new THREE.Mesh(geo, m); o.position.y = y; g.add(o); return o; };
+
+  // Where the upper stage comes apart: the joint between two parts nearest 40% of the way down, or a cut
+  // through a long tube there.
+  let segs = [], y = 0;
+  for (const g of top.segs) { segs.push({ ...g, y }); y += g.len; }
+  const want = 0.4 * L, ends = segs.map((g) => g.y + g.len).filter((e) => e > 0.22 * L && e < 0.62 * L);
+  let joint = ends.length ? ends.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a)) : want;
+  if (!ends.length) {
+    segs = segs.flatMap((g) => {
+      if (!(g.y < joint && g.y + g.len > joint)) return [g];
+      const f = (joint - g.y) / g.len, rm = g.kind === "tube" ? g.r0 : FV.noseRadius(g.shape, f, g.len, g.r0, g.r1, g.param);
+      return [{ ...g, len: joint - g.y, r1: rm }, { ...g, kind: g.kind === "nose" ? "cone" : g.kind, y: joint, len: g.y + g.len - joint, r0: rm }];
+    });
+  }
+  // A part as a turned surface. f0: how far down the stage frame's zero it starts; Y of its top.
+  const part = (grp, g, Y) => {
+    const pts = [], grow = g.r1 >= g.r0, n = g.kind === "tube" ? 1 : 40;
+    for (let i = 0; i <= n; i++) {
+      const x = i / n, r = g.kind === "tube" ? g.r0 : grow ? FV.noseRadius(g.shape, x, g.len, g.r0, g.r1, g.param) : FV.noseRadius(g.shape, 1 - x, g.len, g.r1, g.r0, g.param);
+      pts.push(new THREE.Vector2(Math.max(1e-5, r), Y - x * g.len));
+    }
+    pts.reverse(); // bottom to top: faces outwards
+    add(grp, new THREE.LatheGeometry(pts, 128), mat(g.mat));
+  };
+  const fins = (grp, st, Ytop) => {
+    for (const f of st.fins) {
+      const ft = Math.max(f.th, 0.0025), fy = Ytop - f.at - f.root, dim = { x0: f.r * 0.9, root: f.root, tip: f.tip, span: f.span + f.r * 0.1, sweep: f.sweep, plan: f.plan, fy, ft };
+      const geo = FV.finGeometry(dim), fil = FV.filletGeometry({ R: f.r, rf: Math.min(f.r * 0.42, f.span * 0.25), ...dim }), m = mat(f.mat, true);
+      for (let i = 0; i < f.n; i++) { const g = new THREE.Group(); g.rotation.y = (i / f.n) * Math.PI * 2 + (f.rot || 0); g.add(new THREE.Mesh(geo, m), new THREE.Mesh(fil, m)); grp.add(g); }
+    }
+  };
+  for (const g of segs) part(g.y + g.len / 2 < joint ? hi : lo, g, half - g.y);
+  fins(lo, top, half);
+
+  // Inside, seen when it comes apart: tube walls, bulkheads and eyebolts, and the coupler.
+  const inner = new THREE.MeshStandardMaterial({ color: 0x8c7b62, roughness: 0.9, side: THREE.BackSide }), metal = new THREE.MeshStandardMaterial({ color: 0xb8bec6, metalness: 0.85, roughness: 0.3 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0xa88a62, roughness: 0.85 }), yj = half - joint;
+  const rj = (segs.find((g) => Math.abs(g.y - joint) < 1e-6) || { r0: R }).r0, cl = Math.min(0.12, joint * 0.3);
+  add(lo, new THREE.CylinderGeometry(rj * 0.985, rj * 0.985, 0.2, 48, 1, true), inner, yj - 0.1);
+  add(lo, new THREE.CylinderGeometry(rj * 0.97, rj * 0.97, 6 * mm, 48), wood, yj - 0.16);
+  add(lo, new THREE.TorusGeometry(rj * 0.18, rj * 0.035, 8, 20), metal, yj - 0.16 + rj * 0.2);
+  add(hi, new THREE.CylinderGeometry(rj * 0.955, rj * 0.955, cl, 48, 1, true), new THREE.MeshStandardMaterial({ color: 0xc9b48c, roughness: 0.8 }), yj - cl / 2 + 0.01);
+  add(hi, new THREE.CylinderGeometry(rj * 0.95, rj * 0.95, 6 * mm, 48), wood, yj - cl + 0.013);
+  add(hi, new THREE.TorusGeometry(rj * 0.18, rj * 0.035, 8, 20), metal, yj - cl + 0.01 - rj * 0.2);
+
+  // Motor end of a stage: a closure, the casing and a nozzle.
+  const motorEnd = (grp, Y, r) => {
+    add(grp, new THREE.CylinderGeometry(r * 0.97, r * 0.97, 3 * mm, 48), new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.6 }), Y + 1.5 * mm);
+    add(grp, new THREE.CylinderGeometry(r * 0.72, r * 0.72, 12 * mm, 40), new THREE.MeshPhysicalMaterial({ color: 0x18191b, metalness: 0.6, roughness: 0.35, clearcoat: 0.5 }), Y - 5 * mm);
+    const nz = new THREE.MeshStandardMaterial({ color: 0x5b4c40, roughness: 0.95, emissive: 0xff5a10, emissiveIntensity: 0 });
+    add(grp, new THREE.LatheGeometry([new THREE.Vector2(r * 0.12, -4 * mm), new THREE.Vector2(r * 0.42, -14 * mm), new THREE.Vector2(r * 0.6, -14 * mm), new THREE.Vector2(r * 0.6, -8 * mm)], 40), nz, Y);
+    return nz;
+  };
+  const tailR = (st) => st.segs[st.segs.length - 1].r1;
+  this.flames = [];
+  this.nozzleMats = [motorEnd(lo, -half, Math.max(0.006, tailR(top)))];
+  this.addFlame(lo, Math.max(0.006, tailR(top)), -half);
+
+  // The booster: every lower stage, in the same frame, hanging under the upper one until it is dropped.
+  let Y = -half, BL = 0;
+  for (const st of lower) {
+    let y0 = Y;
+    for (const g of st.segs) { part(bo, g, y0); y0 -= g.len; }
+    fins(bo, st, Y);
+    Y = y0;
+  }
+  BL = -half - Y;
+  if (BL > 0) { const st = lower[lower.length - 1], r = Math.max(0.006, tailR(st)); this.nozzleMats.unshift(motorEnd(bo, Y, r)); this.addFlame(bo, r, Y); this.flames.reverse(); }
+
+  // Rail buttons, between two fins of the lowest stage.
+  const last = lower.length ? lower[lower.length - 1] : top, grp = lower.length ? bo : lo, f0 = last.fins[0], Rl = FV.stageR(last);
+  const lugA = f0 ? Math.PI / f0.n + (f0.rot || 0) : 0, lugDir = new THREE.Vector3(Math.cos(lugA), 0, -Math.sin(lugA)), Ltot = L + BL;
+  if (Ltot > 0.9) {
+    const btn = new THREE.LatheGeometry([[0.001, 0], [5, 0], [5, 2], [3.5, 2.6], [3.5, 5], [8, 5.2], [8, 7.5], [0.001, 7.6]].map(([a, b]) => new THREE.Vector2(a * mm, b * mm)), 24).rotateZ(-Math.PI / 2), bm = new THREE.MeshPhysicalMaterial({ color: 0x1b1c1e, roughness: 0.35, clearcoat: 0.4 });
+    const ytop = lower.length ? Y + FV.stageLen(last) : half, ats = last.rail?.length ? last.rail.map((r) => r.at) : [FV.stageLen(last) * 0.4, f0 ? f0.at - 0.04 : FV.stageLen(last) * 0.85];
+    for (const at of ats) { const m = new THREE.Mesh(btn, bm); m.position.copy(lugDir).multiplyScalar(Rl - 0.5 * mm).setY(ytop - at); m.rotation.y = lugA; grp.add(m); }
+  }
+
+  // Onboard camera fairing, above the joint, over a gap between the upper stage's fins.
+  const ftop = top.fins[0], camA = ftop ? (3 * Math.PI) / ftop.n + (ftop.rot || 0) : 1, out = new THREE.Vector3(Math.cos(camA), 0, -Math.sin(camA)), camY = yj + Math.min(0.12, joint * 0.16);
+  const fr = rj * 0.3, fl = rj * 2.2, pod = new THREE.Group(), shell = new THREE.MeshPhysicalMaterial({ color: 0x1d2024, roughness: 0.35, clearcoat: 0.6 });
+  add(pod, new THREE.SphereGeometry(fr, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, (fl * 0.55) / fr, 1), shell, fl * 0.2);
+  add(pod, new THREE.CylinderGeometry(fr, fr, fl * 0.4, 24), shell);
+  pod.position.copy(out).multiplyScalar(rj - fr * 0.1).setY(camY); pod.rotation.y = camA;
+  hi.add(pod);
+
+  for (const g of [lo, hi, bo]) g.traverse((o) => { if (o.isMesh && !o.userData.noShadow && o.material.transparent !== true) { o.castShadow = true; o.receiveShadow = true; } });
+  this.rocket = hi; this.lower = lo; this.booster = BL > 0 ? bo : null;
+  this.world.add(hi, lo); if (BL > 0) this.world.add(bo);
+  this.tabs = []; this.bumpMats = []; this.lugDir = lugDir;
+  Object.assign(this, { R: Math.max(R, Rl), L, Lall: Ltot, BL, boosterC: -half - BL / 2, tailToCg: half, noseToCg: half, sepY: yj, upC: (half + yj) / 2, upHalf: joint / 2, lowC: (yj - half) / 2,
+    chuteK: Math.min(2.4, Math.max(1, L / 0.61)), finSpan: ftop ? ftop.span : 0.04 });
+  const po = Math.max(2.6 * mm, rj * 0.9);
+  this.camMount = { p: out.clone().multiplyScalar(rj + po).setY(camY - fl * 0.25), out };
+  this.buildPad(Rl);
+};
+
+// The spent booster on its own: from the moment it is dropped it has no data, so it flies a made-up path with
+// the speed it had, tumbling, comes over the top and drifts down under its own parachute.
+FV.Scene.prototype.planBooster = function () {
+  this.bpath = null;
+  if (!this.booster || this.tStage == null) return;
+  const F = this.F, t0 = this.tStage, e = 0.1, dt = 1 / 30, A = FV.trackAt(F, t0 - e), B = FV.trackAt(F, t0 + e);
+  const P = this.pose(FV.sample(F, t0 - 0.02)), c = P.pos.clone().addScaledVector(P.axis, this.boosterC);
+  const v = new THREE.Vector3((B[0] - A[0]) / (2 * e), (FV.viewAlt(F, t0) - FV.viewAlt(F, t0 - 2 * e)) / (2 * e), -(B[1] - A[1]) / (2 * e)).addScaledVector(P.axis, -3);
+  const p = c.clone(), pos = [], W = this.env.wind;
+  let open = null, n = 0;
+  for (; n < 60000; n++) {
+    pos.push(p.x, p.y, p.z);
+    if (open == null && v.y < 0) open = n * dt + 1;
+    const chute = open != null && n * dt > open, air = Math.exp(-Math.max(0, p.y) / 8500), k = (chute ? 0.055 : 0.0011) * air, sp = v.length();
+    const damp = 1 / (1 + k * sp * dt); // implicit drag: stable when the parachute snaps open
+    v.y -= FV.G * dt; v.multiplyScalar(damp);
+    if (chute) { v.x += (W.x * 2 - v.x) * 0.5 * dt; v.z += (W.z * 2 - v.z) * 0.5 * dt; }
+    p.addScaledVector(v, dt);
+    if (p.y < this.env.groundY(p.x, p.z) + this.R) break;
+  }
+  this.bpath = { t0, dt, pos: new Float32Array(pos), n, open: open ?? Infinity, axis: P.axis.clone(), q: this.toThreeQuat(FV.viewQuat(F, t0)) };
+};
+
+FV.Scene.prototype.updateBooster = function (t) {
+  const b = this.booster;
+  if (!b) return;
+  const bp = this.bpath;
+  if (!bp || t < bp.t0) { b.visible = true; b.position.copy(this.lower.position); b.quaternion.copy(this.lower.quaternion); if (this.bchute) this.bchute.visible = false; return; }
+  const u = Math.min(bp.n - 0.001, (t - bp.t0) / bp.dt), i = Math.max(0, Math.floor(u)), f = u - i, j = Math.min(bp.n, i + 1), at = (k) => bp.pos[3 * i + k] + (bp.pos[3 * j + k] - bp.pos[3 * i + k]) * f;
+  const c = new THREE.Vector3(at(0), at(1), at(2)), s = t - bp.t0, landed = u >= bp.n - 0.01, up = new THREE.Vector3(0, 1, 0);
+  // Far away it is less than a pixel.
+  b.visible = c.distanceTo(this.camera.position) < 4000;
+  const ease = (x) => { const w = Math.min(1, Math.max(0, x)); return w * w * (3 - 2 * w); };
+  const side = new THREE.Vector3(0.6, 0.1, 0.8).cross(bp.axis).normalize();
+  const tumble = new THREE.Quaternion().setFromAxisAngle(side, 0.9 * Math.max(0, s - 0.6 + 0.6 * Math.exp(-s / 0.6))).multiply(bp.q);
+  const hang = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.1 * Math.sin(1.9 * t), 0.2 * t, 0.08 * Math.sin(1.5 * t + 1), "YXZ"));
+  const q = tumble.slerp(hang, ease((s - bp.open) / 1.5));
+  if (landed) { q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2); c.y = this.env.groundY(c.x, c.z) + this.R; }
+  b.quaternion.copy(q);
+  b.position.copy(c).sub(new THREE.Vector3(0, this.boosterC, 0).applyQuaternion(q));
+  const ch = this.bchute;
+  if (!ch) return;
+  ch.visible = b.visible && s > bp.open && !landed;
+  if (!ch.visible) return;
+  const k = 0.15 + 0.85 * ease((s - bp.open) / 0.9), head = c.clone().add(new THREE.Vector3(0, this.BL / 2, 0).applyQuaternion(q));
+  ch.position.copy(head).addScaledVector(up, 0.5);
+  ch.scale.set(k, 0.4 + 0.6 * k, k);
+};
+
+// The booster's parachute: canopy, lines and cord as one piece, its foot at the booster's top.
+FV.Scene.prototype.buildBoosterChute = function () {
+  this.bchute = null;
+  if (!this.booster) return;
+  const g = new THREE.Group(), m = this.canopy.material.clone(), r = this.Rc * 1.1, h = 1.3 * r * 2, line = new THREE.MeshStandardMaterial({ color: 0xece6d8, roughness: 0.7 }), unit = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0);
+  m.color.set(0xffb070);
+  const c = new THREE.Mesh(this.drogueCanopy.geometry, m); c.scale.setScalar(1.1); c.position.y = h; c.castShadow = true; g.add(c);
+  for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2, s = new THREE.Mesh(unit, line); this.strand(s, new THREE.Vector3(0, 0, 0), new THREE.Vector3(Math.cos(a) * r, h, Math.sin(a) * r), 0.0006); g.add(s); }
+  const s = new THREE.Mesh(unit, new THREE.MeshStandardMaterial({ color: 0xe8b830, roughness: 0.6 })); this.strand(s, new THREE.Vector3(0, -0.5, 0), new THREE.Vector3(0, 0, 0), 0.0014); g.add(s);
+  g.visible = false;
+  this.bchute = g;
+  this.world.add(g);
+};

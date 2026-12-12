@@ -440,7 +440,7 @@ function eventStyle(e) {
     if (e.event.startsWith("pyro")) {
       return { color: "#ff4d5e", bold: true, label: "pyro" };
     }
-    const c = { launch: "#ff8a3d", burnout: "#4ea1ff", apogee: "#3ccf91", drogue: "#ff5a6a", main: "#ffb347", landed: "#b38cff", safe: "#ff4d5e" }[e.event] || "#ccc";
+    const c = { launch: "#ff8a3d", burnout: "#4ea1ff", apogee: "#3ccf91", staging: "#e8c14a", drogue: "#ff5a6a", main: "#ffb347", landed: "#b38cff", safe: "#ff4d5e" }[e.event] || "#ccc";
     return { color: c, label: e.event };
   }
   return { color: "rgba(225,225,225,0.4)", dash: true };

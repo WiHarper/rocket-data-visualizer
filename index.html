@@ -40,7 +40,7 @@
   <div id="hbar">
     <span id="brand" title="Burnout, a rocket flight-log viewer"><img src="favicon.ico" alt="">Burnout</span>
     <span id="flight"></span>
-    <button id="bload" class="primary" title="Show your own flight log (CSV). Files stay on your computer.">Load data</button>
+    <button id="bload" class="primary" title="Open your own flight log (CSV) or rocket (.ork). Files stay on your computer.">Load data</button>
   </div>
 </div>
 </div>
@@ -91,7 +91,7 @@
   <label title="How far the rocket moves in the frame under acceleration">Chase strength
     <select id="chase"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="3">3x</option></select>
   </label>
-  <label>Rocket <select id="rocket"><option value="classic">Trapezoid fins</option><option value="delta">Clipped delta fins</option><option value="tabs">Fins with roll tabs</option></select></label>
+  <label>Rocket <select id="rocket"><option value="classic">Trapezoid fins</option><option value="delta">Clipped delta fins</option><option value="tabs">Fins with roll tabs</option><option value="twostage">Two stage</option><option value="ork" hidden>From your .ork file</option></select></label>
   <label>Time of day <select id="light"><option value="golden" selected>Golden hour</option><option value="midday">Midday</option></select></label>
   <label title="T switches">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
   <label title="Exports always render at High">3D quality
@@ -148,17 +148,19 @@
 <dialog id="dload">
   <form method="dialog" class="dhead"><h2>Load your data</h2><button value="close" aria-label="Close">&times;</button></form>
   <div id="drop">
-    <p>Drop CSV files or a folder here</p>
+    <p>Drop a CSV log, an OpenRocket file, or a folder here</p>
     <p><button id="pickf">Choose files</button> <button id="pickd">Choose a folder</button></p>
     <p class="hint">Files stay on your computer.</p>
-    <input id="ffile" type="file" multiple accept=".csv,.txt,.tsv,.log,.dat,.json" hidden>
+    <input id="ffile" type="file" multiple accept=".csv,.txt,.tsv,.log,.dat,.json,.ork" hidden>
     <input id="fdir" type="file" webkitdirectory hidden>
   </div>
+  <div id="orkbox" hidden></div>
   <div id="found" hidden></div>
   <details id="adjust" hidden><summary>Adjust columns</summary><div id="map"></div></details>
   <details id="fmthelp">
     <summary>Which files work?</summary>
     <p>Most CSV logs work, as one file or several. They need a time column and either altitude or pressure. Acceleration and gyro are optional. Logs with drogue and main columns show both parachutes.</p>
+    <p>OpenRocket files (.ork) work too. Open one to fly its simulation, or drop it together with a log to see that flight with your own rocket.</p>
     <p>If you are writing a logger, this format works:</p>
     <table class="fmt">
       <tr><td><code>imu.csv</code></td><td><code>t_s, ax, ay, az</code> (m/s&sup2;, z toward the nose), optional <code>gx, gy, gz</code> (rad/s)</td></tr>
@@ -187,11 +189,13 @@
 <script defer src="viewer/env.js"></script>
 <script defer src="viewer/outskirts.js"></script>
 <script defer src="viewer/scene.js"></script>
+<script defer src="viewer/stack.js"></script>
 <script defer src="viewer/charts.js"></script>
 <script defer src="viewer/hud.js"></script>
 <script defer src="viewer/cinematic.js"></script>
 <script defer src="viewer/export.js"></script>
 <script defer src="viewer/import.js"></script>
+<script defer src="viewer/ork.js"></script>
 <script defer src="viewer/loadui.js"></script>
 <script defer src="viewer/sound.js"></script>
 <script defer src="viewer/app.js"></script>

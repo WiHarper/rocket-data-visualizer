@@ -12,11 +12,12 @@ Plain scripts, loaded in this order by `index.html`. Everything hangs off one gl
 | `clouds.js` | Clouds, and haze that thins with height |
 | `env.js` | Terrain, sky, plants and the launch site |
 | `outskirts.js` | Houses, cars and landmarks past the site |
-| `scene.js` | Renderer, rocket, smoke, parachutes and cameras |
+| `scene.js` | Renderer, the hand-built rockets, smoke, parachutes and cameras |
+| `stack.js` | Rockets built from a description: the two-stage one and OpenRocket designs. Also the dropped booster |
 | `charts.js`, `hud.js` | Charts, and the readouts over the 3D view |
 | `cinematic.js` | Many renders averaged into one frame, for Cinematic and for the paused view |
 | `export.js` | PNG and MP4 |
-| `import.js`, `loadui.js` | Reading logs, and the Load data window |
+| `import.js`, `ork.js`, `loadui.js` | Reading logs, reading OpenRocket files, and the Load data window |
 | `sound.js` | All sound is synthesized here |
 | `app.js` | Connects the buttons, quality levels and playback |
 
@@ -29,6 +30,7 @@ Plain scripts, loaded in this order by `index.html`. Everything hangs off one gl
 - Apogee is the highest reading. On barometer-only logs it is the top of a smoothed curve, because an ejection charge can push the pressure reading above the real peak.
 - `checkFlight` refuses logs that break basic physics: a climb at more than 150 g, a fall faster than free fall, or altitude that travels more than eight times its peak.
 - `findMain` fits two straight lines to the descent to find where a main parachute opened.
+- A second burn is another 3 g push, held for 0.4 s, between burnout and apogee.
 
 `tools/save_flight.js` uses the same code, so a saved flight matches the uploaded one. `prep/build.py` is older and lacks most of the above.
 
@@ -60,10 +62,10 @@ Frames are drawn at fixed time steps, encoded with WebCodecs as H.264 and packed
 - The white rockets look overexposed in close shots at golden hour.
 - Commanded fin angle has only been tested with made-up data.
 - A flight that lands in the hills stands on the ground there, but its logged height is measured from the pad, so the last part of the descent is stretched or squeezed to fit.
-- The rockets are 2 ft or 4 ft tall whatever the flight. There is no big airframe for high flights yet.
+- Only one staging event is handled. A three-stage design drops everything below the top stage at once.
 
 ## Ideas
 
 - Altitude and speed graphs drawn over the 3D-only video.
 - Two flights on the same charts.
-- A larger rocket for high-altitude flights.
+- Three stages and side boosters.

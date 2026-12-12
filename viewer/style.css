@@ -118,10 +118,10 @@ dialog::backdrop { background: var(--scrim); }
 #drop { border: 2px dashed var(--line); border-radius: 8px; padding: 8px 10px; text-align: center; margin: 10px 0; }
 #drop p { margin: 8px 0; }
 #drop.over, body.dragging #drop { border-color: var(--accent); background: rgba(38, 152, 186, 0.08); }
-#found { margin: 12px 0 4px; }
-#found table { border-collapse: collapse; }
-#found td { padding: 3px 14px 3px 0; }
-#found td:first-child { color: var(--muted); }
+#found, #orkbox { margin: 12px 0 4px; }
+#found table, #orkbox table { border-collapse: collapse; }
+#found td, #orkbox td { padding: 3px 14px 3px 0; }
+#found td:first-child, #orkbox td:first-child { color: var(--muted); }
 details { margin: 8px 0; color: var(--soft); }
 summary { cursor: pointer; color: var(--text); }
 .fmt { border-collapse: collapse; font-size: 12px; }
@@ -215,3 +215,14 @@ p.under { margin: -6px 0 10px 88px; }
 #chartlist label { flex: 1; cursor: pointer; }
 #chartlist .grip { cursor: grab; color: var(--muted); }
 #chartlist button { padding: 1px 7px; }
+
+/* Narrow windows: a tighter bar, so the last buttons stay on screen */
+@media (max-width: 1240px) {
+  #controls { gap: 7px; padding: 8px 8px; }
+  #controls .seg button { padding: 5px 6px; }
+  #controls .tools { gap: 0; }
+  #controls .tools button.quiet { padding: 4px 5px; }
+  #controls .tools .ico { width: 26px; padding: 0; }
+  #controls .tools .key { width: 22px; }
+  #scrubwrap { min-width: 110px; }
+}

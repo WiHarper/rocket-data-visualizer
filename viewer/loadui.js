@@ -8,6 +8,8 @@ FV.LoadUI = class {
     this.dlg = $("dload");
     this.map = $("map");
     this.found = $("found");
+    this.orkbox = $("orkbox");
+    this.ork = null;
     this.adjust = $("adjust");
     this.err = $("lerr");
     this.btn = $("lbuild");
@@ -42,11 +44,19 @@ FV.LoadUI = class {
   async take(files) {
     this.err.textContent = "";
     if (!files.length) return;
+    const orks = files.filter((f) => /\.ork$/i.test(f.name)), logs = files.filter((f) => !/\.ork$/i.test(f.name));
+    if (orks.length) {
+      try { await this.takeOrk(orks[0]); } catch (e) { this.err.textContent = e.message; this.ork = null; this.orkbox.hidden = true; this.btn.disabled = true; return; }
+      if (!logs.some((f) => /\.(csv|txt|tsv|log|dat)$/i.test(f.name))) { this.cfg = null; this.found.hidden = this.adjust.hidden = true; return; }
+      files = logs;
+    }
     try {
       this.err.textContent = "Reading";
       const big = files.reduce((s, f) => s + f.size, 0) > 20e6;
       const { tables, meta } = await FV.Import.readFiles(files, big ? (p) => (this.err.textContent = `Reading ${Math.round(p * 100)}%`) : null);
       this.cfg = FV.Import.guess(tables, meta);
+      // A design dropped along with a log is the rocket for that log.
+      if (orks.length) document.getElementById("orkfly")?.closest("tr").remove(); else { this.ork = null; this.orkbox.hidden = true; }
       this.err.textContent = "";
       this.render();
     } catch (e) {
@@ -54,6 +64,19 @@ FV.LoadUI = class {
       this.found.hidden = this.adjust.hidden = true;
       this.btn.disabled = true;
     }
+  }
+
+  // An OpenRocket design: its shape for the 3D rocket, and a choice of what to fly it on.
+  async takeOrk(file) {
+    const doc = await FV.Ork.read(file), spec = FV.Ork.design(doc), sims = FV.Ork.sims(doc), box = this.orkbox;
+    this.ork = { spec, sims };
+    const len = spec.stages.reduce((s, st) => s + FV.stageLen(st), 0), esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]), ok = sims.filter((s) => s.branch);
+    const opts = ok.map((s, i) => `<option value="${sims.indexOf(s)}"${i ? "" : " selected"}>${esc(s.name)}${s.apogee ? ` (${Math.round(s.apogee).toLocaleString("en-US")} m)` : ""}</option>`).join("");
+    box.innerHTML = `<table><tr><td>Rocket</td><td>${esc(spec.name)}, ${len.toFixed(2)} m, ${spec.stages.length === 1 ? "one stage" : spec.stages.length + " stages"}</td></tr>
+      <tr><td>Fly it on</td><td><select id="orkfly">${opts}<option value="now">The flight on screen now</option></select></td></tr></table>
+      ${sims.length && !ok.length ? `<p class="hint">The file has no simulation data. In OpenRocket, run the simulation and save again with simulation data included.</p>` : ""}${spec.notes.map((n) => `<p class="hint">${esc(n)}</p>`).join("")}`;
+    box.hidden = false;
+    this.btn.disabled = false;
   }
 
   // The mapping form, filled with the guesses.
@@ -158,8 +181,17 @@ FV.LoadUI = class {
   build() {
     this.err.textContent = "";
     try {
+      if (this.ork) this.app.setOrk(this.ork.spec);
+      if (!this.cfg) {
+        // Only a design: one of its simulations, or the flight that is up.
+        const v = document.getElementById("orkfly").value;
+        if (v === "now") this.app.flyOrk(); else this.app.showUpload(FV.Ork.flight(this.ork.sims[+v], this.ork.spec.name));
+        this.dlg.close();
+        return;
+      }
       this.readForm();
       const raw = FV.Import.build(this.cfg);
+      if (this.ork) raw.rocket_model = "ork";
       this.app.showUpload(raw);
       this.dlg.close();
     } catch (e) {
