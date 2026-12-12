@@ -78,7 +78,7 @@ The format for a custom logger is in [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md).
 
 - **Show** is either the **Dashboard** (the whole screen, with charts and readouts) or the **3D view only**.
 - **Camera** is the camera that films the 3D part in both cases. It starts on the one you are using.
-- **Slow the key moments, speed up the rest** appears with the Highlights camera. With it off, the video runs at the speed set in the bar.
+- **Speed through the quiet parts, slow the key moments** appears with the Highlights camera. A long flight comes out shorter than real time, a short one longer. With it off, the video runs at the speed set in the bar.
 - **Cinematic** renders 16 or 64 passes per frame with 3D ground, more plants and soft shadows, at 1080p or 4K. Expect minutes for a few seconds of video. The first one downloads about 65 MB of extra scenery.
 
 Every frame is rendered on its own, so a slow computer gives the same video as a fast one. It works in Chrome, Edge, Brave and Firefox.

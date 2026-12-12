@@ -506,7 +506,8 @@ class App {
     el.xreadrow.hidden = dash;
     const fps = +el.xfps.value, n = this.exporter.plan(el.xrange.value, fps, this.exportView(), slow).times.length, sec = n / fps;
     const [a, b] = this.exporter.range(el.xrange.value), auto = this.tl.auto ? " with Auto slow-mo" : "";
-    el.xinfo.textContent = `${FV.fmtT(a)} to ${FV.fmtT(b)}. The video will be ${sec < 100 ? sec.toFixed(1) + " s" : Math.floor(sec / 60) + " min " + Math.round(sec % 60) + " s"} long${slow ? "" : `, at ${this.tl.speed}x${auto}`}.`;
+    const len = (x) => (x < 99.95 ? x.toFixed(1) + " s" : Math.floor(Math.round(x) / 60) + " min " + (Math.round(x) % 60) + " s");
+    el.xinfo.textContent = `${FV.fmtT(a)} to ${FV.fmtT(b)}, ${len(b - a)} of flight. The video will be ${len(sec)} long${slow ? ", with the quiet parts sped up and the key moments slowed down" : `, at ${this.tl.speed}x${auto}`}.`;
   }
   exportView() { return FV.exportView(this.el.xview.value, this.el.xcam.value); }
 
