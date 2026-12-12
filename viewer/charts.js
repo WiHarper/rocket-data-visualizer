@@ -134,6 +134,13 @@ FV.Charts = class {
       this.wire(u);
       this.plots.push(u);
     });
+    // Zoomed in: a button in the top chart's title row shows the whole flight again. (A page element, so
+    // exports don't get it.)
+    const b = (this.outBtn = document.createElement("button"));
+    b.id = "chartout"; b.textContent = "Zoom out"; b.title = "Show the whole flight (W, or double-click a chart)";
+    b.style.left = (L.x + L.w / 2) * s + "px"; b.style.top = L.y * s + "px";
+    b.onclick = () => { this.closeRange(); this.app.setChartWindow("full"); b.blur(); };
+    this.host.appendChild(b);
     this.applyWindow(this.app.tl.t, true);
   }
 
@@ -161,7 +168,9 @@ FV.Charts = class {
       scales.l = { auto: true, range: sym };
       scales.r = { auto: true, range: sym };
     } else {
-      axes.push(Object.assign({}, axisBase, { scale: "y" }));
+      // From 100,000 the full number is wider than the margin: 460k.
+      const num = new Intl.NumberFormat("en-US"), big = (v) => v.some((x) => Math.abs(x) >= 1e5);
+      axes.push(Object.assign({}, axisBase, { scale: "y", values: (u, v) => v.map((x) => (x == null ? "" : big(v) && x ? num.format(x / 1000) + "k" : num.format(x))) }));
       // Empty right axis the same size as the spin axis, so every plot area has the same width.
       axes.push(Object.assign({}, axisBase, { scale: "y", side: 1, grid: { show: false }, ticks: { show: false }, values: (u, v) => v.map(() => "") }));
       scales.y = {
@@ -209,11 +218,13 @@ FV.Charts = class {
     u.over.addEventListener("mouseup", (e) => {
       if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4) {
         const r = u.over.getBoundingClientRect();
+        if (e.detail < 2) this.before = this.app.tl.t;
         this.app.seek(u.posToVal(e.clientX - r.left, "x"));
       }
       down = null;
     });
-    u.over.addEventListener("dblclick", () => { this.closeRange(); this.app.setChartWindow("full"); });
+    // A double-click zooms out and stays at the time it was before its first click.
+    u.over.addEventListener("dblclick", () => { this.closeRange(); this.app.setChartWindow("full"); if (this.before != null) this.app.seek(this.before); });
   }
 
   // Values under the mouse: uPlot shares the cursor between the charts, so hovering one calls this for
@@ -403,10 +414,12 @@ FV.Charts = class {
     const [a, b] = this.range(t);
     if (!force && this._a === a && this._b === b) return;
     this._a = a; this._b = b;
+    if (this.outBtn) this.outBtn.hidden = this.win === "full";
     for (const u of this.plots) u.setScale("x", { min: a, max: b });
   }
 
   destroy() {
+    this.outBtn?.remove(); this.outBtn = null;
     document.getElementById("rangebox")?.remove();
     for (const u of this.plots) { u.destroy(); u._el.remove(); }
     this.plots = [];

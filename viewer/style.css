@@ -198,6 +198,8 @@ p.under { margin: -6px 0 10px 88px; }
 .hv[hidden], .hvdot[hidden] { display: none; }
 
 /* Range stats from a drag across a chart */
+#chartout { position: absolute; z-index: 5; transform: translateX(-50%); padding: 1px 10px; font-size: 12px; }
+#chartout[hidden] { display: none; }
 #rangebox { position: absolute; z-index: 7; background: var(--card); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow);
   padding: 8px 10px 9px; font-size: 12px; min-width: 300px; }
 #rangebox h4 { margin: 0 0 6px; font: 500 12.5px Roboto, "Segoe UI", system-ui, sans-serif; display: flex; align-items: center; gap: 8px; }
