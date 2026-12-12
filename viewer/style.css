@@ -140,6 +140,7 @@ summary { cursor: pointer; color: var(--text); }
 #modal[hidden] { display: none; }
 #modal .box { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 20px 24px; width: 420px; }
 #modal .bar { height: 8px; background: var(--raised); border-radius: 4px; margin: 12px 0; overflow: hidden; }
+#modal .mrow { display: flex; justify-content: space-between; gap: 12px; margin: 0 0 14px; min-height: 1.3em; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #mbar { height: 100%; width: 0; background: var(--accent); }
 
 /* Loading screen and phone notice */
@@ -157,6 +158,7 @@ summary { cursor: pointer; color: var(--text); }
 .frow { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
 .frow > span:first-child { width: 78px; flex: none; color: var(--soft); }
 .frow[hidden] { display: none; }
+p.under { margin: -6px 0 10px 88px; }
 .seg button:disabled { opacity: 0.45; cursor: default; }
 
 /* Program name: a fixed wordmark, set apart from the flight's name */
@@ -202,3 +204,13 @@ summary { cursor: pointer; color: var(--text); }
 #rangebox td { padding: 2px 0 2px 12px; text-align: right; font: 12px "Geist Mono", ui-monospace, monospace; }
 #rangebox td:first-child { text-align: left; padding-left: 0; font: 12px Roboto, "Segoe UI", system-ui, sans-serif; white-space: nowrap; }
 #rangebox td i { display: inline-block; width: 10px; height: 3px; border-radius: 1px; vertical-align: middle; margin-right: 6px; }
+
+/* Charts panel: tick to show, drag or arrows to reorder */
+#chartlist { list-style: none; margin: 0; padding: 0; }
+#chartlist li { display: flex; align-items: center; gap: 6px; padding: 4px 2px; border-top: 2px solid transparent; }
+#chartlist li.over { border-top-color: var(--accent); }
+#chartlist li.drag { opacity: 0.4; }
+#chartlist li.none label { color: var(--muted); }
+#chartlist label { flex: 1; cursor: pointer; }
+#chartlist .grip { cursor: grab; color: var(--muted); }
+#chartlist button { padding: 1px 7px; }

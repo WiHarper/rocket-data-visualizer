@@ -169,6 +169,23 @@ FV.Import = (() => {
     return null;
   }
 
+  // A column per event ("Apogee", "Drogue", "Main"), zero except on the row where it happened, as some
+  // altimeters write. Returns the event's name, or null.
+  function flagEvent(h, T, j) {
+    const k = normHead(h).key, ev = /^(drogue|drogue_deploy(ed)?|drogue_fired?|drogue_pyro)$/.test(k) ? "drogue" : /^(main|main_deploy(ed)?|main_fired?|main_pyro|main_chute)$/.test(k) ? "main"
+      : /^apogee$/.test(k) ? "apogee" : /^(n_o|nose_over)$/.test(k) ? "nose-over" : null;
+    if (!ev || T.str[j]) return null;
+    let on = 0;
+    for (let i = 0; i < T.n; i++) if (T.cols[j][i] > 0) on++;
+    return on ? ev : null;
+  }
+  // Words for a flight phase -> the viewer's state number (FV.STATES), and the chutes they name.
+  function phase(w) {
+    w = w.toLowerCase();
+    return /pad|idle|arm|ready|standby|wait/.test(w) ? 1 : /boost|burn|powered|thrust|ascent|launch|lift/.test(w) ? 2 : /coast/.test(w) ? 3
+      : /apogee|drogue|main|desc|chute|recover/.test(w) ? 4 : /land|ground|touch|complete|done/.test(w) ? 5 : null;
+  }
+
   function finiteVals(v) { const o = []; for (const x of v) if (Number.isFinite(x)) o.push(x); return o; }
   function median(a) { if (!a.length) return NaN; const s = Float64Array.from(a).sort(); return s[s.length >> 1]; }
   function quantile(a, q) { if (!a.length) return NaN; const s = Float64Array.from(a).sort(); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; }
@@ -218,7 +235,34 @@ FV.Import = (() => {
     for (const c of cols) for (let i = 0; i < c.length; i += Math.max(1, c.length >> 12)) if (Number.isFinite(c[i])) all.push(Math.abs(c[i]));
     return quantile(all, 0.99) > 15 ? "deg/s" : "rad/s";
   }
-  function altUnit(h) { return /ft|feet/.test(normHead(h).unit + " " + h.toLowerCase()) ? "ft" : "m"; }
+  // Metres or feet: from the header, else from gravity. Just before apogee a rocket coasts slowly, so it
+  // loses speed at about 9.8 m/s2, which is 32 in feet. Returns { unit, said: the header says so }.
+  function altUnit(h, t, v) {
+    const u = normHead(h).unit, l = h.toLowerCase();
+    if (/ft|feet/.test(u + " " + l)) return { unit: "ft", said: true };
+    if (/^m$|met/.test(u) || /met(er|re)/.test(l)) return { unit: "m", said: true };
+    if (!t) return { unit: "m", said: false };
+    const T = [], A = [];
+    for (let i = 0; i < v.length; i++) if (Number.isFinite(v[i]) && Number.isFinite(t[i]) && (!T.length || t[i] > T[T.length - 1])) { T.push(t[i]); A.push(v[i]); }
+    if (A.length < 12) return { unit: "m", said: false };
+    const med = A.map((x, i) => median(A.slice(Math.max(0, i - 2), i + 3))), ia = argmax(med);
+    // The climb's last stretch, ending a little before the top (a charge there upsets the pressure).
+    let i0 = ia;
+    const base = quantile(med.slice(0, ia + 1), 0.05);
+    while (i0 > 0 && med[i0] > base + 0.1 * (med[ia] - base)) i0--;
+    const up = T[ia] - T[i0], b = T[ia] - 0.12 * up, a = b - Math.min(4, 0.4 * up), x = [], y = [];
+    for (let i = i0; i < ia; i++) if (T[i] >= a && T[i] <= b) { x.push(T[i] - b); y.push(med[i]); }
+    if (x.length < 6) return { unit: "m", said: false };
+    const c = quadFit(x, y), dec = -2 * c[2];
+    return { unit: dec > 20 && dec < 60 ? "ft" : "m", said: false };
+  }
+  // Least-squares parabola c0 + c1 x + c2 x^2.
+  function quadFit(x, y) {
+    const M = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    for (let i = 0; i < x.length; i++) { const p = [1, x[i], x[i] * x[i]]; for (let a = 0; a < 3; a++) { for (let b = 0; b < 3; b++) M[a][b] += p[a] * p[b]; M[a][3] += p[a] * y[i]; } }
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) if (j !== i) { const k = M[j][i] / M[i][i]; for (let l = i; l < 4; l++) M[j][l] -= k * M[i][l]; }
+    return M.map((m, i) => m[3] / m[i]);
+  }
   function pUnit(h, v) {
     const u = normHead(h).unit;
     if (/hpa|mbar|mb\b/.test(u)) return "hPa / mbar";
@@ -250,7 +294,9 @@ FV.Import = (() => {
         T.head.forEach((h, j) => { const r = role(h); if (r?.r === kind && cols[r.ax] == null) cols[r.ax] = j; });
         if (cols.every((c) => c != null)) return { file: f, cols, score: (kind === "acc" ? 3e9 : 2e9) + T.n };
       }
-      const j = T.head.findIndex((h) => role(h)?.r === "acc1");
+      // One axis only: an axial column, or a lone x, y or z.
+      let j = T.head.findIndex((h) => role(h)?.r === "acc1");
+      if (j < 0) { const one = T.head.map((h, i) => (role(h)?.r === "acc" ? i : -1)).filter((i) => i >= 0); if (one.length === 1) j = one[0]; }
       return j >= 0 ? { file: f, cols: [null, null, j], score: 1e9 + T.n } : null;
     });
     if (cfg.acc) {
@@ -277,7 +323,14 @@ FV.Import = (() => {
     });
     if (cfg.alt) {
       const T = tables[cfg.alt.file];
-      cfg.alt.unit = cfg.alt.kind === "alt" ? altUnit(T.head[cfg.alt.col]) : pUnit(T.head[cfg.alt.col], T.cols[cfg.alt.col]);
+      if (cfg.alt.kind === "pressure") cfg.alt.unit = pUnit(T.head[cfg.alt.col], T.cols[cfg.alt.col]);
+      else {
+        const tc = cfg.time[cfg.alt.file], ts = TIME_UNITS[tc.unit], step = Math.max(1, Math.floor(T.n / 20000)), tt = [], vv = [];
+        for (let i = 0; i < T.n; i += step) { tt.push(T.cols[tc.col][i] * ts); vv.push(T.cols[cfg.alt.col][i]); }
+        const u = altUnit(T.head[cfg.alt.col], tt, vv);
+        cfg.alt.unit = u.unit;
+        cfg.alt.unitSaid = u.said;
+      }
     }
     cfg.state = pick((T, f) => {
       const j = T.head.findIndex((h) => role(h)?.r === "state");
@@ -291,6 +344,8 @@ FV.Import = (() => {
       const j = T.head.findIndex((h) => role(h)?.r === "event");
       return j >= 0 ? { file: f, col: j, score: T.n } : null;
     });
+    cfg.flags = [];
+    tables.forEach((T, f) => T.head.forEach((h, j) => { const ev = flagEvent(h, T, j); if (ev) cfg.flags.push({ file: f, col: j, event: ev }); }));
     const m = cfg.meta;
     // Title from the file name: no extension, underscores and dashes as spaces ("flight_03.csv" -> "flight 03").
     const base = tables.map((T) => T.name.replace(/\.[^.]+$/, "")).filter((s) => !/^(imu|baro|status|events)$/i.test(s))[0];
@@ -317,6 +372,7 @@ FV.Import = (() => {
   }
   function lowerBound(t, x) { let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi) >> 1; if (t[m] < x) lo = m + 1; else hi = m; } return lo; }
   function upperBound(t, x) { let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi) >> 1; if (t[m] <= x) lo = m + 1; else hi = m; } return lo; }
+  // h: half-window in seconds, one value or one per sample.
   function localSlope(t, x, h) {
     const n = t.length, out = new Float64Array(n);
     let mean = 0;
@@ -328,12 +384,17 @@ FV.Import = (() => {
       S1[i + 1] = S1[i] + 1; St[i + 1] = St[i] + tc; Stt[i + 1] = Stt[i] + tc * tc; Sx[i + 1] = Sx[i] + x[i]; Stx[i + 1] = Stx[i] + tc * x[i];
     }
     for (let i = 0; i < n; i++) {
-      const lo = lowerBound(t, t[i] - h), hi = upperBound(t, t[i] + h);
+      const hw = typeof h === "number" ? h : h[i], lo = lowerBound(t, t[i] - hw), hi = upperBound(t, t[i] + hw);
       const nn = S1[hi] - S1[lo], st = St[hi] - St[lo], stt = Stt[hi] - Stt[lo], sx = Sx[hi] - Sx[lo], stx = Stx[hi] - Stx[lo];
       const den = nn * stt - st * st;
       out[i] = den > 0 ? (nn * stx - st * sx) / den : NaN;
     }
     return out;
+  }
+  // Half-window for slopes: base seconds, wider where the log is sparse (some altimeters drop to 2
+  // readings a second on the way down), so it always spans a few readings.
+  function slopeWin(t, base, k = 2.6) {
+    return Float64Array.from(t, (_, i) => Math.max(base, k * Math.max(i ? t[i] - t[i - 1] : 0, i < t.length - 1 ? t[i + 1] - t[i] : 0)));
   }
   function qmul(a, b) {
     const [w1, x1, y1, z1] = a, [w2, x2, y2, z2] = b;
@@ -402,11 +463,57 @@ FV.Import = (() => {
     return { t: Float64Array.from(keep, (i) => tv[i] * ts), col: (j) => Float64Array.from(keep, (i) => T.cols[j][i]), rows: keep, segs: segs.length };
   }
 
+  // Logs that can't be a flight (a pressure transducer on a test stand, the wrong column). Odd flights
+  // should still load, so only what breaks the laws of motion or is nothing but noise is refused.
+  const notFlight = (why) => `This doesn't look like a flight: ${why}. Check the altitude column and its unit under Adjust columns.`;
+  function checkFlight(t, agl, tLaunch, tApo, apo, vz) {
+    const up = tApo - tLaunch, m = (v) => Math.round(v).toLocaleString("en-US");
+    if (!(apo > 5)) throw new Error(notFlight("apart from spikes, the altitude never rises more than 5 m"));
+    if (apo > 200000) throw new Error(notFlight(`it peaks at ${m(apo / 1000)} km`));
+    // 2h/t2 is the steady acceleration that covers the climb in that time.
+    if (up < 0.3 || (2 * apo) / (up * up) > 150 * G) throw new Error(notFlight(`it climbs ${m(apo)} m in ${up.toFixed(2)} s`));
+    // Falling: even without air it takes sqrt(2h/g). The first time it is back below a tenth of the height.
+    let down = null;
+    for (let i = 0; i < t.length; i++) if (t[i] > tApo && agl[i] < 0.1 * apo) { down = t[i] - tApo; break; }
+    if (down != null && down < 0.5 * Math.sqrt((2 * 0.9 * apo) / G)) throw new Error(notFlight(`it drops ${m(0.9 * apo)} m in ${down.toFixed(2)} s, faster than falling`));
+    // Mostly up and down: the altitude's total travel against one climb and one descent.
+    const step = [];
+    for (let i = 0, next = -Infinity; i < t.length; i++) if (t[i] >= next) { step.push(median(Array.from(agl.subarray(Math.max(0, i - 2), i + 3)))); next = t[i] + 0.25; }
+    let travel = 0;
+    for (let i = 1; i < step.length; i++) travel += Math.abs(step[i] - step[i - 1]);
+    if (travel > 8 * apo + 60) throw new Error(notFlight("the altitude jumps up and down all the way through, like noise"));
+    let fast = 0;
+    for (const v of vz) if (Math.abs(v) > 3500) fast++;
+    if (fast > 0.01 * vz.length) throw new Error(notFlight("parts of it move faster than 3,500 m/s"));
+  }
+
+  // Drogue, then main: the descent as two straight lines. Returns the time it slows down, or null unless
+  // the second line is clearly slower (at least 1.7 times) and both last a while.
+  function findMain(t, agl, tApo, tEnd) {
+    const x = [], y = [];
+    for (let i = 0; i < t.length; i++) if (t[i] > tApo + 3 && t[i] < tEnd - 1) { x.push(t[i]); y.push(agl[i]); }
+    if (x.length < 16 || x[x.length - 1] - x[0] < 10) return null;
+    const P = [[0], [0], [0], [0], [0]]; // running sums: x, y, xx, xy, yy
+    for (let i = 0; i < x.length; i++) { const u = x[i] - x[0], v = y[i]; [u, v, u * u, u * v, v * v].forEach((w, k) => P[k].push(P[k][i] + w)); }
+    const line = (a, b) => {
+      const n = b - a, [sx, sy, sxx, sxy, syy] = P.map((p) => p[b] - p[a]), den = n * sxx - sx * sx, k = (n * sxy - sx * sy) / den;
+      return { k, sse: Math.max(0, syy - (sy * sy) / n - (k * k * den) / n) };
+    };
+    const one = line(0, x.length).sse;
+    let best = null;
+    for (let i = 5; i < x.length - 5; i++) {
+      if (x[i] - x[0] < 3 || x[x.length - 1] - x[i] < 3) continue;
+      const a = line(0, i), b = line(i, x.length), sse = a.sse + b.sse;
+      if (!best || sse < best.sse) best = { sse, a: a.k, b: b.k, t: x[i] };
+    }
+    return best && best.b < -0.5 && best.a < 1.7 * best.b && best.a - best.b < -3 && best.sse < 0.3 * one ? best.t : null;
+  }
+
   // ------------------------------------------------------------------ build
   // cfg (from guess, possibly edited) -> raw bundle (same shape as flights/*.js, with typed arrays).
   function build(cfg) {
     const meta = cfg.meta || {}, notes = [];
-    if (!cfg.alt) throw new Error("No altitude or pressure column was found. Pick one under Altitude.");
+    if (!cfg.alt) throw new Error("No altitude or pressure column was found, so this may not be a flight log. If it is, pick the column under Adjust columns.");
 
     // Baro.
     const B = stream(cfg, cfg.alt.file, [cfg.alt.col], cfg.alt.col);
@@ -414,21 +521,31 @@ FV.Import = (() => {
     if (cfg.alt.kind === "pressure") { const s = P_UNITS[cfg.alt.unit]; alt = alt.map((p) => isaAlt(p * s)); }
     else { const s = ALT_UNITS[cfg.alt.unit]; alt = alt.map((v) => v * s); }
     let tb = B.t;
-    // Single-sample glitches (e.g. a first reading before the sensor's first conversion): a sample
-    // more than 150 m off its neighbours while they agree with each other.
+    // Single-sample spikes (a first reading before the sensor's first conversion, the pressure pulse of
+    // an ejection charge): far off both neighbours while those agree with each other. "Far" grows with
+    // the log's own noise and with the time between readings (a parabola's top isn't a spike).
     {
-      const keep = [], n = alt.length;
+      const keep = [], n = alt.length, dev = new Float64Array(n), spread = new Float64Array(n);
       for (let i = 0; i < n; i++) {
         const a = i === 0 ? alt[1] : alt[i - 1], b = i === n - 1 ? alt[n - 2] : i === 0 ? alt[2] : alt[i + 1];
-        const dev = Math.abs(alt[i] - (a + b) / 2), spread = Math.abs(b - a);
-        if (!(dev > 150 && dev > 3 * spread)) keep.push(i);
+        dev[i] = Math.abs(alt[i] - (a + b) / 2); spread[i] = Math.abs(b - a);
+      }
+      const noise = median(dev);
+      for (let i = 0; i < n; i++) {
+        const dt = i && i < n - 1 ? (tb[i + 1] - tb[i - 1]) / 2 : 0;
+        if (!(dev[i] > 8 + 12 * noise + 15 * dt * dt && dev[i] > 3 * spread[i])) keep.push(i);
       }
       if (keep.length < alt.length) {
         notes.push(`Skipped ${alt.length - keep.length} bad altitude reading${alt.length - keep.length > 1 ? "s" : ""}.`);
         tb = Float64Array.from(keep, (i) => tb[i]); alt = Float64Array.from(keep, (i) => alt[i]);
       }
     }
-    if (tb.length < 20) throw new Error("Too few altitude samples (fewer than 20).");
+    if (tb.length < 10) throw new Error("Too few altitude readings (fewer than 10).");
+    if (cfg.alt.kind === "pressure") {
+      // Before launch the sensor reads the air at the site: 50 to 110 kPa covers sea level to 5,500 m.
+      const p0 = quantile(finiteVals(B.col(cfg.alt.col)), 0.95) * P_UNITS[cfg.alt.unit], k = Math.abs(p0) < 10000 ? (p0 / 1000).toFixed(2) : Math.round(p0 / 1000).toLocaleString("en-US");
+      if (!(p0 > 20000 && p0 < 120000)) throw new Error(notFlight(`the pressure peaks around ${k} kPa, and outside air is 50 to 100 kPa`));
+    }
     const span = [tb[0], tb[tb.length - 1]];
     if (B.segs > 1) notes.push("The log's clock restarted; using the part with the flight.");
 
@@ -473,7 +590,7 @@ FV.Import = (() => {
       // No accelerometer: acceleration derived from the altitude (a + g along the vertical).
       derivedAcc = true;
       ti = tb;
-      const v = localSlope(tb, alt, 0.5), a = localSlope(tb, v.map((x) => (Number.isFinite(x) ? x : 0)), 0.5);
+      const w = slopeWin(tb, 0.5), v = localSlope(tb, alt, w), a = localSlope(tb, v.map((x) => (Number.isFinite(x) ? x : 0)), w);
       az = a.map((x) => (Number.isFinite(x) ? x : 0) + G);
       ax = new Float64Array(tb.length); ay = new Float64Array(tb.length);
       notes.push("No accelerometer: acceleration comes from the altitude, so it's rough.");
@@ -482,19 +599,33 @@ FV.Import = (() => {
 
     // Launch: axial >= 3 g held 50 ms (as the flight logic), else the altitude leaving the pad.
     let [tLaunch] = derivedAcc ? [null] : firstSustained(ti, Array.from(az, (v) => v >= 3 * G), 0.05);
-    let launchFrom = "accel";
+    let launchFrom = "accel", startsInAir = false, groundGuess = null;
     if (tLaunch == null) {
-      const ia = argmax(alt), pre = Array.from(alt.subarray(0, ia + 1));
-      const g0 = quantile(pre, 0.1);
+      const ia = argmax(alt);
+      // Where the steady climb starts: the last reading still near the lowest one before the top.
+      let lo = Infinity;
+      for (let j = 0; j <= ia; j++) lo = Math.min(lo, alt[j]);
+      const g0 = Math.max(lo, quantile(Array.from(alt.subarray(0, ia + 1)), 0.02));
       let i = ia;
       while (i > 0 && alt[i] > g0 + 1.5) i--;
       if (ia > 0 && alt[ia] - g0 > 10) { tLaunch = tb[i]; launchFrom = "altitude"; }
+      // The log starts with the rocket already climbing: step back to when it left the ground, at the
+      // speed it is seen at (twice the height over the speed, as from a steady push).
+      if (tLaunch != null && i <= 2) {
+        const n = Math.max(2, upperBound(tb, tb[0] + 0.3)), v = linFit(Array.from(tb.subarray(0, n)), Array.from(alt.subarray(0, n)));
+        if (v > 5) {
+          startsInAir = true;
+          const last = median(Array.from(alt.subarray(-3))), h0 = cfg.alt.kind === "alt" && Math.abs(alt[0]) < 15 && Math.abs(last) < 30 ? Math.max(0, alt[0]) : 0;
+          groundGuess = alt[0] - h0;
+          tLaunch = tb[0] - Math.min(1, (2 * h0) / v);
+        }
+      }
     }
     if (tLaunch == null) {
       const ev = cfg.events ? readEvents(cfg).find((e) => e.event === "launch") : null;
       if (ev) { tLaunch = ev.t; launchFrom = "events"; }
     }
-    if (tLaunch == null) throw new Error("No launch found: no 3 g push on the accelerometer and no climb of more than 10 m in the altitude.");
+    if (tLaunch == null) throw new Error(notFlight("there's no 3 g push on the accelerometer and no climb of more than 10 m"));
     if (launchFrom === "altitude" && !derivedAcc) notes.push("Launch found from the altitude.");
 
     // Ground reference: mean altitude over the 5 s before launch.
@@ -503,11 +634,13 @@ FV.Import = (() => {
     else {
       let s = 0, n = 0;
       for (let i = 0; i < tb.length; i++) if (tb[i] >= tLaunch - 5 && tb[i] <= tLaunch - 0.2) { s += alt[i]; n++; }
-      if (n < 3) { ground = alt[0]; notes.push("Almost no data before launch: ground level is the first reading."); }
+      if (startsInAir) { ground = groundGuess; notes.push("The log starts with the rocket already moving, so launch is worked out from its first readings."); }
+      else if (n < 3) { ground = alt[0]; notes.push("Almost no data before launch: ground level is the first reading."); }
       else ground = s / n;
     }
     let agl = alt.map((v) => v - ground);
     const vzWin = +(meta.vz_window_s ?? (medianRate(tb) < 40 ? 0.5 : 0.25));
+    if (cfg.alt.kind === "alt" && cfg.alt.unitSaid === false) notes.push(`The file doesn't say whether altitude is in metres or feet. The coast to apogee fits ${cfg.alt.unit === "ft" ? "feet" : "metres"}; change it under Adjust columns if that's wrong.`);
 
     // Keep only the flight: 5 s of pad before launch to 5 s after landing.
     const iaFull = argmax(agl), finalFull = median(Array.from(agl.subarray(upperBound(tb, tb[tb.length - 1] - 5))));
@@ -525,13 +658,39 @@ FV.Import = (() => {
     [tb, agl] = cut(tb, [tb, agl]);
     [ti, ax, ay, az, gx, gy, gz] = cut(ti, [ti, ax, ay, az, gx, gy, gz]);
     let magT = Float64Array.from(az, (_, i) => Math.hypot(ax[i], ay[i], az[i]));
-    let vz = localSlope(tb, agl, vzWin);
+    let vz = localSlope(tb, agl, slopeWin(tb, vzWin));
 
-    // Data-derived events.
+    // The log's own events: an events file, or a column per event (some altimeters).
+    const events = cfg.events ? readEvents(cfg) : [];
+    for (const f of cfg.flags || []) {
+      const T = cfg.tables[f.file], tc = cfg.time[f.file], k = T.cols[f.col].findIndex((v) => v > 0);
+      if (k >= 0) events.push({ t: T.cols[tc.col][k] * TIME_UNITS[tc.unit], event: f.event });
+    }
+    for (const e of events) e.source = "flight logic";
+    const words = stateWords(cfg);
+    if (words) for (let i = 1; i < words.length; i++) {
+      const m = words[i].w.toLowerCase().match(/drogue|main/);
+      if (m && !events.some((e) => e.event === m[0])) events.push({ t: words[i].t, event: m[0], source: "flight logic" });
+    }
+    const said = (re) => events.find((e) => re.test(e.event) && e.t > tLaunch)?.t ?? null;
+    const saidDrogue = said(/^drogue/i);
+    let tMain = said(/^main/i);
+
+    // Data-derived events. Apogee: the highest reading; on a noisy barometer-only log, the top of the
+    // smoothed curve (an ejection charge's pressure pulse can read higher than the real top).
     let [tBurn] = derivedAcc ? [null] : firstSustained(ti, Array.from(az, (v) => v < 0), 0.05, tLaunch + 0.3);
-    const ia = argmax(agl), tApo = tb[ia], apo = agl[ia];
+    let ia = argmax(agl);
+    if (derivedAcc) {
+      const raw = ia, sm = smooth(tb, agl, 0.6);
+      ia = argmax(sm);
+      if (Math.abs(tb[ia] - tb[raw]) > 3) ia = raw;
+      let j = argmax(vz.map((v, i) => (tb[i] >= tLaunch && tb[i] < tb[ia] ? v : -Infinity)));
+      if (tb[j] - tLaunch > 0.15 && tb[j] < tb[ia] - 0.3) tBurn = tb[j]; // fastest point: the motor stops about there
+    }
+    const tApo = tb[ia], apo = derivedAcc ? median(Array.from(agl.subarray(Math.max(0, ia - 2), ia + 3))) : agl[ia];
+    checkFlight(tb, agl, tLaunch, tApo, apo, vz);
     let ish = null;
-    if (!derivedAcc) { let m = Infinity; for (let i = 0; i < ti.length; i++) if (ti[i] >= tApo - 3 && ti[i] <= tApo + 15 && az[i] < m) { m = az[i]; ish = i; } }
+    if (!derivedAcc) { let m = Infinity; for (let i = 0; i < ti.length; i++) if (ti[i] >= tApo - 3 && ti[i] <= Math.min(tApo + 15, (tMain ?? Infinity) - 1) && az[i] < m) { m = az[i]; ish = i; } }
     // The strongest pull against the axis is the chute opening (the lines going taut). When the
     // ejection charge fired noticeably earlier, it shows before that as a separate jolt: one very short
     // spike (tens of ms) well above the drag around it. Then the charge is "ejection" and that pull
@@ -552,9 +711,17 @@ FV.Import = (() => {
         if (ti[b] - ti[a] < 0.06) iej = a;
       }
     }
-    const final = median(Array.from(agl.subarray(upperBound(tb, tb[tb.length - 1] - 5))));
+    const tEnd = tb[tb.length - 1], iEnd = upperBound(tb, tEnd - 5), final = median(Array.from(agl.subarray(iEnd)));
     let tLand = null;
-    for (let i = ia + 1; i < tb.length; i++) if (agl[i] <= final + 3) { tLand = tb[i]; break; }
+    // A log that stops while the rocket is still coming down: it lands where that descent meets the
+    // ground, if that is close; otherwise there is no landing.
+    const endRate = tb.length - iEnd > 3 ? linFit(Array.from(tb.subarray(iEnd)), Array.from(agl.subarray(iEnd))) : 0;
+    const stillFalling = endRate < -1.5 && tEnd > tApo + 3 && Math.abs(agl[tb.length - 1] - agl[iEnd]) > 0.6 * -endRate * (tEnd - tb[iEnd]);
+    if (stillFalling) {
+      const h = Math.max(0, agl[tb.length - 1]);
+      if (h < 15 || h < 3 * -endRate) tLand = tEnd + h / -endRate;
+      notes.push(tLand != null ? "The log stops just before landing, so the landing time is worked out from the last descent rate." : "The log stops while the rocket is still coming down.");
+    } else for (let i = ia + 1; i < tb.length; i++) if (agl[i] <= final + 3) { tLand = tb[i]; break; }
     // The touchdown jolt, if the accelerometer caught one near there, marks landing better than the
     // barometer settling (within a few metres of the ground well before it lands).
     if (tLand != null && !derivedAcc) {
@@ -577,13 +744,26 @@ FV.Import = (() => {
     for (let i = 0; i < tb.length; i++) if (tb[i] > tApo + 5 && tb[i] < (tLand ?? tb[tb.length - 1]) - 3) { descT.push(tb[i]); descA.push(agl[i]); }
     const descentRate = descT.length > 10 ? linFit(descT, descA) : null;
 
-    const events = cfg.events ? readEvents(cfg) : [];
-    for (const e of events) e.source = "flight logic";
+    // Main parachute (dual deployment): from the log, else from the descent slowing down for good. With an
+    // accelerometer, its opening jolt near there is the better time.
+    let mainFrom = tMain != null ? "log" : null;
+    if (tMain == null) { tMain = findMain(tb, agl, tApo, tLand ?? tEnd); if (tMain != null) mainFrom = "data"; }
+    if (tMain != null && !derivedAcc) {
+      let best = 4 * G, bi = -1;
+      for (let i = 0; i < ti.length; i++) if (Math.abs(ti[i] - tMain) < (mainFrom === "log" ? 1.5 : 3)) { const m = Math.abs(magT[i] - G); if (m > best) { best = m; bi = i; } }
+      if (bi >= 0) tMain = ti[bi];
+    }
+    if (tMain != null && !(tMain > tApo + 1 && tMain < (tLand ?? tEnd))) tMain = mainFrom = null;
+    if (mainFrom) notes.push(mainFrom === "log" ? "Drogue and main parachutes, at the times in the log." : "The descent slows down partway, so it is shown with a drogue and a main parachute. The times can be changed under Events.");
+    // Without an accelerometer the first chute's time comes from the log, if it says.
+    const tFirst = ish == null && saidDrogue != null ? saidDrogue : null;
     const derived = [{ t: tLaunch, event: "launch", source: "data" }];
     if (tBurn != null) derived.push({ t: tBurn, event: "burnout", source: "data" });
     derived.push({ t: tApo, event: "apogee", source: "data", value: apo });
     if (iej != null) derived.push({ t: ti[iej], event: "ejection", source: "data", value: magT[iej] });
     if (ish != null) derived.push({ t: ti[ish], event: "shock", source: "data", value: az[ish] });
+    if (tFirst != null) derived.push({ t: tFirst, event: "shock", source: "data" });
+    if (tMain != null) derived.push({ t: tMain, event: "main", source: "data" });
     if (tLand != null) derived.push({ t: tLand, event: "landing", source: "data" });
 
     // Attitude from the gyro, starting from gravity on the pad.
@@ -634,20 +814,20 @@ FV.Import = (() => {
       ground_alt_m: ground, apogee_agl_m: apo, t_apogee: tApo, max_axial_mps2: maxAx, max_mag_mps2: maxMag, max_vz_mps: maxVz,
       descent_rate_mps: descentRate, boost_s: tBurn != null ? tBurn - tLaunch : null, boost_imu_samples: boostN,
       imu_hz: imuHz, baro_hz: baroHz, imu_gaps: gaps, clipped_samples: clipped,
-      t_shock: ish != null ? ti[ish] : null, shock_mps2: ish != null ? az[ish] : null, t_landing: tLand,
+      t_shock: ish != null ? ti[ish] : tFirst, t_main: tMain, shock_mps2: ish != null ? az[ish] : null, t_landing: tLand,
       t_ejection: iej != null ? ti[iej] : null,
     };
     if (hasGyro) { stats.max_spin_dps = maxSpin; stats.gyro_bias_dps = att.bias; stats.pad_tilt_deg = att.padTilt; }
 
     notes.unshift(`From ${cfg.tables.map((T) => T.name).join(", ")}.`);
-    if (!hasGyro) notes.push("No gyro, so the rocket is drawn upright.");
+    if (!hasGyro) notes.push("No gyro, so the rocket's angle and its sideways drift in the 3D view are estimates: a near-vertical launch, tipping over at apogee.");
 
     const rel = (t) => Float64Array.from(t, (v) => v - tLaunch), f32 = (a) => Float32Array.from(a);
     const bundle = {
       id: "upload", title: cfg.title || meta.title || "Your flight",
       subtitle: meta.subtitle || `${Math.round(imuHz)} Hz ${derivedAcc ? "altitude-derived accel" : "IMU"}, ${Math.round(baroHz)} Hz altitude`,
       notes: (meta.notes || []).concat(notes), rocket: meta.rocket || DEFAULT_ROCKET, rocket_note: meta.rocket_note || "",
-      t_launch_abs: tLaunch, clip_mps2: clip, vz_window_s: vzWin, has_gyro: hasGyro, stats,
+      t_launch_abs: tLaunch, clip_mps2: clip, vz_window_s: vzWin, has_gyro: hasGyro, derived_acc: derivedAcc, stats,
       validation: validate(meta.expected || {}, stats, tLaunch, tBurn, events),
       imu: { t: rel(ti), ax: f32(ax), ay: f32(ay), az: f32(az), mag: f32(magT) },
       baro: { t: rel(tb), agl: f32(agl), vz: f32(vz) },
@@ -666,8 +846,11 @@ FV.Import = (() => {
     if (cfg.state) {
       const S = stream(cfg, cfg.state.file, [cfg.state.col], null, [tLaunch - 30, tLaunch + 600]);
       const T = cfg.tables[cfg.state.file], aglCol = T.head.findIndex((h) => role(h)?.r === "alt");
-      bundle.status = { t: rel(S.t), state: f32(S.col(cfg.state.col)), agl: aglCol >= 0 ? f32(S.rows.map((i) => T.cols[aglCol][i])) : new Float32Array(S.t.length).fill(NaN) };
-      for (const k of ["batt_v", "cont"]) { const j = T.head.indexOf(k); if (j >= 0) bundle.status[k] = f32(S.rows.map((i) => T.cols[j][i])); }
+      if (words) {
+        const n = words.map((w) => phase(w.w));
+        if (n.some((v) => v != null)) bundle.status = { t: Float64Array.from(words, (w) => w.t - tLaunch), state: Float32Array.from(n, (v, i) => v ?? (n.slice(0, i).reverse().find((x) => x != null) ?? 1)), agl: new Float32Array(n.length).fill(NaN) };
+      } else bundle.status = { t: rel(S.t), state: f32(S.col(cfg.state.col)), agl: aglCol >= 0 ? f32(S.rows.map((i) => T.cols[aglCol][i])) : new Float32Array(S.t.length).fill(NaN) };
+      if (bundle.status && !words) for (const k of ["batt_v", "cont"]) { const j = T.head.indexOf(k); if (j >= 0) bundle.status[k] = f32(S.rows.map((i) => T.cols[j][i])); }
     }
     return bundle;
   }
@@ -675,6 +858,24 @@ FV.Import = (() => {
   const DEFAULT_ROCKET = { name: "Generic model rocket", diameter_mm: 24.8, length_mm: 405, nose_mm: 85, payload_mm: 100,
     coupler_mm: 4, fins: 4, fin_root_mm: 56, fin_tip_mm: 26, fin_span_mm: 28, fin_sweep_mm: 26 };
 
+  // Flight states written as words ("BOOST", "MAIN_DESCENT"): [{ t, w }] per row, or null for numbers.
+  function stateWords(cfg) {
+    const S = cfg.state, T = S && cfg.tables[S.file], str = T && T.str[S.col];
+    if (!str) return null;
+    const tc = cfg.time[S.file], out = [];
+    for (let i = 0; i < T.n; i++) { const t = T.cols[tc.col][i] * TIME_UNITS[tc.unit]; if (Number.isFinite(t) && str[i]) out.push({ t, w: str[i], i }); }
+    return out.length ? out.filter((o, k) => k === 0 || k === out.length - 1 || o.w !== out[k - 1].w) : null;
+  }
+  // Local straight-line fit of x over +/-h seconds (wider where the log is sparse).
+  function smooth(t, x, h) {
+    const w = slopeWin(t, h), k = localSlope(t, x, w);
+    return Float64Array.from(t, (c, i) => {
+      const a = lowerBound(t, c - w[i]), b = upperBound(t, c + w[i]);
+      let s = 0, st = 0;
+      for (let j = a; j < b; j++) { s += x[j]; st += t[j]; }
+      return s / (b - a) + (Number.isFinite(k[i]) ? k[i] * (c - st / (b - a)) : 0);
+    });
+  }
   function readEvents(cfg) {
     const T = cfg.tables[cfg.events.file], tc = cfg.time[cfg.events.file], s = TIME_UNITS[tc.unit];
     const names = T.str[cfg.events.col] || [], vj = T.head.indexOf("value"), gj = T.head.indexOf("gate_driven");

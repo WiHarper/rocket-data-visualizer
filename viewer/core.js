@@ -8,6 +8,7 @@ FV.G = 9.80665;
 // taking 60% of the extra width; in a tall window the 3D view sits above the charts.
 FV.makeLayout = function (W, H) {
   const head = 0; // no header bar: title, picker and clock are drawn over the 3D view
+  if (FV.noCharts) return { W, H, head, view: { x: 0, y: head, w: W, h: H - head }, charts: { x: W, y: head, w: 0, h: H - head } };
   if (W / H < 1.25) {
     const vh = Math.round((H - head) * 0.5);
     return { W, H, head, stacked: true, view: { x: 0, y: head, w: W, h: vh }, charts: { x: 6, y: head + vh + 6, w: W - 12, h: H - head - vh - 12 } };
@@ -122,9 +123,9 @@ function prefixMax(t, v, from) {
 }
 
 // ---------------------------------------------------------------- flight
-// ov: event times set by hand ({ launch, burnout, apogee, eject, shock, landing }, seconds on the
+// ov: event times set by hand ({ launch, burnout, apogee, eject, shock, main, landing }, seconds on the
 // flight's own detected timeline), which replace the detected ones. A launch time moves T0.
-FV.EV_KEYS = ["launch", "burnout", "apogee", "eject", "shock", "landing"];
+FV.EV_KEYS = ["launch", "burnout", "apogee", "eject", "shock", "main", "landing"];
 FV.prepare = function (raw, ov) {
   const F = FV.decode(raw);
   const G = FV.G;
@@ -167,13 +168,15 @@ FV.prepare = function (raw, ov) {
     // shock: the ejection, or when the charge shows separately (eject), the chute opening.
     shock: F.stats.t_shock != null ? F.stats.t_shock - F.t_launch_abs : null,
     eject: F.stats.t_ejection != null ? F.stats.t_ejection - F.t_launch_abs : null,
+    // main: the main parachute of a dual deployment (the first chute is then the drogue).
+    main: F.stats.t_main != null ? F.stats.t_main - F.t_launch_abs : null,
     landing: F.stats.t_landing != null ? F.stats.t_landing - F.t_launch_abs : null,
     pyro: (find("pyro") || { t: null }).t,
   };
   // Detected times (on this timeline), for the event editor.
   F.evAuto = { ...F.ev, eject: F.ev.eject ?? F.ev.shock, launch: -L };
   const set = (k) => (ov[k] != null ? ov[k] - L : null);
-  for (const k of ["burnout", "apogee", "landing"]) if (set(k) != null) F.ev[k] = set(k);
+  for (const k of ["burnout", "apogee", "main", "landing"]) if (set(k) != null) F.ev[k] = set(k);
   if (set("eject") != null || set("shock") != null) {
     // Ejection (the charge) and the chute opening: one event when they coincide, two when the opening is later.
     const sep = set("eject") ?? (F.ev.eject ?? F.ev.shock);
@@ -184,7 +187,7 @@ FV.prepare = function (raw, ov) {
   F.overridden = Object.keys(ov).filter((k) => ov[k] != null);
   if (F.overridden.length) {
     // Chart markers for the data-derived events follow the times in use.
-    const names = { burnout: "burnout", apogee: "apogee", eject: "ejection", shock: "shock", landing: "landing" };
+    const names = { burnout: "burnout", apogee: "apogee", eject: "ejection", shock: "shock", main: "main", landing: "landing" };
     F.events = F.events.filter((e) => e.source !== "data");
     F.events.push({ t: 0, event: "launch", source: "data" });
     for (const k in names) if (F.ev[k] != null) F.events.push({ t: F.ev[k], event: names[k], source: "data" });
@@ -192,6 +195,12 @@ FV.prepare = function (raw, ov) {
   }
   // Separation: the charge if it was seen on its own, else the (single) ejection shock.
   F.ev.sep = F.ev.eject ?? F.ev.shock;
+  // The first chute of a dual deployment has no measured time in some logs: a second after apogee.
+  if (F.ev.main != null && F.ev.sep == null) F.ev.sep = F.ev.shock = F.ev.apogee + 1;
+  // A log that ends just before touchdown: the timeline still runs to the worked-out landing.
+  if (F.ev.landing != null && F.ev.landing > baro.t[baro.t.length - 1] - 0.5) F.tMax = Math.max(F.tMax, F.ev.landing + 3);
+  // Nothing logged before launch: show a second of the rocket on the pad all the same.
+  F.tMin = Math.min(F.tMin, -1);
   // State runs for the coloured band.
   F.stateRuns = [];
   if (F.status) {
@@ -220,7 +229,8 @@ FV.prepare = function (raw, ov) {
     for (let i = 0; i < n; i++) {
       const ti = t[i];
       if (ti < 0) { v[i] = 0; continue; }
-      const sg = ti < boostEnd ? 0.12 : 0.45, W = 2.5 * sg;
+      const gap = Math.max(i ? ti - t[i - 1] : 0, i < n - 1 ? t[i + 1] - ti : 0); // wider where readings are sparse
+      const sg = Math.max(ti < boostEnd ? (F.derived_acc ? 0.3 : 0.12) : 0.45, 1.2 * gap), W = 2.5 * sg;
       while (t[lo] < ti - W) lo++;
       let S0 = 0, S1 = 0, S2 = 0, S3 = 0, S4 = 0, T0 = 0, T1 = 0, T2 = 0;
       for (let j = lo; j < n && t[j] <= ti + W; j++) {
@@ -238,7 +248,7 @@ FV.prepare = function (raw, ov) {
     }
     // On the ground after landing: the baro settles a little off zero, so ease that offset out over
     // the last 2 s of descent and pin the rocket to the ground.
-    if (land < Infinity) {
+    if (land < t[n - 1] - 0.5) {
       const off = v[FV.idx(t, land + 0.5)];
       for (let i = 0; i < n; i++) {
         if (t[i] > land + 0.5) v[i] = 0;
@@ -247,9 +257,93 @@ FV.prepare = function (raw, ov) {
     }
     baro.aglView = v;
   }
+  FV.viewCurve(F);
   FV.computeChase(F);
   FV.computeTrack(F);
+  if (!F.has_gyro) FV.computeArc(F);
   return F;
+};
+
+// The 3D view's height where the log has no readings: before the first one, after the last one, and
+// between readings far apart, as a smooth curve (straight lines between two readings a second would
+// look jerky). On a 60 Hz grid, only for logs that need it.
+FV.viewCurve = function (F) {
+  F.view = null;
+  const t = F.baro.t, a = F.baro.aglView, n = t.length, land = F.ev.landing ?? Infinity;
+  let gap = 0;
+  for (let i = 1; i < n; i++) if (t[i] > 0 && t[i] < land) gap = Math.max(gap, t[i] - t[i - 1]);
+  const early = t[0] > 0, late = land < Infinity && land > t[n - 1] - 0.5;
+  if (gap < 0.12 && !early && !late) return;
+  // Knots: the ground at launch, the readings, the ground at landing. Cubic through them, with
+  // slopes limited so it never overshoots (Fritsch-Carlson).
+  const X = [0], Y = [0];
+  for (let i = 0; i < n; i++) if (t[i] > X[X.length - 1] + 0.02 && t[i] < (late ? land - 0.1 : Infinity)) { X.push(t[i]); Y.push(a[i]); }
+  if (late) { X.push(land); Y.push(0); }
+  const N = X.length, d = [], m = new Float64Array(N);
+  for (let i = 0; i < N - 1; i++) d.push((Y[i + 1] - Y[i]) / (X[i + 1] - X[i]));
+  m[N - 1] = d[N - 2];
+  for (let i = 1; i < N - 1; i++) {
+    if (d[i - 1] * d[i] <= 0) continue;
+    const h0 = X[i] - X[i - 1], h1 = X[i + 1] - X[i], w1 = 2 * h1 + h0, w2 = h1 + 2 * h0;
+    m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+  }
+  const dt = 1 / 60, K = Math.ceil(X[N - 1] / dt) + 1, v = new Float32Array(K);
+  for (let k = 0, i = 0; k < K; k++) {
+    const x = Math.min(X[N - 1], k * dt);
+    while (i < N - 2 && X[i + 1] < x) i++;
+    const h = X[i + 1] - X[i], u = (x - X[i]) / h, u2 = u * u, u3 = u2 * u;
+    v[k] = Math.max(0, Y[i] * (2 * u3 - 3 * u2 + 1) + m[i] * h * (u3 - 2 * u2 + u) + Y[i + 1] * (3 * u2 - 2 * u3) + m[i + 1] * h * (u3 - u2));
+  }
+  F.view = { dt, v };
+};
+// Height for the 3D view at time x.
+FV.viewAlt = function (F, x) {
+  if (!F.view) return FV.interp(F.baro.t, F.baro.aglView, x);
+  if (x <= 0) return 0;
+  const { dt, v } = F.view, p = Math.min(v.length - 1.001, x / dt), i = Math.floor(p);
+  return v[i] + (v[i + 1] - v[i]) * (p - i);
+};
+
+// ---------------------------------------------------------------- flight path without a gyro (estimate)
+// A barometer measures height only. So that the rocket doesn't rise and fall like a lift, the 3D view
+// gives it a plausible path: launched ARC_TILT degrees off vertical, keeping that small sideways speed,
+// its nose following the direction of travel (so it tips over at apogee, where it is slowest), then
+// drifting back on the wind under the parachute. Height is always the measured one. None of this
+// appears in the charts or readouts; the flight's notes say it is an estimate.
+FV.ARC_TILT = 1.5;
+FV.computeArc = function (F) {
+  const e = F.ev, dt = 1 / 60, end = F.tMax + 1, N = Math.ceil(end / dt) + 2, land = e.landing ?? Infinity;
+  const x = new Float32Array(N), y = new Float32Array(N), tilt = new Float32Array(N);
+  const hx = 0.77, hy = 0.64, t0 = (FV.ARC_TILT * Math.PI) / 180, burn = e.burnout ?? 1.5, open = e.sep ?? e.apogee + 1;
+  let th = t0, w = 0, vh = 0, s = 0, top = 0;
+  tilt[0] = t0;
+  for (let k = 1; k < N; k++) {
+    const t = k * dt, vz = (FV.viewAlt(F, t + 0.15) - FV.viewAlt(F, t - 0.15)) / 0.3;
+    let want, wn;
+    if (t < open) {
+      vh = t < burn ? Math.max(vh, vz * Math.tan(t0)) : vh * (1 - 0.02 * dt);
+      want = Math.atan2(Math.max(0.3, vh), vz); wn = t < e.apogee - 2 ? 8 : 4;
+    } else {
+      vh += (-1.2 - vh) * Math.min(1, dt / 1.5);
+      want = 0.06 + 0.05 * Math.sin(1.7 * t); wn = 4;
+    }
+    if (t > land) { vh = 0; want = Math.PI / 2; wn = 7; }
+    w += (wn * wn * (want - th) - 2 * wn * 0.8 * w) * dt;
+    th += w * dt;
+    if (t > land) th = Math.min(th, Math.PI / 2);
+    s += vh * dt;
+    if (t < open) top = s;
+    x[k] = s * hx; y[k] = s * hy; tilt[k] = th;
+  }
+  F.arc = { dt, tilt, hx, hy };
+  F.track = { dt, x, y, tEnd: end, end: [x[N - 1], y[N - 1]], top: [top * hx, top * hy], est: true };
+};
+// Body -> world quaternion for the 3D view: from the gyro, or the estimated path.
+FV.viewQuat = function (F, t) {
+  if (F.has_gyro) return FV.quatAt(F.imu, t);
+  const A = F.arc, p = Math.max(0, Math.min(A.tilt.length - 1.001, t / A.dt)), i = Math.floor(p);
+  const h = 0.5 * (A.tilt[i] + (A.tilt[i + 1] - A.tilt[i]) * (p - i)), s = Math.sin(h);
+  return [Math.cos(h), -A.hy * s, A.hx * s, 0]; // about the level axis across the heading
 };
 
 // ---------------------------------------------------------------- sideways motion (estimate)
@@ -388,7 +482,8 @@ FV.sample = function (F, x) {
   const r = {
     t: x,
     agl: FV.interp(baro.t, baro.agl, x),
-    aglView: FV.interp(baro.t, baro.aglView, x),
+    aglView: FV.viewAlt(F, x),
+    vq: FV.viewQuat(F, x),
     side: FV.trackAt(F, x),
     vz: FV.interp(baro.t, baro.vz, x),
     maxAgl: 0,
@@ -418,27 +513,38 @@ FV.sample = function (F, x) {
 // The highlight reel export: the flight cut between the cameras at its key moments, slow on the
 // launch and the ejection, quick through the coast and the descent.
 // [from, to, camera, speed (flight s per real s)], in order; cached per flight.
+// On a flight too high or too far for the tripod to see the rocket, the other cameras take its shots.
+FV.shotTimes = function (F) {
+  const e = F.ev, burn = e.burnout ?? 1.6, apo = e.apogee, sep = e.sep ?? apo + 1, open = e.shock ?? sep;
+  const land = e.landing ?? Math.min(F.tMax - 2, open + 20), end = F.track ? F.track.end : [0, 0];
+  return { burn, apo, sep, open, land, main: e.main, high: F.stats.apogee_agl_m > 2500, far: Math.hypot(end[0], end[1]) > 1200 };
+};
 FV.reelSegs = function (F) {
   if (F._reel) return F._reel;
-  const e = F.ev, burn = e.burnout ?? 1.6, apo = e.apogee, sep = e.sep ?? apo + 1, open = e.shock ?? sep;
-  const land = e.landing ?? Math.min(F.tMax - 2, open + 20);
+  const { burn, apo, sep, open, land, main, high, far } = FV.shotTimes(F);
   // speed null: fit the stretch into `fit` seconds (at least 1x).
-  const raw = [
+  const raw = high ? [
+    [-Infinity, -0.35, "chase", 1],
+    [-0.35, 2.5, "ground", 0.4],
+    [2.5, burn * 0.6, "onboard", null, 4],
+    [burn * 0.6, burn + 1, "chase", null, 3],
+    [burn + 1, apo - 6, "onboard", null, 6],
+    [apo - 6, sep - 0.4, "chase", null, 3],
+  ] : [
     [-Infinity, -0.35, "chase", 1],
     [-0.35, 0.7, "ground", 0.2],
     [0.7, burn + 0.6, "onboard", 0.3],
     [burn + 0.6, apo - 1.6, "chase", null, 2.5],
     [apo - 1.6, sep - 0.4, "ground", 0.6],
-    [sep - 0.4, open + 0.8, "chase", 0.3],
-    [open + 0.8, open + 4.5, "onboard", 1],
-    [open + 4.5, land - 2, "ground", null, 4],
-    [land - 2, land + 2, "chase", 0.6],
-    [land + 2, Infinity, "chase", 1],
   ];
+  raw.push([sep - 0.4, open + 0.8, "chase", 0.3], [open + 0.8, open + 4.5, "onboard", 1]);
+  const down = far ? "onboard" : "ground";
+  if (main != null) raw.push([open + 4.5, main - 0.8, high ? "chase" : down, null, 4], [main - 0.8, main + 2, "chase", 0.5]);
+  raw.push([(main ?? open) + 2, land - 2, down, null, 4], [land - 2, land + 2, "chase", 0.6], [land + 2, Infinity, "chase", 1]);
   const out = [];
   let prev = -Infinity;
   for (const [a0, b, cam, sp, fit] of raw) {
-    const a = Math.max(prev, a0);
+    const a = prev === -Infinity ? a0 : prev;
     if (b - a < 0.05) continue;
     out.push([a, b, cam, sp ?? Math.max(1, (Math.min(b, F.tMax) - a) / fit)]);
     prev = b;
@@ -454,16 +560,20 @@ FV.reelAt = function (F, t) {
 // in real time. [from, to, camera]; cached per flight.
 FV.liveSegs = function (F) {
   if (F._live) return F._live;
-  const e = F.ev, burn = e.burnout ?? 1.6, apo = e.apogee, sep = e.sep ?? apo + 1, open = e.shock ?? sep;
-  const land = e.landing ?? Math.min(F.tMax - 2, open + 20);
-  const raw = [
+  const { burn, apo, sep, open, land, main, high, far } = FV.shotTimes(F);
+  const raw = high ? [
+    [-Infinity, -1.5, "chase"], [-1.5, 3, "ground"], [3, burn * 0.6, "onboard"], [burn * 0.6, burn + 8, "chase"],
+    [burn + 8, apo - 10, "onboard"], [apo - 10, open + 5, "chase"], [open + 5, open + 20, "onboard"],
+  ] : [
     [-Infinity, -1.5, "chase"], [-1.5, 1.2, "ground"], [1.2, burn + 2.5, "onboard"], [burn + 2.5, apo - 2, "chase"],
     [apo - 2, sep - 0.5, "ground"], [sep - 0.5, open + 3, "chase"], [open + 3, open + 8, "onboard"],
-    [open + 8, land - 4, "ground"], [land - 4, Infinity, "chase"],
   ];
+  const down = far ? "onboard" : "ground";
+  if (main != null) raw.push([open + 8, main - 2, high ? "chase" : down], [main - 2, main + 4, "chase"]);
+  raw.push([(main ?? open) + 4, land - 4, down], [land - 4, Infinity, "chase"]);
   const out = [];
   let prev = -Infinity;
-  for (const [a0, b, cam] of raw) { const a = Math.max(prev, a0); if (b - a < 0.3) continue; out.push([a, b, cam]); prev = b; }
+  for (const [a0, b, cam] of raw) { const a = prev === -Infinity ? a0 : prev; if (b - a < 0.3) continue; out.push([a, b, cam]); prev = b; }
   return (F._live = out);
 };
 FV.liveCamAt = function (F, t) {
@@ -479,14 +589,16 @@ FV.autoFactor = function (F, x) {
   const zones = [
     [e.launch - 0.6, (e.burnout ?? 1.5) + 0.6, 0.1],
     [e.sep != null ? e.sep - 0.4 : NaN, e.shock + 0.9, 0.15],
+    [e.main != null ? e.main - 0.5 : NaN, e.main + 2, 0.3],
     [e.apogee - 1.2, e.apogee + 0.8, 0.4],
     [e.landing != null ? e.landing - 0.6 : NaN, e.landing + 1.5, 0.4],
   ];
   for (const [a, b, f] of zones) if (x >= a && x <= b) return f;
   if (x < e.launch) return 1;
   if (e.landing != null && x > e.landing) return 8;
-  if (x > e.apogee) return 4;
-  return 1;
+  // Long flights: the coast and the descent in about 20 s each.
+  if (x > e.apogee) return Math.max(4, ((e.landing ?? F.tMax) - e.apogee) / 20);
+  return Math.max(1, (e.apogee - (e.burnout ?? 1.5)) / 20);
 };
 
 FV.Timeline = class {

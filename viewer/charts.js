@@ -3,6 +3,14 @@
 // click to seek.
 "use strict";
 
+// Every chart the viewer can draw, in the default order; extra: hidden until asked for. A log without
+// the sensor for one simply doesn't show it.
+FV.CHARTS = [
+  { key: "alt", name: "Altitude" }, { key: "vz", name: "Vertical speed" }, { key: "acc", name: "Acceleration" },
+  { key: "att", name: "Tilt" }, { key: "roll", name: "Roll rate and angle" }, { key: "tab", name: "Commanded fin angle" },
+  { key: "side", name: "Sideways acceleration", extra: true }, { key: "rates", name: "Pitch and yaw rate", extra: true },
+];
+
 FV.Charts = class {
   constructor(host, app) {
     this.host = host;
@@ -12,9 +20,35 @@ FV.Charts = class {
     // Where the mouse was let go (the range box opens there), before uPlot's own handler runs.
     window.addEventListener("mouseup", (e) => (this.lastUp = [e.clientX, e.clientY]), true);
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.getElementById("rangebox")) this.closeRange(); });
+    // A press anywhere else closes the range box (a drag on a chart opens the next one).
+    document.addEventListener("pointerdown", (e) => { const b = document.getElementById("rangebox"); if (b && !b.contains(e.target)) this.closeRange(); }, true);
+    this.loadPrefs();
   }
 
-  setFlight(F) { this.F = F; this.specs = this.makeSpecs(F); }
+  // Which charts show and in what order: { order: [keys], off: [keys] }, remembered on this computer.
+  loadPrefs() {
+    let p = {};
+    try { p = JSON.parse(localStorage.getItem("fv.charts") || "{}"); } catch (e) { /* storage blocked */ }
+    const keys = FV.CHARTS.map((c) => c.key), had = Array.isArray(p.order) ? p.order.filter((k) => keys.includes(k)) : [];
+    this.order = [...had, ...keys.filter((k) => !had.includes(k))];
+    this.off = new Set(Array.isArray(p.off) ? p.off : FV.CHARTS.filter((c) => c.extra).map((c) => c.key));
+  }
+  savePrefs() {
+    try { localStorage.setItem("fv.charts", JSON.stringify({ order: this.order, off: [...this.off] })); } catch (e) { /* storage blocked */ }
+    this.pick();
+  }
+  resetPrefs() {
+    try { localStorage.removeItem("fv.charts"); } catch (e) { /* storage blocked */ }
+    this.loadPrefs();
+    this.pick();
+  }
+  pick() {
+    this.specs = this.order.filter((k) => !this.off.has(k)).map((k) => this.all.find((s) => s.key === k)).filter(Boolean);
+    FV.noCharts = !this.specs.length; // the 3D view then takes the whole stage
+  }
+  has(key) { return this.all.some((s) => s.key === key); }
+
+  setFlight(F) { this.F = F; this.all = this.makeSpecs(F); this.pick(); }
 
   makeSpecs(F) {
     const G = FV.G, imu = F.imu, baro = F.baro;
@@ -36,38 +70,41 @@ FV.Charts = class {
       data: [baro.t, baro.vz], series: [{ label: "", name: "Vertical speed", unit: "m/s", stroke: "#9fe6a0", width: 1.5 }], zero: true,
     };
     const acc = {
-      title: "Acceleration (g)" + (F.clip_mps2 ? ", clips at ±" + (F.clip_mps2 / G).toFixed(1) + " g" : ""),
-      key: "acc", data: [imu.t, imu.axialG, imu.magG], zero: true,
-      series: [
+      title: F.derived_acc ? "Acceleration from altitude (g)" : "Acceleration (g)" + (F.clip_mps2 ? ", clips at ±" + (F.clip_mps2 / G).toFixed(1) + " g" : ""),
+      key: "acc", data: F.derived_acc ? [imu.t, imu.axialG] : [imu.t, imu.axialG, imu.magG], zero: true,
+      series: F.derived_acc ? [{ label: "", name: "Axial accel", unit: "g", stroke: "#ff9f5a", width: 1.2 }] : [
         { label: "axial", name: "Axial accel", unit: "g", stroke: "#ff9f5a", width: 1.2 },
         { label: "total", name: "Total accel", unit: "g", stroke: "#c8a2ff", width: 1, alpha: 0.75 },
       ],
       clip: F.clip_mps2 ? F.clip_mps2 / G : null,
     };
     const specs = [alt, vz, acc];
+    if (!F.derived_acc && imu.ax.some((v) => v !== 0)) {
+      specs.push({
+        title: "Sideways acceleration (g)", key: "side", zero: true, data: [imu.t, imu.ax.map((v) => v / G), imu.ay.map((v) => v / G)],
+        series: [{ label: "x", name: "Accel x", unit: "g", stroke: "#7cc4ff", width: 1.1 }, { label: "y", name: "Accel y", unit: "g", stroke: "#ffd166", width: 1.1 }],
+      });
+    }
+    if (F.tab) {
+      specs.push({
+        title: "Commanded fin angle (°)", key: "tab", zero: true, data: [F.tab.t, F.tab.deg],
+        series: [{ label: "", name: "Fin command", unit: "°", stroke: "#ffd166", width: 1.3 }],
+      });
+    }
     if (F.has_gyro) {
       specs.push({
         title: "Tilt (°)", key: "att", data: [imu.t, imu.tilt],
         series: [{ label: "", name: "Tilt", unit: "°", stroke: "#5ce1e6", width: 1.3 }],
       });
-      // Roll: rate on the left; on the right the commanded fin tab angle if logged, else the roll angle.
-      const roll = { key: "roll", dual: true, zero: true };
-      if (F.tab) {
-        const j = joinXY(imu.t, imu.spin, F.tab.t, F.tab.deg, -Infinity);
-        roll.title = "Roll rate (°/s) and tab command (°)";
-        roll.data = [j.x, j.a, j.b];
-        roll.series = [
-          { label: "roll rate", name: "Roll rate", unit: "°/s", stroke: "#ff6fae", width: 1.1, scale: "l", spanGaps: true },
-          { label: "tab", name: "Tab command", unit: "°", stroke: "#ffd166", width: 1.3, scale: "r", spanGaps: true, pts: false },
-        ];
-      } else {
-        roll.title = "Roll rate (°/s) and roll angle (°)";
-        roll.data = [imu.t, imu.spin, imu.roll];
-        roll.series = [
-          { label: "roll rate", name: "Roll rate", unit: "°/s", stroke: "#ff6fae", width: 1.1, scale: "l" },
-          { label: "roll angle", name: "Roll angle", unit: "°", stroke: "#ffd166", width: 1.2, scale: "r" },
-        ];
-      }
+      // Roll: rate on the left, roll angle on the right.
+      const roll = { key: "roll", dual: true, zero: true, title: "Roll rate (°/s) and roll angle (°)", data: [imu.t, imu.spin, imu.roll], series: [
+        { label: "roll rate", name: "Roll rate", unit: "°/s", stroke: "#ff6fae", width: 1.1, scale: "l" },
+        { label: "roll angle", name: "Roll angle", unit: "°", stroke: "#ffd166", width: 1.2, scale: "r" },
+      ] };
+      if (imu.gx) specs.push({
+        title: "Pitch and yaw rate (°/s)", key: "rates", zero: true, data: [imu.t, imu.gx, imu.gy],
+        series: [{ label: "x", name: "Rate x", unit: "°/s", stroke: "#5ce1e6", width: 1.1 }, { label: "y", name: "Rate y", unit: "°/s", stroke: "#c8a2ff", width: 1.1 }],
+      });
       specs.push(roll);
     }
     return specs;
@@ -82,6 +119,7 @@ FV.Charts = class {
     window.uPlotPxRatio = () => this.pr;
     if (window.uPlotPxRefresh) uPlotPxRefresh();
     const L = FV.L.charts, n = this.specs.length, gap = 8;
+    if (!n) return;
     const h = (L.h - gap * (n - 1)) / n;
     const font = Math.round(11 * s) + "px Roboto, 'Segoe UI', system-ui, sans-serif";
     this.specs.forEach((sp, i) => {
@@ -398,11 +436,11 @@ FV.hexA = hexA;
 // Event marker styles: flight-logic decisions solid, data-derived ones dashed.
 function eventStyle(e) {
   if (e.source === "flight logic") {
-    if (e.event === "pad_ready") return null;
+    if (e.event === "pad_ready" || e.event === "nose-over") return null;
     if (e.event.startsWith("pyro")) {
       return { color: "#ff4d5e", bold: true, label: "pyro" };
     }
-    const c = { launch: "#ff8a3d", burnout: "#4ea1ff", apogee: "#3ccf91", landed: "#b38cff", safe: "#ff4d5e" }[e.event] || "#ccc";
+    const c = { launch: "#ff8a3d", burnout: "#4ea1ff", apogee: "#3ccf91", drogue: "#ff5a6a", main: "#ffb347", landed: "#b38cff", safe: "#ff4d5e" }[e.event] || "#ccc";
     return { color: c, label: e.event };
   }
   return { color: "rgba(225,225,225,0.4)", dash: true };

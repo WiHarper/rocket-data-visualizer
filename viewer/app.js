@@ -21,28 +21,11 @@ FV.Seg = class {
   }
 };
 
-// Toggle group with the segmented look: each button on or off on its own, at least one always on.
-// .values: the data-v of every button that is on, in button order.
-FV.Toggles = class {
-  constructor(el) {
-    this.el = el;
-    el.addEventListener("click", (e) => {
-      const b = e.target.closest("button[data-v]");
-      if (!b) return;
-      if (b.classList.contains("on") && this.values.length === 1) return; // keep one on
-      b.classList.toggle("on");
-      b.setAttribute("aria-pressed", b.classList.contains("on"));
-      if (this.onchange) this.onchange();
-    });
-    for (const b of el.querySelectorAll("button[data-v]")) b.setAttribute("aria-pressed", b.classList.contains("on"));
-  }
-  get values() { return [...this.el.querySelectorAll("button[data-v].on")].map((b) => b.dataset.v); }
-};
-
 const EVENT_MARKS = [
   { ev: "launch", label: "Launch", c: "#ff8a3d" }, { ev: "burnout", label: "Burnout", c: "#4ea1ff" },
   { ev: "apogee", label: "Apogee", c: "#3ccf91" }, { ev: "eject", label: "Ejection", c: "#ff5a6a" },
   { ev: "shock", label: "Ejection", open: "Chute open", c: "#ff5a6a" },
+  { ev: "main", label: "Main", c: "#ffb347" },
   { ev: "landing", label: "Landing", c: "#b38cff" },
 ];
 
@@ -56,14 +39,14 @@ class App {
       stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), theme: $("theme"), hbar: $("hbar"), bsound: $("bsound"),
       flight: $("flight"), speed: $("speed"), auto: $("auto"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
-      xview: $("xview"), xq: $("xq"), xres: $("xres"), xspp: $("xspp"), xspprow: $("xspprow"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
-      modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mcancel: $("mcancel"),
+      xview: $("xview"), xcam: $("xcam"), xslow: $("xslow"), xslowrow: $("xslowrow"), xviewhint: $("xviewhint"), xcamhint: $("xcamhint"), xtext: $("xtext"), xq: $("xq"), xres: $("xres"), xspp: $("xspp"), xspprow: $("xspprow"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
+      modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mstep: $("mstep"), mleft: $("mleft"), chartlist: $("chartlist"), mcancel: $("mcancel"),
       quality: $("quality"), qinfo: $("qinfo"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
       xmp4: $("xmp4"), rocket: $("rocket"), evtab: $("evtab"),
     };
     this.el.speed = new FV.Seg(this.el.speed);
     for (const k of ["xq", "xres", "xfps", "xspp"]) this.el[k] = new FV.Seg(this.el[k]);
-    this.el.xview = new FV.Toggles(this.el.xview);
+    for (const k of ["xview", "xcam"]) this.el[k] = new FV.Seg(this.el[k]);
     this.el.cam = new FV.Seg(this.el.cam);
     if (!$("gate").hidden) return; // phone notice (viewer/gate.js)
     if (!document.createElement("canvas").getContext("webgl2")) {
@@ -199,7 +182,7 @@ class App {
   // The Events panel: one row per event, the detected time and a box for your own.
   buildEvents() {
     const F = this.F, box = this.el.evtab, ov = F.overridden || [];
-    const rows = [["launch", "Launch"], ["burnout", "Burnout"], ["apogee", "Apogee"], ["eject", "Ejection"], ["shock", "Chute open"], ["landing", "Landing"]];
+    const rows = [["launch", "Launch"], ["burnout", "Burnout"], ["apogee", "Apogee"], ["eject", "Ejection"], ["shock", F.ev.main != null ? "Drogue open" : "Chute open"], ["main", "Main chute"], ["landing", "Landing"]];
     const cur = { ...F.ev, eject: F.ev.sep, shock: F.ev.shock };
     box.innerHTML = "<tr><td></td><td class='auto'>detected</td><td class='auto'>in use</td><td></td></tr>";
     for (const [k, label] of rows) {
@@ -214,6 +197,31 @@ class App {
       b.onclick = () => this.setOverride(k, null);
       box.appendChild(tr);
     }
+  }
+
+  // The Charts panel: one row per chart, in order. Tick to show it; drag a row, or use the arrows, to
+  // move it.
+  buildChartList() {
+    const C = this.charts, box = this.el.chartlist;
+    const apply = () => { C.savePrefs(); this.buildChartList(); this.layout(); };
+    const move = (k, to) => { const o = C.order.filter((x) => x !== k); o.splice(Math.max(0, Math.min(o.length, to)), 0, k); C.order = o; apply(); };
+    box.replaceChildren(...C.order.map((k, i) => {
+      const d = FV.CHARTS.find((c) => c.key === k), here = C.has(k), li = document.createElement("li");
+      li.draggable = true;
+      li.className = here ? "" : "none";
+      li.innerHTML = `<span class="grip" aria-hidden="true">⠿</span><label><input type="checkbox"${C.off.has(k) ? "" : " checked"}> ${d.name}${here ? "" : ` <span class="hint">not in this log</span>`}</label>
+        <button class="up" title="Move up" aria-label="Move ${d.name} up">↑</button><button class="dn" title="Move down" aria-label="Move ${d.name} down">↓</button>`;
+      li.querySelector("input").onchange = (e) => { if (e.target.checked) C.off.delete(k); else C.off.add(k); apply(); };
+      const up = li.querySelector(".up"), dn = li.querySelector(".dn");
+      up.disabled = i === 0; dn.disabled = i === C.order.length - 1;
+      up.onclick = () => move(k, i - 1);
+      dn.onclick = () => move(k, i + 1);
+      li.ondragstart = (e) => { this.dragKey = k; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", k); li.classList.add("drag"); };
+      li.ondragend = () => { this.dragKey = null; li.classList.remove("drag"); for (const x of box.children) x.classList.remove("over"); };
+      li.ondragover = (e) => { if (!this.dragKey) return; e.preventDefault(); for (const x of box.children) x.classList.toggle("over", x === li); };
+      li.ondrop = (e) => { if (!this.dragKey) return; e.preventDefault(); e.stopPropagation(); move(this.dragKey, i); };
+      return li;
+    }));
   }
 
   // Once: when the first flight is up and the scenery photos are decoded, measure the GPU (Auto
@@ -333,6 +341,7 @@ class App {
     this.el.fnotes.replaceChildren(...[F.subtitle, ...(F.notes || []), F.rocket_note].filter(Boolean).map((n) => Object.assign(document.createElement("li"), { textContent: n })));
     this.el.flight.textContent = this.flightName;
     this.buildEvents();
+    this.buildChartList();
     this.layout();
     this.updateExportInfo();
   }
@@ -466,15 +475,22 @@ class App {
     const e = this.F.ev;
     return { launch: -0.5, burnout: e.burnout != null ? e.burnout - 0.4 : null, apogee: e.apogee - 1.5,
       eject: e.eject != null ? e.eject - 0.6 : null,
-      shock: e.shock != null ? e.shock - (e.eject != null ? 0.4 : 0.6) : null, landing: e.landing != null ? e.landing - 2 : null }[ev];
+      shock: e.shock != null ? e.shock - (e.eject != null ? 0.4 : 0.6) : null, main: e.main != null ? e.main - 1 : null, landing: e.landing != null ? e.landing - 2 : null }[ev];
   }
 
+  // The Export panel's notes: what each choice means, and how long the video will be.
   updateExportInfo() {
     if (!this.F) return;
-    const fps = +this.el.xfps.value, [a, b] = this.exporter.range(this.el.xrange.value);
-    const n = this.exporter.frameTimes(a, b, fps).length;
-    this.el.xinfo.textContent = `${FV.fmtT(a)} to ${FV.fmtT(b)}: ${(n / fps).toFixed(1)} s of video at the current speed`;
+    const el = this.el, dash = el.xview.value === "dash", reel = el.xcam.value === "highlights", slow = reel && el.xslow.checked;
+    el.xviewhint.textContent = dash ? "The whole screen: charts, readouts and the 3D view, filmed with the camera below." : "Only the 3D view, filling the frame.";
+    el.xcamhint.textContent = { highlights: "Cuts between the other three at the key moments.", chase: "Follows beside the rocket, from the angle you have set.", ground: "From a tripod near the pad, like real launch footage.", onboard: "From the rocket, looking down at the fins." }[el.xcam.value];
+    el.xslowrow.hidden = !reel;
+    el.xreadrow.hidden = dash;
+    const fps = +el.xfps.value, n = this.exporter.plan(el.xrange.value, fps, this.exportView(), slow).times.length, sec = n / fps;
+    const [a, b] = this.exporter.range(el.xrange.value), auto = this.tl.auto ? " with Auto slow-mo" : "";
+    el.xinfo.textContent = `${FV.fmtT(a)} to ${FV.fmtT(b)}. The video will be ${sec < 100 ? sec.toFixed(1) + " s" : Math.floor(sec / 60) + " min " + Math.round(sec % 60) + " s"} long${slow ? "" : `, at ${this.tl.speed}x${auto}`}.`;
   }
+  exportView() { return FV.exportView(this.el.xview.value, this.el.xcam.value); }
 
   // Cinematic export settings, or null for the normal (real-time quality) export.
   cineOpts() {
@@ -489,21 +505,28 @@ class App {
     this.pause();
     ex.cancel = false;
     el.modal.hidden = false;
-    el.mtext.textContent = "Rendering";
+    el.mtext.textContent = kind === "png" ? "Saving picture" : "Saving video";
+    el.mstep.textContent = el.mleft.textContent = "";
     el.mbar.style.width = "0%";
-    // One file per selected shot, one after another.
-    const views = kind === "reel" ? [FV.EXPORT_VIEWS.reel] : el.xview.values.map((k) => FV.EXPORT_VIEWS[k]);
-    let shot = "";
-    const progress = (f, txt) => { el.mbar.style.width = (f * 100).toFixed(1) + "%"; el.mtext.textContent = `Rendering ${kind === "reel" ? "highlight reel" : kind.toUpperCase()}${shot}: ${txt}`; };
+    // Time left, from the pace so far: smoothed, refreshed once a second, and rounded, so it counts down
+    // steadily. It sits at the right end of its own line, apart from the frame count.
+    let t0 = null, f0 = 0, est = null, shown = 0;
+    const progress = (f, txt) => {
+      const now = performance.now();
+      el.mbar.style.width = (f * 100).toFixed(1) + "%";
+      el.mstep.textContent = txt;
+      if (f <= 0) return;
+      if (t0 == null) { t0 = now; f0 = f; return; }
+      if (now - t0 < 2500 || now - shown < 1000 || f <= f0) return;
+      const left = ((now - t0) / 1000) * ((1 - f) / (f - f0));
+      est = est == null ? left : 0.75 * Math.max(0, est - (now - shown) / 1000) + 0.25 * left;
+      shown = now;
+      el.mleft.textContent = est > 5400 ? `about ${(est / 3600).toFixed(1)} h left` : est > 90 ? `about ${Math.round(est / 60)} min left` : est > 10 ? `about ${Math.ceil(est / 5) * 5} s left` : "nearly done";
+    };
     try {
-      const o = this.cineOpts();
-      for (let i = 0; i < views.length && !ex.cancel; i++) {
-        const v = views[i];
-        shot = views.length > 1 ? ` (${v.label}, ${i + 1} of ${views.length})` : "";
-        if (kind === "reel") { await ex.mp4(null, +el.xfps.value, progress, o, v, ex.reelPlan(+el.xfps.value)); break; }
-        if (kind === "png") await ex.png(o, progress, v);
-        else await ex.mp4(el.xrange.value, +el.xfps.value, progress, o, v);
-      }
+      const o = this.cineOpts(), v = this.exportView();
+      if (kind === "png") await ex.png(o, progress, v);
+      else await ex.mp4(el.xrange.value, +el.xfps.value, progress, o, v, v.reel && el.xslow.checked);
     } catch (e) {
       alert("Export failed: " + e.message);
       console.error(e);
@@ -516,12 +539,14 @@ class App {
   buildMarks() {
     const F = this.F, box = this.el.marks;
     box.replaceChildren();
-    const at = { launch: 0, burnout: F.ev.burnout, apogee: F.ev.apogee, eject: F.ev.eject, shock: F.ev.shock, landing: F.ev.landing };
+    const at = { launch: 0, burnout: F.ev.burnout, apogee: F.ev.apogee, eject: F.ev.eject, shock: F.ev.shock, main: F.ev.main, landing: F.ev.landing };
     let lastEnd = -Infinity;
     const w = box.clientWidth || 600;
     for (const m0 of EVENT_MARKS) {
       // With the charge seen on its own, the shock is the chute opening.
-      const m = m0.open && F.ev.eject != null ? { ...m0, label: m0.open, c: "#ffb347" } : m0;
+      // With a main parachute, the first one is the drogue.
+      const two = F.ev.main != null;
+      const m = m0.open && F.ev.eject != null ? { ...m0, label: two ? "Drogue open" : m0.open, c: "#ffb347" } : m0.open && two ? { ...m0, label: "Drogue" } : m0;
       const t = at[m.ev];
       if (t == null || this.jumpTime(m.ev) == null) continue;
       const f = (t - F.tMin) / (F.tMax - F.tMin);
@@ -618,12 +643,13 @@ class App {
       for (const b of el.xres.el.querySelectorAll("button")) b.disabled = !cine;
       el.xspprow.hidden = !cine;
       el.xqhint.textContent = cine
-        ? "Cinematic renders a much heavier scene: 3D ground, dense plants to the horizon, sky light and soft shadows, volumetric smoke, cloud shadows. Much slower: minutes per few seconds of video. 64 samples is cleaner than 16, four times slower. The first one loads extra scenery."
-        : "Standard renders like the live view, in 1080p.";
+        ? "Cinematic adds 3D ground, more plants, soft shadows and cloud shadows. It is slow: minutes for a few seconds of video. 64 samples look cleaner than 16 and take four times as long. The first one downloads about 65 MB of extra scenery."
+        : "Standard looks like the live view, in 1080p.";
     };
     el.xq.onchange = xq;
     xq();
-    el.xview.onchange = () => (el.xreadrow.hidden = !el.xview.values.some((k) => k !== "dash"));
+    el.xview.onchange = el.xcam.onchange = el.xslow.onchange = () => this.updateExportInfo();
+    document.getElementById("chartreset").onclick = () => { this.charts.resetPrefs(); this.buildChartList(); this.layout(); };
     // Panels are manual popovers (Firefox closes automatic ones when a dropdown opens): close them on
     // a click outside the panel and its button, and on Esc.
     const panels = [...document.querySelectorAll(".panel[popover]")];
@@ -636,10 +662,11 @@ class App {
     });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") for (const p of panels) if (p.matches(":popover-open")) p.hidePopover(); });
     for (const p of panels) p.addEventListener("beforetoggle", (e) => { if (e.newState === "open") for (const q of panels) if (q !== p && q.matches(":popover-open")) q.hidePopover(); });
+    // Export opens on the camera in use.
+    document.getElementById("pexp").addEventListener("beforetoggle", (e) => { if (e.newState === "open") { el.xcam.value = el.cam.value; this.updateExportInfo(); } });
     for (const b of document.querySelectorAll("[data-ev]")) b.onclick = () => this.seek(this.jumpTime(b.dataset.ev));
     document.getElementById("xpng").onclick = () => this.runExport("png");
     document.getElementById("xmp4").onclick = () => this.runExport("mp4");
-    document.getElementById("xreel").onclick = () => this.runExport("reel");
     el.mcancel.onclick = () => (this.exporter.cancel = true);
     el.quality.onchange = () => {
       this.qPref = el.quality.value;
@@ -650,7 +677,7 @@ class App {
       else this.setQ(FV.QUALITY_PRESETS[this.qPref]);
     };
     // Export runs from its panel: close the panel first so it isn't in the way.
-    for (const id of ["xpng", "xmp4", "xreel"]) document.getElementById(id).addEventListener("click", () => document.getElementById("pexp").hidePopover(), true);
+    for (const id of ["xpng", "xmp4"]) document.getElementById(id).addEventListener("click", () => document.getElementById("pexp").hidePopover(), true);
     window.addEventListener("resize", () => {
       if (this.exporting) return;
       this.layout();
