@@ -74,6 +74,8 @@ FV.Scene.prototype.buildStack = function (spec) {
     }
     pts.reverse(); // bottom to top: faces outwards
     add(grp, new THREE.LatheGeometry(pts, 128), mat(g.mat));
+    // Its two ends, closed: where the next part is a little narrower, you would see inside through the step.
+    for (const [r, y, way] of [[g.r0, Y, -1], [g.r1, Y - g.len, 1]]) if (r > 0.002) add(grp, new THREE.RingGeometry(r * 0.85, r, 128).rotateX((way * Math.PI) / 2), mat(g.mat), y);
   };
   const fins = (grp, st, Ytop) => {
     for (const f of st.fins) {

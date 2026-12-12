@@ -515,6 +515,8 @@ FV.Scene = class {
     // as a zigzag in the painted stripes.
     cyl(R, body, tubeMat, body / 2, lo, 384, true).rotation.y = -Math.PI / 2; // texture u = 0 faces +x
     cyl(R * 1.012, cpl, accent, body + cpl / 2, lo, 64, true);
+    // (Its ends closed: it is a hair wider than the tubes, and from above you would see inside.)
+    for (const [y, way] of [[body + cpl, -1], [body, 1]]) { const ring = new THREE.Mesh(new THREE.RingGeometry(R * 0.96, R * 1.012, 96).rotateX((way * Math.PI) / 2), accent); ring.position.y = y; lo.add(ring); }
     // Inside (seen at separation, and by the onboard camera): the tube's wall, a bulkhead a little way
     // down with an eyebolt for the shock cord, and the cord's knot.
     const inner = new THREE.MeshStandardMaterial({ color: 0x8c7b62, roughness: 0.9, side: THREE.BackSide });
