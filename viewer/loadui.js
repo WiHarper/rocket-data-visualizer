@@ -74,9 +74,21 @@ FV.LoadUI = class {
     const opts = ok.map((s, i) => `<option value="${sims.indexOf(s)}"${i ? "" : " selected"}>${esc(s.name)}${s.apogee ? ` (${Math.round(s.apogee).toLocaleString("en-US")} m)` : ""}</option>`).join("");
     box.innerHTML = `<table><tr><td>Rocket</td><td>${esc(spec.name)}, ${len.toFixed(2)} m, ${spec.stages.length === 1 ? "one stage" : spec.stages.length + " stages"}</td></tr>
       <tr><td>Fly it on</td><td><select id="orkfly">${opts}<option value="now">The flight on screen now</option></select></td></tr></table>
-      ${sims.length && !ok.length ? `<p class="hint">The file has no simulation data. In OpenRocket, run the simulation and save again with simulation data included.</p>` : ""}${spec.notes.map((n) => `<p class="hint">${esc(n)}</p>`).join("")}`;
+      ${this.orkMissing(sims, esc)}${spec.notes.map((n) => `<p class="hint">${esc(n)}</p>`).join("")}`;
     box.hidden = false;
     this.btn.disabled = false;
+  }
+
+  // Simulations the file only has summary figures for (OpenRocket's default when saving), and how to
+  // get the rest.
+  orkMissing(sims, esc) {
+    const none = sims.filter((s) => !s.branch);
+    if (!sims.length) return `<p class="hint">The file has no simulations, only the rocket.</p>`;
+    if (!none.length) return "";
+    const names = none.slice(0, 3).map((s) => esc(s.name)).join(", ") + (none.length > 3 ? ` and ${none.length - 3} more` : "");
+    return `<div class="orkmiss"><b>${none.length === sims.length ? "This file has the rocket, but not its simulated flights" : "Some simulated flights aren't in this file"}</b>
+      <p>OpenRocket saved only summary figures (${names}), which isn't enough to replay a flight. To include all of it, in OpenRocket:</p>
+      <ol><li>Open <b>Flight simulations</b> and click <b>Run simulations</b>.</li><li>Choose <b>File &gt; Save as</b>.</li><li>Under <b>Save options</b>, pick <b>All simulated data</b>, and save.</li><li>Open the saved file here.</li></ol></div>`;
   }
 
   // The mapping form, filled with the guesses.

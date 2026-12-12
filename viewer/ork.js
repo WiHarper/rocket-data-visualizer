@@ -124,9 +124,11 @@ FV.Ork = (() => {
   // attitude are the simulation's own.
   function flight(sim, name) {
     const b = sim.branch, types = b.getAttribute("types").split(","), col = {}, N = kids(b, "datapoint"), G = FV.G;
-    const want = { t: "Time", alt: "Altitude", vz: "Vertical velocity", az: "Vertical acceleration", al: "Lateral acceleration", at: "Total acceleration", x: "Position East of launch", y: "Position North of launch",
-      el: "Vertical orientation (zenith)", hd: "Lateral orientation (azimuth)", roll: "Roll rate", thrust: "Thrust", drag: "Drag force", mass: "Mass" };
-    const idx = Object.fromEntries(Object.entries(want).map(([k, n]) => [k, types.indexOf(n)]));
+    // Column names: as OpenRocket 24.12 and earlier write them, then as 26.11 does.
+    const want = { t: ["Time", "time"], alt: ["Altitude", "altitude"], vz: ["Vertical velocity", "velocity_z"], az: ["Vertical acceleration", "acceleration_z"], al: ["Lateral acceleration", "acceleration_xy"], at: ["Total acceleration", "acceleration_total"],
+      x: ["Position East of launch", "position_x"], y: ["Position North of launch", "position_y"], el: ["Vertical orientation (zenith)", "orientation_theta"], hd: ["Lateral orientation (azimuth)", "orientation_phi"],
+      roll: ["Roll rate", "Roll rate (Z)", "roll_rate"], thrust: ["Thrust", "thrust_force"], drag: ["Drag force", "drag_force"], mass: ["Mass", "mass"] };
+    const idx = Object.fromEntries(Object.entries(want).map(([k, names]) => [k, types.findIndex((n) => names.includes(n.trim()))]));
     if (idx.t < 0 || idx.alt < 0) throw new Error("That simulation has no altitude.");
     for (const k in idx) col[k] = [];
     let last = -Infinity;
