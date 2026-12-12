@@ -108,7 +108,7 @@ FV.Sound = class {
 
     const r = FV.sample(F, clampT(F, te));
     const ev = F.ev, land = ev.landing ?? Infinity, ej = ev.shock ?? ev.apogee; // ej: chute open
-    const burning = playing && te >= 0 && (te <= (ev.burnout ?? 2) + 0.05 || (F.burn2 && te >= F.burn2[0] && te <= F.burn2[1] + 0.05)) && (F.derived_acc || r.axialG > 1.5);
+    const burning = playing && te >= 0 && (te <= (ev.burnout ?? 2) + 0.05 || F.burns.some((b) => te >= b[0] && te <= b[1] + 0.05)) && (F.derived_acc || r.axialG > 1.5);
     const thrust = Math.min(1, Math.max(0, r.axialG / 12));
     set(V.roar.g.gain, burning ? 0.1 + 0.35 * Math.sqrt(thrust) : 0, burning ? 0.02 : 0.15);
     set(V.roar.flt.frequency, 700 + 2600 * thrust);
@@ -127,8 +127,8 @@ FV.Sound = class {
     const at = (x) => (step ? when - (step * (te - x)) / (te - te0) : when);
     const crossed = (x) => x != null && te0 < x && te >= x;
     if (crossed(0)) burst(V, at(0), 0.35, 1800, 0.6);
-    if (F.burn2 && crossed(F.burn2[0])) burst(V, at(F.burn2[0]), 0.35, 1800, 0.6);
-    if (F.burn2 && ev.stage != null && crossed(ev.stage)) charge(V, at(ev.stage));
+    for (const [b] of F.burns) if (crossed(b)) burst(V, at(b), 0.35, 1800, 0.6);
+    for (const x of F.drops) if (crossed(x)) charge(V, at(x));
     // A pyro channel firing is a black-powder charge. When it falls within a second of the visible
     // ejection (the measured shock), the bang plays at the ejection, so it matches the picture.
     const pyros = F.events.filter((e) => e.source === "flight logic" && e.event.startsWith("pyro")).map((e) => e.t);

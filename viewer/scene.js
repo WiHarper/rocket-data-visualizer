@@ -377,10 +377,10 @@ FV.Scene = class {
     // Dual deployment: the first chute is a small drogue, and the main opens here (else null).
     this.tMain = e.main != null && e.main > this.tOpen + 0.5 ? e.main : null;
     this.tBurn = e.burnout ?? 1.6;
-    // Burns, as [start, end]; a staged rocket drops its booster at e.stage.
-    this.burns = [[0, this.tBurn]].concat(F.burn2 ? [F.burn2] : []);
+    // Burns, as [start, end], and the times a staged rocket drops a booster.
+    this.burns = [[0, this.tBurn], ...F.burns];
     this.tBurnLast = this.burns[this.burns.length - 1][1];
-    this.tStage = this.spec && this.spec.stages.length > 1 && F.burn2 ? e.stage ?? F.burn2[0] : null;
+    this.drops = this.spec && this.spec.stages.length > 1 ? F.drops.slice(0, this.spec.stages.length - 1) : [];
     // Sideways estimate (see FV.computeTrack): the rocket weathercocks into the wind, so the
     // decorative wind blows back along the track; ground height where it lands.
     const end = F.track ? F.track.end : [0, 0], top = F.track?.top || end;
@@ -393,8 +393,8 @@ FV.Scene = class {
     this.buildRuler();
     this.buildRocket(F.rocket);
     this.buildChute();
-    this.buildBoosterChute();
-    this.planBooster();
+    this.buildBoosterChutes();
+    this.planBoosters();
     this.buildTrail();
     this.buildSmoke();
     this.buildSparks();
@@ -490,8 +490,8 @@ FV.Scene = class {
   // command angle. The avionics (the IMU the data comes from) ride in the upper section, under the nose:
   // after separation that section follows the data, and the booster hangs below it on the shock cord.
   buildRocket(rk0) {
-    if (this.spec) return this.buildStack(this.spec);
-    this.flames = []; this.booster = null; this.BL = 0;
+    if (this.spec) return this.buildStack(this.spec, this.drops.length);
+    this.flames = []; this.boosters = []; this.BL = 0;
     const mm = 0.001, M = FV.ROCKETS[this.model] || FV.ROCKETS.classic, rk = { ...rk0, ...M.dims };
     const R = (rk.diameter_mm / 2) * mm, L = rk.length_mm * mm;
     const nose = rk.nose_mm * mm, pay = rk.payload_mm * mm, cpl = rk.coupler_mm * mm;
@@ -973,8 +973,8 @@ FV.Scene = class {
     const side = Math.sqrt(Math.max(0, 1 - up.y * up.y));
     // After separation the data follows the upper (avionics) section alone: lift it by its own length.
     const sb = this.sepBlend(s.t);
-    const on = this.boosterOn(s.t);
-    const lift = (1 - sb) * ((up.y >= 0 ? (this.tailToCg + this.BL * on) * up.y : this.noseToCg * -up.y) + this.R * side) + sb * (this.upHalf * Math.abs(up.y) + this.R * side);
+    const below = this.belowAt(s.t);
+    const lift = (1 - sb) * ((up.y >= 0 ? (this.tailToCg + below) * up.y : this.noseToCg * -up.y) + this.R * side) + sb * (this.upHalf * Math.abs(up.y) + this.R * side);
     const sd = s.side || [0, 0], land = this.F.ev.landing ?? Infinity;
     // Height is measured from the pad, but the ground where it lands can be higher or lower: that
     // difference comes in over the lower part of the descent.
@@ -986,11 +986,13 @@ FV.Scene = class {
     return { q, axis: up, pos: new THREE.Vector3(sd[0], s.aglView + gy + pad + lift * k, -sd[1]) };
   }
 
-  // Is the booster attached: 1, easing to 0 over the second after it is dropped (the rocket is placed by its
-  // tail, and the tail is suddenly higher up).
-  boosterOn(t) { if (!this.BL) return 0; if (this.tStage == null) return 1; const u = Math.min(1, Math.max(0, t - this.tStage)); return 1 - u * u * (3 - 2 * u); }
+  // Length of the boosters attached, each easing to 0 over the second after it is dropped (the rocket is placed
+  // by its tail, and the tail is suddenly higher up).
+  belowAt(t) { return this.boosters.reduce((s, b, j) => { const u = this.drops[j] == null ? 0 : Math.min(1, Math.max(0, t - this.drops[j])); return s + b.len * (1 - u * u * (3 - 2 * u)); }, 0); }
+  // How many boosters have been dropped by time t: also which of the flames and nozzles (lowest first) is at the tail.
+  dropped(t) { return this.drops.reduce((n, x) => n + (t >= x ? 1 : 0), 0); }
   // From the rocket's middle to the nozzle that is burning at time t.
-  tailAt(t) { return this.tailToCg + (this.BL && (this.tStage == null || t < this.tStage) ? this.BL : 0); }
+  tailAt(t) { const n = this.dropped(t); return this.tailToCg + this.boosters.reduce((s, b, j) => s + (j >= n ? b.len : 0), 0); }
   // In a burn at time t?
   burningAt(t) { return this.burns.some(([a, b]) => t >= a && t <= b + 0.05); }
   // 0 before separation, easing to 1 over the second after it: the tracked point moves from the whole
@@ -1057,9 +1059,9 @@ FV.Scene = class {
         for (let i = 0; i < n; i++) emit(o.clone().add(sph(0.02)), sph(1).multiplyScalar(1 + rnd() * 3), at + rnd() * 0.06, 6 + rnd() * 5, 0.06, 0.4, 0.4, 0.3, [0.8, 0.79, 0.77]);
       };
       if (this.tMain != null) puff(this.tMain, 140);
-      if (this.tStage != null) {
-        const s = FV.sample(F, this.tStage), P = this.pose(s), o = P.pos.clone().addScaledVector(P.axis, -this.tailToCg);
-        for (let i = 0; i < 90; i++) emit(o.clone().add(sph(0.03)), sph(1).multiplyScalar(0.5 + rnd() * 2), this.tStage + rnd() * 0.05, 2 + rnd() * 2, 0.05, 0.25, 0.3, 0.25, [0.8, 0.79, 0.77]);
+      for (const at of this.drops) {
+        const s = FV.sample(F, at), P = this.pose(s), o = P.pos.clone().addScaledVector(P.axis, -this.tailAt(at));
+        for (let i = 0; i < 90; i++) emit(o.clone().add(sph(0.03)), sph(1).multiplyScalar(0.5 + rnd() * 2), at + rnd() * 0.05, 2 + rnd() * 2, 0.05, 0.25, 0.3, 0.25, [0.8, 0.79, 0.77]);
       }
       for (let i = 0; i < 220; i++) emit(top.clone().add(sph(0.02)), sph(1).multiplyScalar(1 + rnd() * 3).addScaledVector(P.axis, 2), this.tEj + rnd() * 0.06, 8 + rnd() * 6, 0.06, 0.5, 0.42, 0.3, [0.8, 0.79, 0.77]);
     }
@@ -1220,8 +1222,8 @@ FV.Scene = class {
     const aim = [new Float32Array(n), new Float32Array(n), new Float32Array(n)], fov = new Float32Array(n);
     const land = F.ev.landing ?? Infinity, coast = this.tBurn + 0.3;
     const L = this.landXZ;
-    const P = [0, 0.4, 0], V = [0, 0, 0];
-    let f = Math.log(14), fv = 0;
+    const high = this.spec ? (this.L + this.BL) / 2 : 0.4, P = [0, high, 0], V = [0, 0, 0]; // starts on the rocket
+    let f = Math.log(Math.max(14, (2 * Math.atan(1.35 * high / D) * 180) / Math.PI)), fv = 0;
     for (let i = 0; i < n; i++) {
       const t = t0 + i * dt, wa = t < coast ? 9 : 5;
       // The operator anticipates: aim where the rocket will be one follower lag ahead (a critically
@@ -1229,11 +1231,14 @@ FV.Scene = class {
       const tl = Math.min(F.tMax, t + 1.7 / wa);
       const alt = FV.viewAlt(F, tl), sd = FV.trackAt(F, tl);
       // Where the operator wants the rocket, and how much height the frame should show.
-      const want = [sd[0], alt + 0.3, -sd[1]];
+      // (A tall rocket: its middle, and a frame it fits in.)
+      const tall = this.spec ? this.L + this.belowAt(tl) : 0;
+      const want = [sd[0], alt + Math.max(0.3, tl < this.tEj ? tall / 2 : 0), -sd[1]];
       const dist = Math.hypot(want[0] - C.x, want[1] - C.y, want[2] - C.z);
       let frameH;
-      if (t < 0) frameH = 4.5;
-      else if (t < coast) frameH = 4.5 + 0.45 * alt;
+      const least = Math.max(4.5, 1.35 * (tall + this.PAD));
+      if (t < 0) frameH = least;
+      else if (t < coast) frameH = least + 0.45 * alt;
       else if (t < land + 1) frameH = Math.max(4, dist * (0.05 + 0.3 * Math.min(1, Math.max(0, dist - 1500) / 5000))); // far too high to see the rocket: show the sky and its trail
       else { want[0] = L[0]; want[1] = this.landY + 0.3; want[2] = L[1]; frameH = 5; }
       if (t > this.tOpen && t < land + 1) want[1] += 0.35; // rocket and chute together
@@ -1308,7 +1313,7 @@ FV.Scene = class {
     // Aim a little below the rocket so it rests above the readout panel at the bottom of the view.
     this.controls.target.copy(p).y -= this.REST;
     // Further back for a longer rocket (the 2 ft one at 1).
-    const back = Math.min(5.5, Math.max(0.8, (this.Lall || 0.61) / 0.61 * (this.BL ? 0.75 : 1)));
+    const back = Math.min(30, Math.max(0.8, (this.Lall || 0.61) / 0.61 * (this.BL ? 0.75 : 1)));
     if (this.BL) p.addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(this.rocket.quaternion), -this.stackView(this.lastT ?? -1).down);
     this.camera.position.copy(p).add(new THREE.Vector3(1.2 * back, 0.28 - this.REST, 1.45 * back));
     this.anchor = p.clone();
@@ -1338,8 +1343,8 @@ FV.Scene = class {
     // Flame while burning (axial accel above ~1.5 g between launch and burnout + a little).
     this.lastT = t;
     const burning = this.burningAt(t) && (F.derived_acc || s.axialG > 1.5);
-    // The stage that is burning: the booster's nozzle until it is dropped.
-    const stage = this.flames.length > 1 && !(this.tStage == null || t < this.tStage) ? 1 : 0, fl = this.flames[stage];
+    // The stage that is burning: the lowest one left.
+    const stage = Math.min(this.flames.length - 1, this.dropped(t)), fl = this.flames[stage];
     const thrust = F.derived_acc ? 0.8 : Math.min(1, Math.max(0.15, s.axialG / 10));
     for (const x of this.flames) x.obj.visible = burning && x === fl;
     for (const m of fl.mats) { m.uniforms.uT.value = t; m.uniforms.uThrust.value = thrust; }
@@ -1349,11 +1354,14 @@ FV.Scene = class {
     this.glow.distance = 25 * k;
     this.glow.position.copy(P.pos).addScaledVector(P.axis, -(this.tailAt(t) + 0.35) * k);
     // Nozzle ember after burnout.
-    this.nozzleMats.forEach((m, i) => { const b = this.burns[Math.min(i, this.burns.length - 1)]; m.emissiveIntensity = t > b[1] ? 2.5 * Math.exp(-(t - b[1]) / 0.7) : burning && i === stage ? 2.5 : 0; });
+    this.nozzleMats.forEach((m, i) => {
+      const b = this.burns.filter((x) => t >= x[0] && this.dropped(x[0]) === i).pop(); // the last one it fired
+      m.emissiveIntensity = !b ? 0 : t > b[1] ? 2.5 * Math.exp(-(t - b[1]) / 0.7) : burning && i === stage ? 2.5 : 0;
+    });
 
     // Nose cone, shock cord and chute.
     this.updateRecovery(t, P, k);
-    this.updateBooster(t);
+    this.updateBoosters(t);
 
     if (this.mode === "onboard") {
       // Onboard: the pod's lens on the avionics bay, looking aft down the body to the fins (and their
@@ -1412,7 +1420,9 @@ FV.Scene = class {
       const frame = Math.min(1, Math.max(0, (t - this.tOpen - 0.2) / 1.2)) * (1 - Math.min(1, Math.max(0, (t - land - 0.5) / 1.5)));
       const fr = frame * frame * (3 - 2 * frame);
       anchor.y += 0.3 * fr * k;
-      const zoom = (1 + 0.8 * fr) * (1 + sv.back);
+      // Several boosters: closer in as the rocket gets shorter.
+      const near = this.boosters.length > 1 ? Math.max(0.3, sv.len / this.Lall) : 1;
+      const zoom = (1 + 0.8 * fr) * (1 + sv.back) * near;
       if (!this.anchor) this.anchor = anchor.clone();
       this.camera.position.add(anchor.clone().sub(this.anchor));
       this.controls.target.copy(anchor).y -= this.REST;

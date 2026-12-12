@@ -23,7 +23,7 @@ FV.Seg = class {
 
 const EVENT_MARKS = [
   { ev: "launch", label: "Launch", c: "#ff8a3d" }, { ev: "burnout", label: "Burnout", c: "#4ea1ff" },
-  { ev: "stage", label: "Staging", c: "#e8c14a" }, { ev: "burn2", label: "Burnout 2", c: "#4ea1ff" }, { ev: "apogee", label: "Apogee", c: "#3ccf91" }, { ev: "eject", label: "Ejection", c: "#ff5a6a" },
+  { ev: "apogee", label: "Apogee", c: "#3ccf91" }, { ev: "eject", label: "Ejection", c: "#ff5a6a" },
   { ev: "shock", label: "Ejection", open: "Chute open", c: "#ff5a6a" },
   { ev: "main", label: "Main", c: "#ffb347" },
   { ev: "landing", label: "Landing", c: "#b38cff" },
@@ -188,10 +188,14 @@ class App {
     this.setFlight(this.prepared(this.curId, this.raw), true);
   }
 
+  // The stagings of this flight: "stage", then "stage2" and so on.
+  stageKeys() { return ["stage", ...Object.keys(this.F.ev).filter((k) => /^stage\d/.test(k))]; }
+  stageName(k) { return this.F.drops.length > 1 ? `Staging ${k.slice(5) || 1}` : "Staging"; }
+
   // The Events panel: one row per event, the detected time and a box for your own.
   buildEvents() {
     const F = this.F, box = this.el.evtab, ov = F.overridden || [];
-    const rows = [["launch", "Launch"], ["burnout", "Burnout"], ...(F.burn2 ? [["stage", "Staging"]] : []), ["apogee", "Apogee"], ["eject", "Ejection"], ["shock", F.ev.main != null ? "Drogue open" : "Chute open"], ["main", "Main chute"], ["landing", "Landing"]];
+    const rows = [["launch", "Launch"], ["burnout", "Burnout"], ...(F.burns.length || F.drops.length ? this.stageKeys().map((k) => [k, this.stageName(k)]) : []), ["apogee", "Apogee"], ["eject", "Ejection"], ["shock", F.ev.main != null ? "Drogue open" : "Chute open"], ["main", "Main chute"], ["landing", "Landing"]];
     const cur = { ...F.ev, eject: F.ev.sep, shock: F.ev.shock };
     box.innerHTML = "<tr><td></td><td class='auto'>detected</td><td class='auto'>in use</td><td></td></tr>";
     for (const [k, label] of rows) {
@@ -485,7 +489,9 @@ class App {
 
   jumpTime(ev) {
     const e = this.F.ev;
-    return { launch: -0.5, burnout: e.burnout != null ? e.burnout - 0.4 : null, stage: e.stage != null ? e.stage - 1 : null, burn2: this.F.burn2 ? this.F.burn2[1] - 0.6 : null, apogee: e.apogee - 1.5,
+    if (/^stage/.test(ev)) return e[ev] != null ? e[ev] - 1 : null;
+    if (/^burn\d/.test(ev)) return this.F.burns[ev.slice(4) - 2][1] - 0.6;
+    return { launch: -0.5, burnout: e.burnout != null ? e.burnout - 0.4 : null, apogee: e.apogee - 1.5,
       eject: e.eject != null ? e.eject - 0.6 : null,
       shock: e.shock != null ? e.shock - (e.eject != null ? 0.4 : 0.6) : null, main: e.main != null ? e.main - 1 : null, landing: e.landing != null ? e.landing - 2 : null }[ev];
   }
@@ -551,10 +557,14 @@ class App {
   buildMarks() {
     const F = this.F, box = this.el.marks;
     box.replaceChildren();
-    const at = { launch: 0, burnout: F.ev.burnout, stage: F.ev.stage, burn2: F.burn2 ? F.burn2[1] : null, apogee: F.ev.apogee, eject: F.ev.eject, shock: F.ev.shock, main: F.ev.main, landing: F.ev.landing };
+    const at = { launch: 0, burnout: F.ev.burnout, apogee: F.ev.apogee, eject: F.ev.eject, shock: F.ev.shock, main: F.ev.main, landing: F.ev.landing };
     let lastEnd = -Infinity;
     const w = box.clientWidth || 600;
-    for (const m0 of EVENT_MARKS) {
+    const marks = EVENT_MARKS.slice(0, 2), add = (ev, label, c, t) => { if (t != null) { at[ev] = t; marks.push({ ev, label, c }); } };
+    for (const k of this.stageKeys()) add(k, this.stageName(k), "#e8c14a", F.ev[k]);
+    F.burns.forEach((b, i) => add("burn" + (i + 2), `Burnout ${i + 2}`, "#4ea1ff", b[1]));
+    marks.sort((a, b) => at[a.ev] - at[b.ev]);
+    for (const m0 of [...marks, ...EVENT_MARKS.slice(2)]) {
       // With the charge seen on its own, the shock is the chute opening.
       // With a main parachute, the first one is the drogue.
       const two = F.ev.main != null;

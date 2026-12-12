@@ -94,7 +94,7 @@ FV.Ork = (() => {
         const seg = tag === "bodytube" ? { kind: "tube", r0: num(text(e, "radius")) ?? (r || below()) }
           : tag === "nosecone" ? { kind: "nose", r0: 0, r1: num(text(e, "aftradius")) ?? below() } : { kind: "cone", r0: num(text(e, "foreradius")) ?? r, r1: num(text(e, "aftradius")) ?? below() };
         if (tag === "bodytube") seg.r1 = seg.r0;
-        Object.assign(seg, { len, y, shape: text(e, "shape") || "ogive", param: num(text(e, "shapeparameter")) ?? undefined, mat: finish(e, tag === "bodytube" ? "tube" : "nose") });
+        Object.assign(seg, { len, y, shape: text(e, "shape") || "ogive", clip: text(e, "shapeclipped") === "true", param: num(text(e, "shapeparameter")) ?? undefined, mat: finish(e, tag === "bodytube" ? "tube" : "nose") });
         if (seg.shape === "ogive" && (seg.param ?? 1) < 0.5) seg.shape = "conical";
         segs.push(seg);
         for (const c of kids(kid(e, "subcomponents"))) {
@@ -138,18 +138,33 @@ FV.Ork = (() => {
       last = t;
       for (const k in idx) { const q = idx[k] < 0 ? NaN : +v[idx[k]]; col[k].push(Number.isFinite(q) ? q : k === "el" && col.el.length ? col.el[col.el.length - 1] : idx[k] < 0 ? NaN : 0); }
     }
-    const ev = [...b.children].filter((e) => e.tagName === "event").map((e) => ({ t: +e.getAttribute("time"), k: e.getAttribute("type") })).sort((a, c) => a.t - c.t);
+    // T+0 is when the first motor lights: a simulation can wait a while before that.
+    const t0 = Math.min(...[...b.children].filter((e) => e.tagName === "event" && e.getAttribute("type") === "ignition").map((e) => +e.getAttribute("time"))), wait = t0 > 0.05 && t0 < 1e4 ? t0 : 0;
+    if (wait) col.t = col.t.map((x) => x - wait);
+    const ev = [...b.children].filter((e) => e.tagName === "event").map((e) => ({ t: +e.getAttribute("time") - wait, k: e.getAttribute("type") })).sort((a, c) => a.t - c.t);
     const all = (k) => ev.filter((e) => e.k === k).map((e) => e.t), n = col.t.length, t = Float64Array.from(col.t), f32 = (f) => Float32Array.from({ length: n }, (_, i) => f(i));
     let ia = 0;
     for (let i = 0; i < n; i++) if (col.alt[i] > col.alt[ia]) ia = i;
-    const tApo = t[ia], outs = all("burnout"), igns = all("ignition").filter((x) => x > 0.5), burn2 = igns.length && outs.some((x) => x > igns[0]) ? [igns[0], outs.filter((x) => x > igns[0]).pop()] : null;
+    const tApo = t[ia], outs = all("burnout").filter((x) => x < tApo), igns = all("ignition").filter((x) => x > 0.5 && x < tApo), seps = all("stageseparation").filter((x) => x > 0.5 && x < tApo - 1);
+    // The burns after the first: from each ignition to the last burnout before the next one. A motor lit while
+    // another still burns makes that burn longer.
+    const burns = [];
+    for (const x of igns) {
+      const next = igns.find((z) => z > x + 0.05) ?? Infinity, prev = burns[burns.length - 1];
+      const end = outs.filter((y) => y > x && y <= next).pop() ?? outs.find((y) => y > x);
+      if (end == null) continue;
+      if (prev && x < prev[1] - 0.05) prev[1] = Math.max(prev[1], end); else burns.push([x, end]);
+    }
     const chutes = all("recoverydevicedeployment").filter((x) => x > 0.5), land = all("groundhit")[0] ?? null, open = chutes.find((x) => x >= tApo - 3) ?? null, main = chutes.filter((x) => open != null && x > open + 1)[0] ?? null;
     // What an accelerometer along the axis would read: thrust less drag on the way up, the pull of the chute after.
     const ax = f32((i) => (t[i] < (open ?? tApo) && col.mass[i] > 0 ? (col.thrust[i] - (Number.isFinite(col.drag[i]) ? col.drag[i] : 0)) / col.mass[i] : col.az[i] + G));
     const mag = f32((i) => Math.max(Math.abs(ax[i]), Math.hypot(col.az[i] + G, Number.isFinite(col.al[i]) ? col.al[i] : 0)));
     // Separation, at least 1.2 s before the second motor lights: simulations often put both at one instant,
     // which shows neither.
-    const sep = burn2 ? all("stageseparation")[0] ?? burn2[0] : null, drop = burn2 ? Math.max(outs[0] + 0.2, Math.min(sep, burn2[0] - 1.2)) : null;
+    const drops = (seps.length ? seps : burns.slice(0, 1).map((x) => x[0])).map((x) => {
+      const out = [0, ...outs].filter((y) => y < x + 0.001).pop(), next = burns.find((y) => y[0] >= x - 0.05);
+      return next ? Math.max(out + 0.2, Math.min(x, next[0] - 1.2)) : x;
+    }), early = seps.length && seps[0] - drops[0] > 0.05 ? seps[0] - drops[0] : 0;
     const has = idx.el >= 0 && idx.hd >= 0, q = new Float32Array(4 * n), tilt = new Float32Array(n), spin = new Float32Array(n);
     let rollA = 0;
     for (let i = 0; i < n && has; i++) {
@@ -163,16 +178,19 @@ FV.Ork = (() => {
       q.set([a[0] * r[0] - a[3] * r[3], a[1] * r[0] + a[2] * r[3], a[2] * r[0] - a[1] * r[3], a[0] * r[3] + a[3] * r[0]], 4 * i);
       tilt[i] = (Math.abs(th) * 180) / Math.PI; spin[i] = ((Number.isFinite(col.roll[i]) ? col.roll[i] : 0) * (1 - w) * 180) / Math.PI;
     }
+    const last1 = (a) => Math.abs(a[a.length - 1] || 0), away = idx.x >= 0 && idx.y >= 0 ? Math.hypot(last1(col.x), last1(col.y)) : 0;
     let vmax = 0, amax = 0, smax = 0;
     for (let i = 0; i < n; i++) { vmax = Math.max(vmax, col.vz[i] || 0); if (t[i] < tApo) amax = Math.max(amax, ax[i]); smax = Math.max(smax, Math.abs(spin[i])); }
     const z = new Float32Array(n), hz = Math.round(1 / Math.max(1e-3, (t[n - 1] - t[0]) / n)), D = (e, x) => ({ t: x, event: e, source: "data" });
     return {
-      id: "upload", title: name, subtitle: `OpenRocket simulation, ${sim.name}`, notes: ["Simulated in OpenRocket, not measured. Position and attitude come from the simulation, up to the parachute."].concat(burn2 && drop < sep - 0.05 ? [`The simulation drops the booster ${burn2[0] - sep < 0.05 ? "as the second motor lights" : "just before the second motor lights"}. It is shown ${(sep - drop).toFixed(1)} s earlier so you can see it.`] : []),
+      id: "upload", title: name, subtitle: `OpenRocket simulation, ${sim.name}`, notes: ["Simulated in OpenRocket, not measured. Position and attitude come from the simulation, up to the parachute."].concat(wait ? [`The first motor lights ${wait.toFixed(1)} s into the simulation. Times here count from then.`] : [],
+        early ? [`The simulation drops ${drops.length > 1 ? "each" : "the"} booster ${burns[0] && burns[0][0] - seps[0] < 0.05 ? "as" : "just before"} the ${drops.length > 1 ? "next" : "second"} motor lights. It is shown ${early.toFixed(1)} s earlier so you can see it.`] : [],
+        away > FV.GROUND ? [`The simulation lands ${Math.round(away / 1000).toLocaleString("en-US")} km from the pad, beyond the ground in the 3D view. The rocket is drawn closer in, landing about 23 km away.`] : []),
       rocket: { name, diameter_mm: 50, length_mm: 1000 }, rocket_note: "", rocket_model: "ork", t_launch_abs: 0, clip_mps2: null, vz_window_s: 0, has_gyro: has, derived_acc: false,
-      stats: { ground_alt_m: 0, apogee_agl_m: col.alt[ia], t_apogee: tApo, max_axial_mps2: amax, max_mag_mps2: amax, max_vz_mps: vmax, max_spin_dps: smax, imu_hz: hz, baro_hz: hz, t_shock: open, t_ejection: null, t_main: main, t_landing: land, t_burn2: burn2, t_stage: burn2 ? drop : null },
+      stats: { ground_alt_m: 0, apogee_agl_m: col.alt[ia], t_apogee: tApo, max_axial_mps2: amax, max_mag_mps2: amax, max_vz_mps: vmax, max_spin_dps: smax, imu_hz: hz, baro_hz: hz, t_shock: open, t_ejection: null, t_main: main, t_landing: land, t_burns: burns, t_stage: drops[0] ?? null, t_stages: drops },
       validation: [], imu: { t, ax: z, ay: z, az: ax, mag, ...(has ? { q, tilt, spin, rate: f32((i) => Math.abs(spin[i])) } : {}) }, baro: { t, agl: f32((i) => col.alt[i]), vz: f32((i) => col.vz[i]) }, status: null,
       path: idx.x >= 0 && idx.y >= 0 ? { t, x: f32((i) => col.x[i]), y: f32((i) => col.y[i]) } : null,
-      events: [D("launch", 0), ...outs.slice(0, 1).map((x) => D("burnout", x)), ...(burn2 ? [D("staging", drop), D("ignition 2", burn2[0]), D("burnout 2", burn2[1])] : []), D("apogee", tApo), ...(open != null ? [D("shock", open)] : []), ...(main != null ? [D("main", main)] : []), ...(land != null ? [D("landing", land)] : [])],
+      events: [D("launch", 0), ...outs.slice(0, 1).map((x) => D("burnout", x)), ...drops.map((x, i) => D(i ? `staging ${i + 1}` : "staging", x)), ...burns.flatMap((x, i) => [D(`ignition ${i + 2}`, x[0]), D(`burnout ${i + 2}`, x[1])]), D("apogee", tApo), ...(open != null ? [D("shock", open)] : []), ...(main != null ? [D("main", main)] : []), ...(land != null ? [D("landing", land)] : [])],
     };
   }
   return { read, design, sims, flight };

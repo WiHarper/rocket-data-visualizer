@@ -27,7 +27,7 @@ It is one HTML page and plain JavaScript. There is no framework and no build ste
 | Turn and zoom the 3D view | Drag and scroll, in the Chase camera |
 | Read the charts | Hover over one to see every value at that moment, click to go there |
 | Get min, max and mean | Drag across a chart. Click anywhere else to close the box |
-| Show the whole flight again | Double-click a chart, or `W` |
+| Show the whole flight again | **Zoom out** above the charts, double-click a chart, or `W` |
 | Show, hide or reorder charts | **Charts** in the bar. Tick, then drag a row or use the arrows |
 | Correct an event's time | **Events** in the bar |
 | Mute, full screen, light or dark | `M`, `F`, `T` |
@@ -36,7 +36,7 @@ It is one HTML page and plain JavaScript. There is no framework and no build ste
 
 - **Highlights** (the default) cuts between the other three at the key moments, at normal speed.
 - **Chase** follows the rocket. Measured acceleration pushes it around in the frame.
-- **Tripod** films from 40 m away, like real launch footage.
+- **Tripod** films from 40 m away, like real launch footage, zoomed to fit the rocket on the pad.
 - **Onboard** looks down the body at the fins.
 
 On flights above 2.5 km, Highlights uses the tripod only for liftoff, because the rocket is soon too small to see.
@@ -66,7 +66,7 @@ Drop files anywhere on the page. You need a time column and an altitude or press
 
 **Two stages.** If the accelerometer shows a second burn on the way up, the flight gets the two-stage rocket. The booster drops when the log says so, in a `Staging` column or a flight state, or else 1.2 s before the second motor lights. You can correct the time under **Events**. After that the booster has no data, so its fall is made up.
 
-**OpenRocket files.** Opening an `.ork` file builds its rocket in 3D: nose shapes, transitions, trapezoidal, elliptical and freeform fins, and stages. You can fly one of its simulations, or put the rocket on the flight on screen. To see a real flight with your own rocket, drop the `.ork` and the log together. OpenRocket normally saves only summary figures, so run the simulation, choose **File > Save as**, and pick **All simulated data** under **Save options**. Files from OpenRocket 24.12 and 26.11 have been tried. Pods, side boosters and tube fins aren't drawn.
+**OpenRocket files.** Opening an `.ork` file builds its rocket in 3D: nose shapes, transitions, trapezoidal, elliptical and freeform fins, and any number of stages, each dropped when the simulation drops it. You can fly one of its simulations, or put the rocket on the flight on screen. To see a real flight with your own rocket, drop the `.ork` and the log together. OpenRocket normally saves only summary figures, so run the simulation, choose **File > Save as**, and pick **All simulated data** under **Save options**. Files from OpenRocket 24.12 and 26.11 have been tried. Pods, side boosters and tube fins aren't drawn. A simulation that lands more than 25 km away is drawn closer in, because the modelled ground ends there.
 
 **Files that aren't flights** are refused with the reason: pressure that isn't outside air, a climb or fall no rocket could make, or plain noise. Odd flights still load.
 
