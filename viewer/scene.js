@@ -6,9 +6,9 @@
 "use strict";
 
 // Cloud shadows (cinematic): materials with FV_CLOUDS defined dim the sun (directional light 0) by a
-// cloud layer 1.8 km up, projected along the sun and drifting with the wind. Patched into three's
+// clouds of clouds.js (the same field), projected along the sun and drifting with the wind. Patched into three's
 // shared shader chunks once; it only compiles in where the define is set (FV.Scene.setCinematicScene).
-FV.CLOUD_U = { fvCloudTex: { value: null }, fvCloud: { value: new THREE.Vector4(0, 0, 0.3, 0.72) }, fvSunDir: { value: new THREE.Vector3(0, 1, 0) } };
+FV.CLOUD_U = { fvCloudTex: { value: null }, fvCloud: { value: new THREE.Vector4(0, 0, 0, 0.72) }, fvSunDir: { value: new THREE.Vector3(0, 1, 0) } };
 (() => {
   const C = THREE.ShaderChunk, on = "#if defined( FV_CLOUDS ) && defined( USE_SHADOWMAP )";
   C.shadowmap_pars_vertex += `\n${on}\nvarying vec3 vFvCW;\n#endif\n`;
@@ -20,11 +20,10 @@ varying vec3 vFvCW; uniform vec4 fvCloud; uniform vec3 fvSunDir;
 uniform sampler2D fvCloudTex;
 #define FV_CLOUD_SAMPLER fvCloudTex
 #endif
+${FV.CLOUD_FIELD("FV_CLOUD_SAMPLER")}
 float fvCloudShade(vec3 w) {
-  vec2 q = w.xz + fvSunDir.xz / max(fvSunDir.y, 0.12) * (1800.0 - w.y) + fvCloud.xy;
-  float n = texture2D(FV_CLOUD_SAMPLER, q / 2600.0).r * 0.6 + texture2D(FV_CLOUD_SAMPLER, q / 900.0 + 0.31).r * 0.3 + texture2D(FV_CLOUD_SAMPLER, q / 260.0 + 0.67).r * 0.1;
-  // n has median ~0.48, 70th percentile 0.54, 90th 0.61: z = 0.3 gives roughly a quarter cover.
-  return 1.0 - fvCloud.w * smoothstep(0.575 - fvCloud.z * 0.12, 0.605 - fvCloud.z * 0.12, n);
+  vec2 q = w.xz + fvSunDir.xz / max(fvSunDir.y, 0.12) * (${(FV.CLOUD.base + 300).toFixed(1)} - w.y) + fvCloud.xy;
+  return 1.0 - fvCloud.w * smoothstep(${(FV.CLOUD.cover + 0.02).toFixed(3)}, ${(FV.CLOUD.cover + 0.09).toFixed(3)}, fvCloudField(q));
 }
 #endif\n`;
   const k = "getDirectionalLightInfo( directionalLight, directLight );";
@@ -222,6 +221,7 @@ FV.Scene = class {
     this.setQuality(4);
     this.applyPreset("golden");
     // The photos decode asynchronously: rebuild the lighting map once they are in.
+    this.env.onSky = () => { this.scene.environment = this.env.envMap; this.version++; };
     this.env.ready.then(() => this.applyPreset(this.preset));
   }
 
@@ -345,6 +345,7 @@ FV.Scene = class {
     this.scene.environment = this.env.envMap;
     this.sunSky = P.sunSky;
     if (this.smokeMat) this.smokeMat.uniforms.uSunCol.value.set(...P.sunSky);
+    this.env.lightClouds();
     this.version++;
   }
   // ------------------------------------------------------------ build per flight
@@ -1375,10 +1376,23 @@ FV.Scene = class {
     this.camera.updateMatrixWorld();
     this.updateShimmer(t, P, k, s);
     this.smokeMat.uniforms.uSunV.value.copy(this.env.sunDir).transformDirection(this.camera.matrixWorldInverse);
-    const cb = this.cloudBase || [0, 0];
-    FV.CLOUD_U.fvCloud.value.x = cb[0] + 21 * t; FV.CLOUD_U.fvCloud.value.y = cb[1] + 7.5 * t;
+    const co = this.env.clouds.offset;
+    FV.CLOUD_U.fvCloud.value.x = co.x - FV.CLOUD.wind[0] * t; FV.CLOUD_U.fvCloud.value.y = co.y - FV.CLOUD.wind[1] * t;
+    this.reach();
     this.env.update(this.camera, t);
     if (!noRender) this.render(false, t);
+  }
+
+  // High up, the view reaches the horizon hundreds of kilometres away, and the haze turns blue.
+  reach() {
+    const h = this.camera.position.y, far = h > 1000 ? 1.5e6 : this.cineOn ? 40000 : 30000;
+    if (this.camera.far !== far) {
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+      for (const m of [this.aoPass.gtaoMaterial, this.aoPass.pdMaterial]) m.uniforms.fvFar.value = far;
+    }
+    this.scene.fog.color.copy(this.env.hazeAt(h));
+    this.env.fogDensity = this.scene.fog.density;
   }
 
   updateShafts() {
@@ -1571,7 +1585,6 @@ FV.Scene = class {
     this.grade.uniforms.uSat.value = on ? 1.12 : 1.06;
     FV.CLOUD_U.fvCloudTex.value = E.noiseTex;
     FV.CLOUD_U.fvSunDir.value = E.sunDir;
-    if (on) this.cloudBase = this.clearSkyOverPad();
     this.scene.traverse((o) => {
       const ms = o.isMesh ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
       for (const m of ms) {
@@ -1613,33 +1626,12 @@ FV.Scene = class {
     this.version++;
   }
 
-  // Where to start the drifting cloud layer so no cloud shades the pad from launch to landing (the
-  // shadows still cross the rest of the desert): the shader's cloud function on the CPU, tried at
-  // offsets until one keeps the pad in sun.
-  clearSkyOverPad() {
-    const c = this.env.noiseTex.image, N = c.width, d = c.getContext("2d").getImageData(0, 0, N, N).data;
-    // (The texture is flipped: v = 0 is the bottom row of the canvas.)
-    const at = (u, v) => { u -= Math.floor(u); v -= Math.floor(v); return d[(Math.min(N - 1, Math.floor((1 - v) * N)) * N + Math.floor(u * N)) * 4] / 255; };
-    const sd = this.env.sunDir, k = 1800 / Math.max(sd.y, 0.12), F = this.F, land = F.ev.landing ?? F.tMax;
-    const th = 0.575 - FV.CLOUD_U.fvCloud.value.z * 0.12 - 0.02;
-    for (let i = 0; i < 400; i++) {
-      const ox = (i * 2389) % 26000, oz = (i * 6007) % 26000;
-      let ok = true;
-      for (let t = F.tMin; t <= land + 5 && ok; t += 2) {
-        const qx = sd.x * k + ox + 21 * t, qz = sd.z * k + oz + 7.5 * t;
-        const n = at(qx / 2600, qz / 2600) * 0.6 + at(qx / 900 + 0.31, qz / 900 + 0.31) * 0.3 + at(qx / 260 + 0.67, qz / 260 + 0.67) * 0.1;
-        ok = n < th;
-      }
-      if (ok) return [ox, oz];
-    }
-    return [0, 0];
-  }
-
   // Quality level (index into FV.QUALITY). Cheap to change: no scene rebuild.
   // Behind the loading screen: compile every material's shader and draw everything once, also what is
   // hidden or out of view now (smoke, chute, the far side of the site). Otherwise each one froze the
   // view for about 0.1 s the first time it appeared in flight.
   async warm() {
+    await this.env.lightClouds();
     const r = this.renderer, rt = this.composer.renderTarget1, old = r.getRenderTarget(), undo = [];
     r.setRenderTarget(rt); // the shaders differ between this target and the canvas
     const compiled = r.compileAsync(this.scene, this.camera);
