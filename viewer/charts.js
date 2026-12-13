@@ -146,7 +146,7 @@ FV.Charts = class {
 
   opts(sp, w, h, font, top) {
     const s = this.s, self = this, T = FV.T, pr = this.pr;
-    const axisBase = { stroke: T.axis, font, size: 44 * s, gap: 3 * s, ticks: { stroke: T.tick, width: 1, size: 4 * s }, grid: { stroke: T.grid, width: 1 } };
+    const axisBase = { stroke: T.axis, font, size: 44 * s, gap: 3 * s, space: 30 * s, ticks: { stroke: T.tick, width: 1, size: 4 * s }, grid: { stroke: T.grid, width: 1 } };
     const showPts = (u, si, i0, i1) => i0 == null || (i1 - i0) < u.bbox.width / (7 * pr);
     const series = [{}].concat(sp.series.map((d) => {
       const c = T.ser(d.stroke);
@@ -157,7 +157,7 @@ FV.Charts = class {
       };
     }));
     const axes = [
-      Object.assign({}, axisBase, { size: 22 * s, values: (u, v) => v.map((x) => (x === 0 ? "T0" : (x > 0 ? "+" : "") + +x.toFixed(3))) }),
+      Object.assign({}, axisBase, { size: 22 * s, space: 50 * s, values: (u, v) => v.map((x) => (x === 0 ? "T0" : (x > 0 ? "+" : "") + +x.toFixed(3))) }),
     ];
     const scales = { x: { time: false, auto: false } };
     if (sp.dual) {

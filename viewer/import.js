@@ -886,8 +886,25 @@ FV.Import = (() => {
       for (let i = 0; i < ti.length; i++) if (Math.abs(ti[i] - tMain) < (mainFrom === "log" ? 1.5 : 3)) { const m = Math.abs(magT[i] - G); if (m > best) { best = m; bi = i; } }
       if (bi >= 0) tMain = ti[bi];
     }
+    // A charge can fire after its parachute is already out: a backup altimeter's does. What the rocket did
+    // counts, so then the time is the jolt of the real opening.
+    let late = false;
+    if (!derivedAcc) {
+      const real = iej ?? ish, d = events.find((e) => /^drogue/i.test(e.event) && e.t > tLaunch);
+      if (d && real != null && az[ish] < -3 * G && d.t > ti[ish] + 0.5) { d.t = ti[real]; late = true; }
+      const slows = mainFrom === "log" ? findMain(tb, agl, tApo, tLand ?? tEnd) : null;
+      if (slows != null && slows < tMain - 1) {
+        let best = 4 * G, bi = -1;
+        for (let i = 0; i < ti.length; i++) if (Math.abs(ti[i] - slows) < 3 && ti[i] < tMain - 1) { const m = Math.abs(magT[i] - G); if (m > best) { best = m; bi = i; } }
+        if (bi >= 0) {
+          tMain = ti[bi]; late = true;
+          for (const e of events) if (/^main/i.test(e.event)) e.t = tMain;
+        }
+      }
+    }
     if (tMain != null && !(tMain > tApo + 1 && tMain < (tLand ?? tEnd))) tMain = mainFrom = null;
-    if (mainFrom) notes.push(mainFrom === "log" ? "Drogue and main parachutes, at the times in the log." : "The descent slows down partway, so it is shown with a drogue and a main parachute. The times can be changed under Events.");
+    if (late) notes.push("The log's charges fired after the parachutes were already out, as a backup altimeter's do. The parachutes are timed from the jolts of them opening.");
+    else if (mainFrom) notes.push(mainFrom === "log" ? "Drogue and main parachutes, at the times in the log." : "The descent slows down partway, so it is shown with a drogue and a main parachute. The times can be changed under Events.");
     // Without an accelerometer the first chute's time comes from the log, if it says.
     const tFirst = ish == null && saidDrogue != null ? saidDrogue : null;
     const derived = [{ t: tLaunch, event: "launch", source: "data" }];

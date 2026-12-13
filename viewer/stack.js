@@ -223,9 +223,12 @@ FV.Scene.prototype.planBoosters = function () {
   });
   this.boosters.forEach((b, j) => {
     if (b.drop == null) return;
-    const F = this.F, t0 = b.drop, next = this.boosters[j + 1]?.drop ?? Infinity, burn = this.burns.find((x) => x[0] >= t0 - 0.05), dt = 1 / 30, W = this.env.wind;
+    const F = this.F, t0 = b.drop, next = this.boosters[j + 1]?.drop ?? Infinity, burn = FV.nextBurn(this.burns, t0), dt = 1 / 30, W = this.env.wind;
     const lit = (b.lit = Math.min(next, Math.max(t0, burn ? burn[0] : t0 + 2)));
-    b.ease = Math.max(0.05, Math.min(0.9, next - lit - 0.1)); // the camera is done with it before the next one goes
+    // The camera frames both for a moment, then follows the upper stage, however long the coast to the next motor
+    // is. It is done with this booster before the next one goes.
+    b.look = Math.min(lit, t0 + 0.8);
+    b.ease = Math.max(0.05, Math.min(0.8, next - b.look - 0.1));
     // The middle of the booster while it slides back: where it would be still attached, less the gap.
     const near = (t) => { const P = this.pose(FV.sample(F, t)); return P.pos.addScaledVector(P.axis, -this.tailToCg - b.above - b.len / 2 - FV.boosterGap(t - t0)); };
     const pos = [], n0 = Math.ceil((lit - t0) / dt);
@@ -247,14 +250,14 @@ FV.Scene.prototype.planBoosters = function () {
   });
 };
 
-// While a booster is close, the chase camera frames both: how much (0 to 1), how far below the upper stage's
+// Just after a booster drops, the chase camera frames both: how much (0 to 1), how far below the upper stage's
 // middle to look, how far to step back, and the length in the picture.
 FV.Scene.prototype.stackView = function (t) {
   if (!this.BL) return { k: 0, down: 0, back: 0, len: this.L };
   const b = this.boosters.filter((x) => x.path && t > x.drop).pop();
   if (!b) return { k: 1, down: this.BL / 2, back: 0, len: this.Lall };
   const ease = (x) => { const u = Math.min(1, Math.max(0, x)); return u * u * (3 - 2 * u); };
-  const k = 1 - ease((t - b.lit - 0.1) / b.ease), behind = b.above + k * (b.len + FV.boosterGap(Math.min(t, b.lit) - b.drop));
+  const k = 1 - ease((t - b.look) / b.ease), behind = b.above + k * (b.len + FV.boosterGap(Math.min(t, b.lit) - b.drop));
   return { k, down: behind / 2, back: 0.45 * k * ease((t - b.drop) / 1.1), len: this.L + b.above + k * b.len };
 };
 

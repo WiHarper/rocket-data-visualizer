@@ -44,7 +44,7 @@ On flights above 2.5 km, Highlights uses the tripod only for liftoff, because th
 
 **Charts you can add.** Sideways acceleration and pitch and yaw rate are off at first. Commanded fin angle appears when the log has a column for it (see below).
 
-**Settings** has the rocket (one 2 ft, two 4 ft and a two-stage one, plus any you open from OpenRocket), time of day, theme, 3D quality and Auto slow-mo. Auto quality picks a level for your graphics card and lowers it if playback stutters.
+**Settings** has the rocket (one 2 ft, two 4 ft and a two-stage one, plus any you open from OpenRocket), time of day, theme, 3D quality and **Speed up quiet parts**, which plays the coast and descent faster. Auto quality picks a level for your graphics card and lowers it if playback stutters.
 
 **Links.** `?flight=high&t=110&cam=onboard` opens a flight at a moment. The options are:
 
@@ -63,7 +63,7 @@ Drop files anywhere on the page. You need a time column and an altitude or press
 
 **Barometer-only logs.** A barometer gives height and nothing else, so the 3D view adds a plausible path: a launch 1.5° off vertical, tipping over at apogee, then a slow drift under the parachute. It never shows in the charts or readouts. Acceleration is worked out from the altitude and is rough.
 
-**Drogue and main.** If the log marks them, with `Drogue` and `Main` columns, an events file or a flight state written in words, those times are used. Otherwise Burnout looks for a descent that slows by at least 1.7 times and stays slower. If it finds neither, it shows one parachute.
+**Drogue and main.** If the log marks them, with `Drogue` and `Main` columns, an events file or a flight state written in words, those times are used, unless the accelerometer shows the parachute was already out (a backup altimeter's charge fires late). Otherwise Burnout looks for a descent that slows by at least 1.7 times and stays slower. If it finds neither, it shows one parachute.
 
 **Fin angle.** A column named like `tab`, `servo`, `canard` or `deflection` becomes the Commanded fin angle chart, and moves the tabs on the **Fins with roll tabs** rocket.
 
@@ -81,7 +81,7 @@ The format for a custom logger is in [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md).
 
 - **Show** is either the **Dashboard** (the whole screen, with charts and readouts) or the **3D view only**.
 - **Camera** is the camera that films the 3D part in both cases. It starts on the one you are using.
-- **Speed through the quiet parts, slow the key moments** appears with the Highlights camera. A long flight comes out shorter than real time, a short one longer. With it off, the video runs at the speed set in the bar.
+- **Speed through the quiet parts** appears with the Highlights camera. It plays the coast and descent faster and the key moments at normal speed. With it off, the video runs at the speed set in the bar.
 - **Resolution** is 1080p or 4K. Each frame is four renders averaged together, with 3D ground, more plants and finer shadows. On an RTX 5070 laptop a 4K frame of the 3D view takes about 0.4 s, and 1080p about 0.1 s. The first export downloads about 65 MB of extra scenery.
 - **Faster export** uses the scenery already on screen and renders each frame once. It skips the download.
 - **Save picture** averages 64 renders, unless Faster export is on.

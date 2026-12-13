@@ -39,7 +39,7 @@ class App {
       stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), theme: $("theme"), hbar: $("hbar"), bsound: $("bsound"),
       flight: $("flight"), speed: $("speed"), auto: $("auto"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
-      xview: $("xview"), xcam: $("xcam"), xslow: $("xslow"), xslowrow: $("xslowrow"), xviewhint: $("xviewhint"), xcamhint: $("xcamhint"), xtext: $("xtext"), xfast: $("xfast"), xres: $("xres"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
+      xview: $("xview"), xcam: $("xcam"), xquick: $("xquick"), xquickrow: $("xquickrow"), xviewhint: $("xviewhint"), xcamhint: $("xcamhint"), xtext: $("xtext"), xfast: $("xfast"), xres: $("xres"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
       modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mstep: $("mstep"), mleft: $("mleft"), chartlist: $("chartlist"), mcancel: $("mcancel"),
       quality: $("quality"), qinfo: $("qinfo"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
       xmp4: $("xmp4"), rocket: $("rocket"), evtab: $("evtab"),
@@ -378,10 +378,10 @@ class App {
 
   // Size the stage. layout(): fill the window above the controls (responsive design size).
   // layout(cssW): the fixed 1280 x 720 export layout at cssW CSS px wide.
-  // ?flight=high&t=1.2&win=boost|full|20|4|1|a,b&cam=chase|ground&chase=1&light=midday|golden&speed=0.1&auto=1
+  // ?flight=high&t=1.2&win=boost|full|20|4|1|a,b&cam=chase|ground&chase=1&light=midday|golden&speed=2&auto=1
   applyUrl() {
     const p = new URLSearchParams(location.search), el = this.el;
-    if (p.has("speed")) { el.speed.value = p.get("speed"); this.tl.speed = +p.get("speed"); }
+    if (p.has("speed")) { this.tl.speed = Math.max(1, +p.get("speed") || 1); el.speed.value = String(this.tl.speed); }
     if (p.has("auto")) { el.auto.checked = p.get("auto") !== "0"; this.tl.auto = el.auto.checked; }
     if (p.has("chase")) el.chase.value = p.get("chase");
     if (p.has("light")) { el.light.value = p.get("light"); el.light.onchange(); }
@@ -514,15 +514,15 @@ class App {
   // The Export panel's notes: what each choice means, and how long the video will be.
   updateExportInfo() {
     if (!this.F) return;
-    const el = this.el, dash = el.xview.value === "dash", reel = el.xcam.value === "highlights", slow = reel && el.xslow.checked;
-    el.xviewhint.textContent = dash ? "The whole screen: charts, readouts and the 3D view, filmed with the camera below." : "Only the 3D view, filling the frame.";
+    const el = this.el, dash = el.xview.value === "dash", reel = el.xcam.value === "highlights", quick = reel && el.xquick.checked;
+    el.xviewhint.textContent = dash ? "Charts, readouts and the 3D view." : "Only the 3D view, filling the frame.";
     el.xcamhint.textContent = { highlights: "Cuts between the other three at the key moments.", chase: "Follows beside the rocket, from the angle you have set.", ground: "From a tripod near the pad, like real launch footage.", onboard: "From the rocket, looking down at the fins." }[el.xcam.value];
-    el.xslowrow.hidden = !reel;
+    el.xquickrow.hidden = !reel;
     el.xreadrow.hidden = dash;
-    const fps = +el.xfps.value, n = this.exporter.plan(el.xrange.value, fps, this.exportView(), slow).times.length, sec = n / fps;
-    const [a, b] = this.exporter.range(el.xrange.value), auto = this.tl.auto ? " with Auto slow-mo" : "";
+    const fps = +el.xfps.value, n = this.exporter.plan(el.xrange.value, fps, this.exportView(), quick).times.length, sec = n / fps;
+    const [a, b] = this.exporter.range(el.xrange.value), auto = this.tl.auto ? ", with the quiet parts sped up" : "";
     const len = (x) => (x < 99.95 ? x.toFixed(1) + " s" : Math.floor(Math.round(x) / 60) + " min " + (Math.round(x) % 60) + " s");
-    el.xinfo.textContent = `${FV.fmtT(a)} to ${FV.fmtT(b)}, ${len(b - a)} of flight. The video will be ${len(sec)} long${slow ? ", with the quiet parts sped up and the key moments slowed down" : `, at ${this.tl.speed}x${auto}`}.`;
+    el.xinfo.textContent = `${FV.fmtT(a)} to ${FV.fmtT(b)}, ${len(b - a)} of flight. The video will be ${len(sec)} long${quick ? ", with the quiet parts sped up" : `, at ${this.tl.speed}x${auto}`}.`;
   }
   exportView() { return FV.exportView(this.el.xview.value, this.el.xcam.value); }
 
@@ -561,7 +561,7 @@ class App {
     try {
       const o = this.exportOpts(kind), v = this.exportView();
       if (kind === "png") await ex.png(o, progress, v);
-      else await ex.mp4(el.xrange.value, +el.xfps.value, progress, o, v, v.reel && el.xslow.checked);
+      else await ex.mp4(el.xrange.value, +el.xfps.value, progress, o, v, v.reel && el.xquick.checked);
     } catch (e) {
       alert("Export failed: " + e.message);
       console.error(e);
@@ -684,7 +684,7 @@ class App {
     el.xfast.onchange = xq;
     xq();
     document.getElementById("xff").hidden = !/firefox/i.test(navigator.userAgent);
-    el.xview.onchange = el.xcam.onchange = el.xslow.onchange = () => this.updateExportInfo();
+    el.xview.onchange = el.xcam.onchange = el.xquick.onchange = () => this.updateExportInfo();
     document.getElementById("chartreset").onclick = () => { this.charts.resetPrefs(); this.buildChartList(); this.layout(); };
     // Panels are manual popovers (Firefox closes automatic ones when a dropdown opens): close them on
     // a click outside the panel and its button, and on Esc.

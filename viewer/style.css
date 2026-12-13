@@ -251,3 +251,6 @@ p.under { margin: -6px 0 10px 88px; }
   #controls .tools .key { width: 22px; }
   #scrubwrap { min-width: 110px; }
 }
+
+/* Room for two lines, so the panel does not jump as the text gets longer or shorter. */
+#xinfo.two { min-height: 2lh; }
