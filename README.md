@@ -6,7 +6,7 @@ This repo is vibe-coded -- partially because I thought the final result would be
 
 ## What it does
 
-Burnout replays a rocket flight in 3D from its sensor log, next to charts of altitude, speed, acceleration, tilt and roll. It opens on a simulated flight. **Load data** opens your own CSV log or OpenRocket file, which is read in the browser and never uploaded.
+Burnout replays a rocket flight in 3D from its sensor log, next to charts of altitude, speed, acceleration, tilt and roll. It opens on a simulated flight of a small H-motor rocket. **Load data** opens your own CSV log or OpenRocket file, which is read in the browser and never uploaded.
 
 It is one HTML page and plain JavaScript. There is no framework and no build step. You can double-click `index.html`, or use the website at <https://burnout.wilsonharper.net/>.
 
@@ -23,6 +23,7 @@ It is one HTML page and plain JavaScript. There is no framework and no build ste
 | Play or pause | Space |
 | Jump to an event | Click its mark above the timeline |
 | Step | ← and →, with Shift for a second at a time |
+| Go to launch | Home |
 | Change camera | `C`, or the buttons in the bar |
 | Turn and zoom the 3D view | Drag and scroll, in the Chase camera |
 | Read the charts | Hover over one to see every value at that moment, click to go there |
@@ -47,7 +48,7 @@ On flights above 2.5 km, Highlights uses the tripod only for liftoff, because th
 
 **Links.** `?flight=high&t=110&cam=onboard` opens a flight at a moment. The options are:
 
-- `flight`: `synthetic`, `stabilized` or `high`
+- `flight`: `demo`, `stabilized` or `high`
 - `cam`: `highlights`, `chase`, `ground` or `onboard`
 - `t` (seconds), `speed`, `auto=1`, `chase` (strength), `light=midday`, `rocket=classic|delta|tabs|twostage`
 - `win`: the charts' range, as `full`, `boost`, a number of seconds, or `a,b`
@@ -68,7 +69,7 @@ Drop files anywhere on the page. You need a time column and an altitude or press
 
 **OpenRocket files.** Opening an `.ork` file builds its rocket in 3D: nose shapes, transitions, trapezoidal, elliptical and freeform fins, and any number of stages, each dropped when the simulation drops it. You can fly one of its simulations, or put the rocket on the flight on screen. To see a real flight with your own rocket, drop the `.ork` and the log together. OpenRocket normally saves only summary figures, so run the simulation, choose **File > Save as**, and pick **All simulated data** under **Save options**. Files from OpenRocket 24.12 and 26.11 have been tried. Pods, side boosters and tube fins aren't drawn. A simulation that lands more than 25 km away is drawn closer in, because the modelled ground ends there.
 
-**Files that aren't flights** are refused with the reason: pressure that isn't outside air, a climb or fall no rocket could make, or plain noise. Odd flights still load.
+**Files that aren't flights** are refused with the reason: pressure that isn't outside air, a climb or fall no rocket could make, a peak above 1,000 km, or plain noise. Odd flights still load.
 
 The format for a custom logger is in [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md).
 
@@ -79,9 +80,13 @@ The format for a custom logger is in [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md).
 - **Show** is either the **Dashboard** (the whole screen, with charts and readouts) or the **3D view only**.
 - **Camera** is the camera that films the 3D part in both cases. It starts on the one you are using.
 - **Speed through the quiet parts, slow the key moments** appears with the Highlights camera. A long flight comes out shorter than real time, a short one longer. With it off, the video runs at the speed set in the bar.
-- **Cinematic** renders 16 or 64 passes per frame with 3D ground, more plants and soft shadows, at 1080p or 4K. Expect minutes for a few seconds of video. The first one downloads about 65 MB of extra scenery.
+- **Resolution** is 1080p or 4K. Each frame is four renders averaged together, with 3D ground, more plants and finer shadows. On an RTX 5070 laptop a 4K frame of the 3D view takes about 0.4 s, and 1080p about 0.1 s. The first export downloads about 65 MB of extra scenery.
+- **Faster export** uses the scenery already on screen and renders each frame once. It skips the download.
+- **Save picture** averages 64 renders, unless Faster export is on.
 
-Every frame is rendered on its own, so a slow computer gives the same video as a fast one. It works in Chrome, Edge, Brave and Firefox.
+File names end with the name of the log or `.ork` file you loaded.
+
+Every frame is rendered on its own, so a slow computer gives the same video as a fast one. It works in Chrome, Edge, Brave and Firefox, and is faster in the first three.
 
 **Colour.** The same file can look more saturated on some screens. Wide-gamut screens stretch ordinary colours unless the app corrects for it. Browsers usually do, and some video players don't.
 
@@ -93,7 +98,7 @@ Every frame is rendered on its own, so a slow computer gives the same video as a
 | Vertical speed | Slope of the altitude over ±0.25 s, or ±0.5 s and wider for slow logs |
 | Acceleration | Accelerometer. Without one, from the altitude |
 | Tilt and roll | Gyro, added up from the pad. It drifts, and the compass direction is unknown |
-| Sideways position | An estimate. With a gyro it is dead reckoning up to ejection, then held. On the simulated flight it gave 67.0 m against a true 70.6 m. Without a gyro it is made up |
+| Sideways position | An estimate. With a gyro it is dead reckoning up to ejection, then held. On the simulated flight it gave 56.2 m against a true 63.2 m. Without a gyro it is made up |
 | Events | Solid lines are what the flight computer logged. Dashed lines are found in the data |
 | Site, weather, smoke, parachutes, sound | Made up, timed from the events |
 
@@ -103,7 +108,7 @@ The launch site is loosely based on FAR in the Mojave. It isn't a map of it.
 
 | Link | Flight |
 |---|---|
-| <https://burnout.wilsonharper.net/> | Simulated model rocket, with a 960 Hz IMU and a 100 Hz barometer (`prep/make_synthetic.py`) |
+| <https://burnout.wilsonharper.net/> | Simulated H-motor rocket, 66 mm across and 1.2 m long, flying to 473 m. The IMU logs at 200 Hz, then 50 Hz under the parachute, and the barometer at 50 Hz (`prep/make_synthetic.py`) |
 | <https://burnout.wilsonharper.net/?flight=stabilized> | Real roll control test from December 5 |
 | <https://burnout.wilsonharper.net/?flight=high> | Simulated two-stage flight to 200,000 ft, peaking at 566 m/s² and Mach 4 (`prep/make_high.py`) |
 

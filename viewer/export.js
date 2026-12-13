@@ -60,19 +60,20 @@ FV.Exporter = class {
     return ts;
   }
 
-  // Lay out for a W x H device-px output, run fn, restore. cine: render the 3D view at output
-  // resolution. A full-frame view sizes the 3D canvas to the whole output and switches its camera.
-  async atSize(W, H, fn, cine, view = FV.DASH) {
+  // Lay out for a W x H device-px output, run fn, restore. o: see app.exportOpts. A full-frame view sizes the 3D canvas to the whole output and switches its camera.
+  async atSize(W, H, fn, o, view = FV.DASH) {
+    const cine = !o.fast;
     const app = this.app, sc = app.scene, dpr = devicePixelRatio;
     const oldMode = sc.mode, oldRest = sc.REST, oldQ = sc.qi;
     await sc.env.ready; // photo textures decoded
     await sc.env.lightClouds();
-    // Cinematic: the 4K photos and wider scenery, loaded and built on the first cinematic export.
+    // The 4K photos and wider scenery, loaded and built on the first export that uses them.
     if (cine) await sc.env.loadCinematic((s) => this.progress?.(0, s));
     app.exporting = true;
     sc.setQuality(FV.QUALITY.length - 1); // exports always at the top quality, whatever the live level
-    sc.cinematic = !!cine;
-    if (cine) sc.setCinematicScene(true);
+    sc.cinematic = cine;
+    sc.oneToOne = o.fast && W > 1920; // 4K: the live view's supersampling would draw it at 8K
+    if (cine) sc.setCinematicScene(true, o.steady);
     if (view.cam && view.cam !== oldMode) sc.setMode(view.cam, true);
     app.layout(W / dpr);
     if (view.full) {
@@ -81,7 +82,7 @@ FV.Exporter = class {
     }
     try { return await fn(); }
     finally {
-      app.exporting = false; sc.cinematic = false; sc.REST = oldRest;
+      app.exporting = false; sc.cinematic = sc.oneToOne = false; sc.REST = oldRest;
       sc.setCinematicScene(false);
       sc.setQuality(oldQ);
       if (sc.mode !== oldMode) sc.setMode(oldMode, true);
@@ -89,19 +90,19 @@ FV.Exporter = class {
     }
   }
 
-  // Render one frame at flight time t (dt = flight time to the next frame), cinematic if o is set.
+  // Render one frame at flight time t (dt = flight time to the next frame): o.spp passes averaged, or one
+  // pass as on screen (o.fast).
   async frame(t, dt, o, onSub) {
     const app = this.app;
     app.tl.t = t;
-    app.render();
-    if (o) {
+    app.render(!o.fast);
+    if (!o.fast) {
       this.cine = this.cine || new FV.Cinematic(app.scene);
       await this.cine.render(app, t, dt, o, onSub);
     }
   }
 
-  // Output size: 1920x1080, or 3840x2160 for a cinematic 4K export.
-  size(o) { return o && o.res === "4k" ? [3840, 2160] : [1920, 1080]; }
+  size(o) { return o.res === "4k" ? [3840, 2160] : [1920, 1080]; }
 
   composite(out, view = FV.DASH) {
     const app = this.app, c = out.getContext("2d");
@@ -147,7 +148,7 @@ FV.Exporter = class {
       await this.frame(t, dt, o, async (k, n) => { progress(k / n, `Sample ${k} of ${n}`); await yieldUI(); return this.cancel; });
       const out = canvas(W, H);
       this.composite(out, view);
-      if (!this.cancel) download(await new Promise((r) => out.toBlob(r, "image/png")), this.name("frame_" + tag(t) + view.tag + (o ? "_cinematic" : ""), "png"));
+      if (!this.cancel) download(await new Promise((r) => out.toBlob(r, "image/png")), this.name("frame_" + tag(t) + view.tag + "_" + (W > 1920 ? "4k" : "1080p"), "png"));
     }, o, view);
     this.app.seek(t);
   }
@@ -161,7 +162,7 @@ FV.Exporter = class {
     // ceiling to some hardware encoders: an RTX 5070 asked for 16 Mbit/s in "variable" mode delivered
     // 3.3 Mbit/s, which looked like a badly compressed web video. Then constant bitrate, then variable.
     let cfg = null;
-    const rate = k4 ? 60e6 : o ? 24e6 : 16e6, QP = k4 ? 20 : 18;
+    const rate = k4 ? 60e6 : 24e6, QP = k4 ? 20 : 18;
     const codecs = k4 ? [fps > 30 ? "avc1.640034" : "avc1.640033", "avc1.640034"] : [fps > 30 ? "avc1.64002A" : "avc1.640028", "avc1.42E02A"];
     for (const codec of codecs) {
       for (const hw of ["prefer-hardware", "no-preference"]) {
@@ -244,7 +245,7 @@ FV.Exporter = class {
         enc.encode(vf, { keyFrame: i % (fps * 2) === 0, ...qOpt });
         vf.close();
         while (enc.encodeQueueSize > 4) await new Promise((r) => enc.addEventListener("dequeue", r, { once: true }));
-        if (o || i % 3 === 0) { progress((i + 1) / times.length, `Frame ${i + 1} of ${times.length}`); await yieldUI(); }
+        if (!o.fast || i % 3 === 0) { progress((i + 1) / times.length, `Frame ${i + 1} of ${times.length}`); await yieldUI(); }
       }
       await enc.flush();
     }, o, view);
@@ -254,7 +255,7 @@ FV.Exporter = class {
     if (!haveConfig) throw new Error("The video encoder produced no usable frames.");
     if (audio) for (const a of audio) muxer.addAudioChunkRaw(a.data, a.type, a.ts, a.dur, a.meta);
     muxer.finalize();
-    download(new Blob([muxer.target.buffer], { type: "video/mp4" }), this.name(kind + "_" + fps + "fps" + view.tag + (o ? "_cinematic_" + (k4 ? "4k" : "1080p") : ""), "mp4"));
+    download(new Blob([muxer.target.buffer], { type: "video/mp4" }), this.name(kind + "_" + fps + "fps" + view.tag + "_" + (k4 ? "4k" : "1080p"), "mp4"));
   }
 
   // The video's sound (FV.Sound.render) encoded as Opus, 48 kHz stereo: [{ data, type, ts, dur, meta }],
@@ -303,10 +304,11 @@ FV.Exporter = class {
     return out;
   }
 
-  // burnout_<what>.ext for the built-in flight, burnout_<log name>_<what>.ext for a loaded log.
+  // burnout_<what>_<log name>.ext, with an OpenRocket rocket's name if the flight has none (the demo).
   name(what, ext) {
-    const F = this.app.F, slug = F.id === "upload" ? F.title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) : "";
-    return `burnout_${slug ? slug + "_" : ""}${what}.${ext}`;
+    const F = this.app.F, from = F.file || F.title || (this.app.scene.model === "ork" && (FV.orkSpec.file || FV.orkSpec.name)) || "";
+    const slug = from.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "").slice(0, 40).replace(/_$/, "");
+    return `burnout_${what}${slug ? "_" + slug : ""}.${ext}`;
   }
 };
 

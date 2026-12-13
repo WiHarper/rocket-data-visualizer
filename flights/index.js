@@ -1,1 +1,1 @@
-window.FLIGHT_LIST = ["synthetic","stabilized","high"];
+window.FLIGHT_LIST = ["demo", "high", "stabilized"];

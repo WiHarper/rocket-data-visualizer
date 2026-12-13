@@ -150,6 +150,21 @@ summary { cursor: pointer; color: var(--text); }
 
 /* Loading screen and phone notice */
 #loading, #gate { position: fixed; inset: 0; z-index: 20; background: var(--page); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 24px; }
+#loading { justify-content: safe center; overflow: auto; }
+#loading #about { display: none; }
+#loading.first #about { display: block; max-width: 720px; text-align: left; font-size: 16px; line-height: 1.5; padding: 2px 28px; margin: 6px 0;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
+#loading > * { flex: none; }
+#lstart { font-size: 16px; padding: 8px 34px; }
+.lbar[hidden], #ltext[hidden] { display: none; }
+#about p { margin: 12px 0; }
+#about a { white-space: nowrap; }
+#about ul { margin: -6px 0 12px; padding-left: 22px; }
+#about .fine { font-size: 0.85em; color: var(--muted); }
+.wordmark { display: inline-flex; align-items: center; gap: 10px; color: #4cb6d6; font: 700 18px "Geist Mono", ui-monospace, monospace; letter-spacing: 0.16em; text-transform: uppercase; }
+.wordmark img { width: 26px; height: 26px; border-radius: 4px; }
+#loading .wordmark { font-size: 30px; gap: 14px; }
+#loading .wordmark img { width: 44px; height: 44px; border-radius: 7px; }
 #loading.done { opacity: 0; pointer-events: none; transition: opacity 0.4s; }
 #ltext { font: 500 15px Roboto, "Segoe UI", system-ui, sans-serif; color: var(--soft); }
 .lbar { width: 220px; height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
@@ -172,6 +187,8 @@ p.under { margin: -6px 0 10px 88px; }
   padding-right: calc(10px * var(--s)); border-right: 1px solid rgba(255, 255, 255, 0.28); }
 #brand img { width: calc(18px * var(--s)); height: calc(18px * var(--s)); border-radius: calc(3px * var(--s)); }
 
+#brand:has(+ #flight:empty) { padding-right: 0; border: 0; }
+
 /* Mute button: the speaker with sound waves, or struck through */
 #bsound .off, #bsound.muted .on { display: none; }
 #bsound.muted .off { display: inline; }
@@ -185,6 +202,7 @@ p.under { margin: -6px 0 10px 88px; }
 .evtab input { width: 78px; background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; font: 12px "Geist Mono", ui-monospace, monospace; }
 .evtab input.set { border-color: var(--accent); }
 .evtab .auto { color: var(--muted); font: 11px "Geist Mono", ui-monospace, monospace; }
+.evtab .head { color: var(--muted); }
 .evtab button { padding: 1px 7px; }
 
 /* Values under the mouse, on every chart (charts.js hover) */

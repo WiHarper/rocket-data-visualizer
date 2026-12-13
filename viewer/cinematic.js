@@ -57,7 +57,7 @@ FV.Cinematic = class {
     // Soft shadows (cinematic scenery): every 4th sample, move the sun to another point on a disc
     // 0.6 deg across (a little wider than the real sun's 0.53) and redraw its shadow map. The average
     // over the frame then has penumbras that widen with distance from the caster, as real ones do.
-    if (sc.cineOn) {
+    if (sc.cineOn && !sc.steady) {
       const d = sc.env.sunDir, [du, dv] = disc(halton(k, 5), halton(k, 7)), a = 0.0052;
       const u = new THREE.Vector3(0, 1, 0).cross(d).normalize(), v = d.clone().cross(u);
       sc.sun.position.copy(d).addScaledVector(u, du * a).addScaledVector(v, dv * a).normalize().multiplyScalar(260);

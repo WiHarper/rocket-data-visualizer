@@ -22,13 +22,36 @@
 <link rel="stylesheet" href="viewer/style.css">
 </head>
 <body>
-<div id="loading"><div id="ltext">Loading</div><div class="lbar"><div id="lprog"></div></div></div>
+<div id="loading">
+  <div class="wordmark"><img src="favicon.ico" alt="">Burnout</div>
+  <article id="about">
+    <p>Burnout is a tool to replay rocket flights and view OpenRocket simulations in 3D. By <a href="https://wilsonharper.net" target="_blank" rel="noopener">Wilson Harper</a>.</p>
+    <p>Burnout supports:</p>
+    <ul>
+      <li>Importing .CSV data from a variety of flight computers</li>
+      <li>Importing OpenRocket .ork files that contain OpenRocket simulations and rocket dimensions</li>
+      <li>Dual-deployment rockets</li>
+      <li>Multi-stage rockets</li>
+      <li>Displaying fin movement on actively-controlled rockets</li>
+      <li>Showing multiple camera angles and exporting in high quality</li>
+      <li>Running flights up to at least 500,000 meters</li>
+    </ul>
+    <p>The representation of flight data is as real as possible. Altitude is always taken from logs. Velocity is derived from altitude data. Attitude and horizontal position are derived from the IMU and can drift. Flight states are estimated from the logs and can be manually adjusted. Sound is based on flight data.</p>
+    <p>Burnout runs best on dedicated graphics cards and in Chromium-based browsers, but Firefox does work.</p>
+    <p>The environment is loosely based on the Friends of Amateur Rocketry site in Mojave, California.</p>
+    <p class="fine">Burnout is for viewing and entertainment only. Don't rely on it for safety, flight or recovery decisions. It comes with no warranty, and the author isn't responsible for any injury, damage or loss.</p>
+    <p>Learn more at <a href="https://wlsn.ee/burnout" target="_blank" rel="noopener">wlsn.ee/burnout</a>.</p>
+  </article>
+  <div id="ltext">Loading</div>
+  <div class="lbar"><div id="lprog"></div></div>
+  <button id="lstart" class="primary" hidden>Start</button>
+</div>
 <script src="viewer/loading.js"></script>
 
 <div id="gate" hidden>
   <h1>Burnout</h1>
-  <p>Burnout needs a computer with a decent graphics card and a bigger screen than this one.</p>
-  <p><button id="gatego">Try anyway</button></p>
+  <p>Burnout is not optimized for small devices. Consider trying on a laptop or desktop.</p>
+  <p><button id="gatego">Continue anyway</button></p>
 </div>
 <script src="viewer/gate.js"></script>
 
@@ -55,7 +78,7 @@
     <button data-v="0.25">0.25x</button><button data-v="0.5">0.5x</button><button data-v="1" class="on">1x</button><button data-v="2">2x</button><button data-v="5">5x</button><button data-v="20" id="fast" hidden>20x</button>
   </div>
   <div class="seg" id="cam" title="Camera (C)">
-    <button data-v="highlights" class="on" title="Cuts between the cameras at the key moments">Highlights</button><button data-v="chase">Chase</button><button data-v="ground">Tripod</button><button data-v="onboard">Onboard</button>
+    <button data-v="highlights" class="on">Highlights</button><button data-v="chase">Chase</button><button data-v="ground">Tripod</button><button data-v="onboard">Onboard</button>
   </div>
   <div class="tools">
     <button id="bsound" class="quiet ico" title="Mute (M)" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
@@ -64,25 +87,25 @@
     <button class="quiet" popovertarget="pexp">Export</button>
     <button class="quiet" popovertarget="pset">Settings</button>
     <button class="quiet" popovertarget="pabout">About</button>
-    <button class="quiet key" popovertarget="phelp" title="Keys and mouse">?</button>
+    <button class="quiet key" popovertarget="phelp" title="Shortcuts">?</button>
     <button id="bfull" class="quiet ico" title="Fullscreen (F)" aria-label="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
   </div>
 </div>
 </div>
 
 <div id="phelp" class="panel" popover="manual">
-  <h2>Keys and mouse</h2>
+  <h2>Shortcuts</h2>
   <table class="keys">
     <tr><td><kbd>Space</kbd></td><td>Play or pause</td></tr>
     <tr><td><kbd>&larr;</kbd> <kbd>&rarr;</kbd></td><td>Step one sample (<kbd>Shift</kbd>: 1 s)</td></tr>
-    <tr><td><kbd>Home</kbd></td><td>Back to the start</td></tr>
+    <tr><td><kbd>Home</kbd></td><td>Jump to 0 s</td></tr>
     <tr><td><kbd>C</kbd></td><td>Next camera (Highlights, Chase, Tripod, Onboard)</td></tr>
     <tr><td><kbd>W</kbd></td><td>Charts: whole flight</td></tr>
-    <tr><td><kbd>T</kbd></td><td>Switch light and dark</td></tr>
-    <tr><td><kbd>M</kbd></td><td>Mute or unmute</td></tr>
+    <tr><td><kbd>T</kbd></td><td>Toggle themes</td></tr>
+    <tr><td><kbd>M</kbd></td><td>Toggle mute</td></tr>
     <tr><td><kbd>F</kbd></td><td>Fullscreen</td></tr>
   </table>
-  <p class="hint">Click a mark above the timeline to jump to that event. Hover over a chart to read all of them at that moment, or click to jump there. Drag across a chart to get the min, max and mean. To see the whole flight again, press <b>Zoom out</b> above the charts, double-click a chart, or press W. Drag the 3D view to turn it and scroll to zoom.</p>
+  <p class="hint">Click on timeline events or charts to jump to them. Drag across a chart to get statistics and zoom in on events. The 3D view can be rotated and zoomed.</p>
 </div>
 
 <div id="pset" class="panel" popover="manual">
@@ -93,8 +116,8 @@
   </label>
   <label>Rocket <select id="rocket"><option value="classic">Trapezoid fins</option><option value="delta">Clipped delta fins</option><option value="tabs">Fins with roll tabs</option><option value="twostage">Two stage</option><option value="ork" hidden>From your .ork file</option></select></label>
   <label>Time of day <select id="light"><option value="golden" selected>Golden hour</option><option value="midday">Midday</option></select></label>
-  <label title="T switches">Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-  <label title="Exports always render at High">3D quality
+  <label>Theme <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  <label>3D quality
     <select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
   </label>
   <p id="qinfo" class="hint"></p>
@@ -102,13 +125,14 @@
 
 <div id="pcharts" class="panel" popover="manual">
   <h2>Charts</h2>
+  <p class="hint">Drag to reorder</p>
   <ul id="chartlist"></ul>
-  <p class="prow"><button id="chartreset">Reset</button><span class="hint">Drag to reorder.</span></p>
+  <p class="prow"><button id="chartreset">Reset</button></p>
 </div>
 
 <div id="pev" class="panel" popover="manual">
   <h2>Event times</h2>
-  <p class="hint">These times come from the data. To correct one, type the seconds after launch. The marks, sounds and animation follow. Your times are saved on this computer.</p>
+  <p class="hint">These event times are estimated based on flight data. Enter the seconds after launch to edit.</p>
   <table class="evtab" id="evtab"></table>
   <p class="prow"><button id="evreset">Reset all</button></p>
 </div>
@@ -127,20 +151,21 @@
   </select></div>
   <div class="frow"><span>Frame rate</span><div class="seg" id="xfps"><button data-v="30" class="on">30 fps</button><button data-v="60">60 fps</button></div></div>
   <div class="frow"><span>Sound</span><label><input type="checkbox" id="xsound" checked> Include sound in the MP4</label></div>
-  <div class="frow"><span>Quality</span><div class="seg" id="xq"><button data-v="std" class="on">Standard</button><button data-v="cine">Cinematic</button></div>
-    <div class="seg" id="xres"><button data-v="1080p" class="on">1080p</button><button data-v="4k">4K</button></div></div>
-  <div class="frow" id="xspprow" hidden><span>Samples</span><div class="seg" id="xspp"><button data-v="16" class="on">16</button><button data-v="64">64</button></div></div>
-  <p class="hint" id="xqhint">Standard looks like the live view, in 1080p.</p>
+  <div class="frow"><span>Resolution</span><div class="seg" id="xres"><button data-v="1080p" class="on">1080p</button><button data-v="4k">4K</button></div></div>
+  <div class="frow"><span></span><label><input type="checkbox" id="xfast"> Faster export</label></div>
+  <p class="hint under" id="xqhint"></p>
+  <p class="hint" id="xff" hidden>Exports are faster in a Chromium browser like Chrome or Edge.</p>
   <div class="prow"><button id="xmp4" class="primary">Save video (MP4)</button><button id="xpng" title="The moment on screen now">Save picture (PNG)</button></div>
   <p id="xinfo" class="hint"></p>
 </div>
 
 <div id="pabout" class="panel wide" popover="manual">
-  <h2>Burnout</h2>
-  <p>Burnout replays rocket flights in 3D from their sensor logs. By <a href="https://wilsonharper.net" target="_blank" rel="noopener">Wilson Harper</a>.</p>
-  <p>The launch site, clouds, smoke and parachutes are made up. Height and speed come from the log.</p>
-  <h3>This flight</h3>
-  <ul id="fnotes"></ul>
+  <div class="wordmark"><img src="favicon.ico" alt="">Burnout</div>
+  <div id="aboutbody"></div>
+  <div id="thisflight" hidden>
+    <h3>This flight</h3>
+    <ul id="fnotes"></ul>
+  </div>
   <h3>Credits</h3>
   <p class="hint">three.js, uPlot, mp4-muxer (MIT). Poly Haven photos (CC0). Geist Mono, Roboto (OFL).</p>
 </div>
@@ -159,15 +184,16 @@
   <details id="adjust" hidden><summary>Adjust columns</summary><div id="map"></div></details>
   <details id="fmthelp">
     <summary>Which files work?</summary>
-    <p>Most CSV logs work, as one file or several. They need a time column and either altitude or pressure. Acceleration and gyro are optional. Logs with drogue and main columns show both parachutes.</p>
-    <p>OpenRocket files (.ork) work too. Open one to fly its simulation, or drop it together with a log to see that flight with your own rocket. To include the simulation, save the file from OpenRocket with <b>All simulated data</b> selected under Save options.</p>
-    <p>If you are writing a logger, this format works:</p>
+    <p>Many .CSV logs work, including across multiple files. At a minimum, they need a time column and either altitude or barometric pressure. Acceleration and IMU data are optional but give more accurate flights.</p>
+    <p>OpenRocket files can also be uploaded. They show the rocket's dimensions and simulated flights (you must select to save all simulated data in OpenRocket for this feature to work).</p>
+    <p>This log format works well:</p>
     <table class="fmt">
-      <tr><td><code>imu.csv</code></td><td><code>t_s, ax, ay, az</code> (m/s&sup2;, z toward the nose), optional <code>gx, gy, gz</code> (rad/s)</td></tr>
-      <tr><td><code>baro.csv</code></td><td><code>t_s, alt_m</code> or <code>t_s, pressure_pa</code></td></tr>
-      <tr><td><code>events.csv</code></td><td>optional: <code>t_s, event, value, gate_driven</code></td></tr>
-      <tr><td><code>status.csv</code></td><td>optional: <code>t_s, state, alt_agl_m</code></td></tr>
-      <tr><td><code>meta.json</code></td><td>optional: <code>title</code>, <code>subtitle</code>, <code>notes</code></td></tr>
+      <tr><td><code>t_s</code></td><td>time in seconds</td></tr>
+      <tr><td><code>alt_m</code> or <code>pressure_pa</code></td><td>altitude in m, or barometric pressure in Pa</td></tr>
+      <tr><td><code>ax, ay, az</code></td><td>optional: acceleration in m/s&sup2;, z toward the nose</td></tr>
+      <tr><td><code>gx, gy, gz</code></td><td>optional: rotation rate in rad/s</td></tr>
+      <tr><td><code>state</code></td><td>optional: flight state, such as <code>BOOST</code> or <code>COAST</code></td></tr>
+      <tr><td><code>drogue, main</code></td><td>optional: 1 on the row where that parachute fires, 0 elsewhere</td></tr>
     </table>
   </details>
   <p id="lerr" class="errtxt"></p>

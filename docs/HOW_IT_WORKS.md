@@ -15,7 +15,7 @@ Plain scripts, loaded in this order by `index.html`. Everything hangs off one gl
 | `scene.js` | Renderer, the hand-built rockets, smoke, parachutes and cameras |
 | `stack.js` | Rockets built from a description: the two-stage one and OpenRocket designs. Also the dropped booster |
 | `charts.js`, `hud.js` | Charts, and the readouts over the 3D view |
-| `cinematic.js` | Many renders averaged into one frame, for Cinematic and for the paused view |
+| `cinematic.js` | Many renders averaged into one frame, for exports and for the paused view |
 | `export.js` | PNG and MP4 |
 | `import.js`, `ork.js`, `loadui.js` | Reading logs, reading OpenRocket files, and the Load data window |
 | `sound.js` | All sound is synthesized here |
@@ -56,7 +56,7 @@ Frames are drawn at fixed time steps, encoded with WebCodecs as H.264 and packed
 - `python tools/serve.py` serves the page without caching.
 - In the console, `app.seek(5)`, `app.scene.setMode("onboard")` and `app.render()` draw any moment.
 - `python tools/synthetic_truth.py` writes the simulated flight's true path, to check the sideways estimate.
-- The flights worth checking after a change are `synthetic`, `stabilized`, `high`, and a barometer-only CSV.
+- The flights worth checking after a change are `demo`, `stabilized`, `high`, and a barometer-only CSV.
 
 ## Known problems
 
