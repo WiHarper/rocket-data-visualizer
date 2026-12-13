@@ -3,9 +3,7 @@
 // The first visit shows the About text above the bar, until Start is pressed.
 "use strict";
 (function () {
-  let first = true;
-  try { first = !localStorage.getItem("fv.seen"); } catch (e) { /* storage blocked */ }
-  document.getElementById("loading").classList.toggle("first", first);
+  const first = document.documentElement.classList.contains("first"); // set by boot.js
   const bar = document.getElementById("lprog");
   const flight = new URLSearchParams(location.search).get("flight") || "demo";
   const W = { "three.js": 2.2, "three-post.js": 0.1, "polyhaven.js": 5.9, "uPlot.iife.min.js": 0.05, "mp4-muxer.js": 0.05 };

@@ -152,7 +152,8 @@ summary { cursor: pointer; color: var(--text); }
 #loading, #gate { position: fixed; inset: 0; z-index: 20; background: var(--page); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 24px; }
 #loading { justify-content: safe center; overflow: auto; }
 #loading #about { display: none; }
-#loading.first #about { display: block; max-width: 720px; text-align: left; font-size: 16px; line-height: 1.5; padding: 2px 28px; margin: 6px 0;
+.boot #loading > * { visibility: hidden; }
+.first #loading #about { display: block; max-width: 720px; text-align: left; font-size: 16px; line-height: 1.5; padding: 2px 28px; margin: 6px 0;
   background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
 #loading > * { flex: none; }
 #lstart { font-size: 16px; padding: 8px 34px; }
