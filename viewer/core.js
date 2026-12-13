@@ -533,8 +533,8 @@ FV.sample = function (F, x) {
 };
 
 // ---------------------------------------------------------------- highlights
-// The highlight reel export: the flight cut between the cameras at its key moments, slow on the
-// launch and the ejection, quick through the coast and the descent.
+// The highlight reel export: the flight cut between the cameras at its key moments, quick
+// through the coast and the descent and at normal speed for the rest.
 // [from, to, camera, speed (flight s per real s)], in order; cached per flight.
 // On a flight too high or too far for the tripod to see the rocket, the other cameras take its shots.
 FV.shotTimes = function (F) {
@@ -542,11 +542,13 @@ FV.shotTimes = function (F) {
   const land = e.landing ?? Math.min(F.tMax - 2, open + 20), end = F.track ? F.track.end : [0, 0];
   return { b2: F.burn2 && F.drops.length ? F.burn2 : null, burn, apo, sep, open, land, main: e.main, high: F.stats.apogee_agl_m > 2500, far: Math.hypot(end[0], end[1]) > 1200 };
 };
+// The motor that takes over when a booster drops at time t. It can already be lit: some stages light first, then separate.
+FV.nextBurn = (burns, t) => burns.find((x) => x[1] > t + 0.3);
 // Each staging, as [the shot before ends, booster dropped, next motor lights, burns out, its shot ends].
 FV.stagings = function (F) {
   let from = (F.ev.burnout ?? 1.6) + 1;
   return F.drops.map((drop, i) => {
-    const next = F.drops[i + 1] ?? Infinity, b = F.burns.find((x) => x[0] >= drop - 0.05 && x[0] < next), lit = b ? b[0] : drop + 1, end = b ? b[1] : lit, to = Math.min(end + 1, next - 0.6), s = [from, drop, lit, end, to];
+    const next = F.drops[i + 1] ?? Infinity, n = FV.nextBurn(F.burns, drop), b = n && n[0] < next ? n : null, lit = b ? Math.max(drop, b[0]) : drop + 1, end = b ? b[1] : lit, to = Math.min(end + 1, next - 0.6), s = [from, drop, lit, end, to];
     from = to;
     return s;
   });
@@ -554,38 +556,39 @@ FV.stagings = function (F) {
 FV.reelSegs = function (F) {
   if (F._reel) return F._reel;
   const { b2, burn, apo, sep, open, land, main, high, far } = FV.shotTimes(F), staged = FV.stagings(F), last = b2 ? F.burns[F.burns.length - 1][1] : burn;
-  // speed null: fit the stretch into `fit` seconds (at least 1x).
+  // speed null: fit the stretch into `fit` seconds. Never slower than real time.
   const raw = high && b2 ? [
-    [-Infinity, -0.35, "chase", 1],
-    [-0.35, 1.6, "ground", 0.4],
-    [1.6, Math.min(burn + 1, F.drops[0] - 0.6), "chase", null, 3.5],
-    ...staged.flatMap(([from, drop, lit, end, to]) => [[from, drop - 0.6, "onboard", null, 3], [drop - 0.6, lit + 0.35, "chase", 0.35], staged.length > 1 ? [lit + 0.35, to, "onboard", null, 2.5] : [lit + 0.35, to, "onboard", 0.8]]),
+    [-Infinity, -1.5, "chase", 1],
+    [-1.5, 2, "ground", 1],
+    [2, Math.min(burn + 1, F.drops[0] - 1.5), "chase", null, 4],
+    // A long coast between two motors is sped up too.
+    ...staged.flatMap(([from, drop, lit, end, to]) => [[from, drop - 1.5, "onboard", null, 3], [drop - 1.5, Math.min(drop + 2, lit + 0.8), "chase", 1], [drop + 2, lit - 0.8, "chase", null, 1.5], [lit - 0.8, lit + 0.8, "chase", 1], [lit + 0.8, to, "onboard", null, staged.length > 1 ? 3 : 4]]),
     [last + 1, apo - 20, "chase", null, 4],
-    [apo - 20, apo - 6, "onboard", null, 4],
-    [apo - 6, sep - 0.4, "chase", null, 3],
+    [apo - 20, apo - 5, "onboard", null, 4],
+    [apo - 5, sep - 1, "chase", null, 3],
   ] : high ? [
-    [-Infinity, -0.35, "chase", 1],
-    [-0.35, 2.5, "ground", 0.4],
-    [2.5, burn * 0.6, "onboard", null, 4],
-    [burn * 0.6, burn + 1, "chase", null, 3],
-    [burn + 1, apo - 6, "onboard", null, 6],
-    [apo - 6, sep - 0.4, "chase", null, 3],
+    [-Infinity, -1.5, "chase", 1],
+    [-1.5, 3, "ground", 1],
+    [3, burn * 0.6, "onboard", null, 4],
+    [burn * 0.6, burn + 1.5, "chase", null, 4],
+    [burn + 1.5, apo - 6, "onboard", null, 6],
+    [apo - 6, sep - 1, "chase", null, 3],
   ] : [
-    [-Infinity, -0.35, "chase", 1],
-    [-0.35, 0.7, "ground", 0.2],
-    [0.7, burn + 0.6, "onboard", 0.3],
-    [burn + 0.6, apo - 1.6, "chase", null, 2.5],
-    [apo - 1.6, sep - 0.4, "ground", 0.6],
+    [-Infinity, -1.5, "chase", 1],
+    [-1.5, 1.2, "ground", 1],
+    [1.2, burn + 2, "onboard", null, 4],
+    [burn + 2, apo - 2, "chase", null, 3],
+    [apo - 2, sep - 0.5, "ground", 1],
   ];
-  raw.push([sep - 0.4, open + 0.8, "chase", 0.3], [open + 0.8, open + 4.5, "onboard", 1]);
+  raw.push([sep - 0.5, open + 2, "chase", 1], [open + 2, open + 6, "onboard", 1]);
   const down = far ? "onboard" : "ground";
-  if (main != null) raw.push([open + 4.5, main - 0.8, high ? "chase" : down, null, 4], [main - 0.8, main + 2, "chase", 0.5]);
-  raw.push([(main ?? open) + 2, land - 2, down, null, 4], [land - 2, land + 2, "chase", 0.6], [land + 2, Infinity, "chase", 1]);
+  if (main != null) raw.push([open + 6, main - 1.5, high ? "chase" : down, null, 4], [main - 1.5, main + 3, "chase", 1]);
+  raw.push([(main != null ? main + 3 : open + 6), land - 3, down, null, 4], [land - 3, Infinity, "chase", 1]);
   const out = [];
   let prev = -Infinity;
   for (const [a0, b, cam, sp, fit] of raw) {
     const a = prev === -Infinity ? a0 : prev;
-    if (b - a < 0.05) continue;
+    if (b - a < 0.3) continue;
     out.push([a, b, cam, sp ?? Math.max(1, (Math.min(b, F.tMax) - a) / fit)]);
     prev = b;
   }
@@ -627,19 +630,18 @@ FV.liveCamAt = function (F, t) {
 };
 
 // ---------------------------------------------------------------- timeline
-// Auto slow-mo: speed factors by flight phase, multiplied by the user speed.
+// Speed up quiet parts: a factor by flight phase, multiplied by the user speed. 1 at the key moments.
 FV.autoFactor = function (F, x) {
   const e = F.ev;
   const zones = [
-    [e.launch - 0.6, (e.burnout ?? 1.5) + 0.6, 0.1],
-    [e.sep != null ? e.sep - 0.4 : NaN, e.shock + 0.9, 0.15],
-    // (One second burn plays slowly right through; with more of them, only the stagings do.)
-    ...FV.stagings(F).map(([, drop, lit, end]) => [drop - 0.4, F.drops.length > 1 ? lit + 1.2 : end + 0.4, 0.3]),
-    [e.main != null ? e.main - 0.5 : NaN, e.main + 2, 0.3],
-    [e.apogee - 1.2, e.apogee + 0.8, 0.4],
-    [e.landing != null ? e.landing - 0.6 : NaN, e.landing + 1.5, 0.4],
+    [e.launch - 0.6, (e.burnout ?? 1.5) + 0.6],
+    [e.apogee - 1.2, e.apogee + 0.8],
+    [e.sep != null ? e.sep - 0.8 : NaN, e.shock + 1.5],
+    ...FV.stagings(F).flatMap(([, drop, lit, end]) => [[drop - 0.8, drop + 2], [lit - 0.8, F.drops.length > 1 ? lit + 1.2 : end + 0.4]]),
+    [e.main != null ? e.main - 0.8 : NaN, e.main + 2],
+    [e.landing != null ? e.landing - 2 : NaN, e.landing + 1.5],
   ];
-  for (const [a, b, f] of zones) if (x >= a && x <= b) return f;
+  for (const [a, b] of zones) if (x >= a && x <= b) return 1;
   if (x < e.launch) return 1;
   if (e.landing != null && x > e.landing) return 8;
   // Long flights: the coast and the descent in about 20 s each.
@@ -650,7 +652,8 @@ FV.autoFactor = function (F, x) {
 
 FV.Timeline = class {
   constructor() { this.t = 0; this.cur = 1; this.speed = 1; this.auto = false; this.reel = false; }
-  target(F) { return this.speed * (this.auto ? FV.autoFactor(F, this.t) : 1); }
+  // Looks a little ahead when sped up, to be back at normal speed by the next key moment.
+  target(F) { return this.speed * (this.auto ? Math.min(FV.autoFactor(F, this.t), FV.autoFactor(F, this.t + 0.4 * this.cur)) : 1); }
   reset(F) { this.cur = this.target(F); }
   // Advance by dtReal seconds of wall (or video) time; speed changes ease over ~0.2 s.
   advance(F, dtReal) {

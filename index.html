@@ -76,7 +76,7 @@
     <input id="scrub" type="range" step="any" value="0" aria-label="Flight time">
   </div>
   <div class="seg" id="speed" title="Playback speed">
-    <button data-v="0.25">0.25x</button><button data-v="0.5">0.5x</button><button data-v="1" class="on">1x</button><button data-v="2">2x</button><button data-v="5">5x</button><button data-v="20" id="fast" hidden>20x</button>
+    <button data-v="1" class="on">1x</button><button data-v="2">2x</button><button data-v="5">5x</button><button data-v="20" id="fast" hidden>20x</button>
   </div>
   <div class="seg" id="cam" title="Camera (C)">
     <button data-v="highlights" class="on">Highlights</button><button data-v="chase">Chase</button><button data-v="ground">Tripod</button><button data-v="onboard">Onboard</button>
@@ -111,7 +111,7 @@
 
 <div id="pset" class="panel" popover="manual">
   <h2>Settings</h2>
-  <label title="Slows down for the boost, apogee, ejection and landing">Auto slow-mo <input type="checkbox" id="auto"></label>
+  <label title="Plays the coast, the descent and the time after landing faster">Speed up quiet parts <input type="checkbox" id="auto"></label>
   <label title="How far the rocket moves in the frame under acceleration">Chase strength
     <select id="chase"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="3">3x</option></select>
   </label>
@@ -144,7 +144,7 @@
   <p class="hint under" id="xviewhint"></p>
   <div class="frow"><span>Camera</span><div class="seg" id="xcam"><button data-v="highlights" class="on">Highlights</button><button data-v="chase">Chase</button><button data-v="ground">Tripod</button><button data-v="onboard">Onboard</button></div></div>
   <p class="hint under" id="xcamhint"></p>
-  <div class="frow" id="xslowrow"><span></span><label title="Speeds through the coast and descent and slows liftoff, ejection and landing. A long flight comes out shorter than real time, a short one longer. The speed buttons are ignored."><input type="checkbox" id="xslow" checked> Speed through the quiet parts, slow the key moments</label></div>
+  <div class="frow" id="xquickrow"><span></span><label title="Plays the coast and the descent faster. The speed buttons are ignored."><input type="checkbox" id="xquick" checked> Speed through the quiet parts</label></div>
   <div class="frow" id="xreadrow" hidden><span></span><label><input type="checkbox" id="xread" checked> Time and altitude in the corner</label></div>
   <div class="frow"><span>Range</span><select id="xrange">
     <option value="flight">Whole flight</option><option value="ascent">Launch to apogee</option>
@@ -157,7 +157,7 @@
   <p class="hint under" id="xqhint"></p>
   <p class="hint" id="xff" hidden>Exports are faster in a Chromium browser like Chrome or Edge.</p>
   <div class="prow"><button id="xmp4" class="primary">Save video (MP4)</button><button id="xpng" title="The moment on screen now">Save picture (PNG)</button></div>
-  <p id="xinfo" class="hint"></p>
+  <p id="xinfo" class="hint two"></p>
 </div>
 
 <div id="pabout" class="panel wide" popover="manual">

@@ -38,8 +38,8 @@ FV.Hud = class {
     c.fillText(FV.fmtT(r.t), V.x + V.w - 16, V.y + 31);
     const sp = app.tl.cur;
     c.font = font(500, 11);
-    c.fillStyle = sp < 0.99 ? D.peak : D.muted;
-    if ((app.playing || app.exporting) && Math.abs(sp - 1) > 0.01) c.fillText(`${sp < 1 ? "slow motion " + sp.toFixed(2) : sp.toFixed(sp < 10 ? 1 : 0)}x`, V.x + V.w - 16, V.y + 48);
+    c.fillStyle = D.muted;
+    if ((app.playing || app.exporting) && sp > 1.05) c.fillText(`${sp.toFixed(sp < 10 ? 1 : 0)}x`, V.x + V.w - 16, V.y + 48);
     c.textAlign = "left";
     [["Max altitude", r.maxAgl.toFixed(1) + " m"], ["Max speed", r.maxVz.toFixed(1) + " m/s"], ["Max accel", r.maxAxialG.toFixed(1) + " g"]].forEach(([k, v], i) => {
       const y = V.y + 60 + i * 17;

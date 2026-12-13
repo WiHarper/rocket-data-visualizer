@@ -29,11 +29,11 @@ FV.Exporter = class {
     }
   }
 
-  // Each frame's flight time and, with cuts, its camera. slow: the key moments slowed down and the long
-  // stretches sped up (FV.reelSegs); otherwise the current speed and Auto slow-mo settings.
-  plan(kind, fps, view, slow) {
+  // Each frame's flight time and, with cuts, its camera. quick: the long stretches sped up
+  // (FV.reelSegs); otherwise the current speed and the Speed up quiet parts setting.
+  plan(kind, fps, view, quick) {
     const F = this.app.F, [from, to] = this.range(kind);
-    if (!slow) {
+    if (!quick) {
       const times = this.frameTimes(from, to, fps);
       return { times, cams: view.reel ? times.map((t) => FV.liveCamAt(F, t)) : null };
     }
@@ -45,7 +45,7 @@ FV.Exporter = class {
     return { times, cams };
   }
 
-  // Flight times of each video frame, using the current speed and auto slow-mo settings.
+  // Flight times of each video frame, using the current speed and the Speed up quiet parts setting.
   frameTimes(a, b, fps, max = 120000) {
     const tl = new FV.Timeline();
     tl.speed = this.app.tl.speed;
@@ -153,7 +153,7 @@ FV.Exporter = class {
     this.app.seek(t);
   }
 
-  async mp4(kind, fps, progress, o, view = FV.DASH, slow = false) {
+  async mp4(kind, fps, progress, o, view = FV.DASH, quick = false) {
     this.progress = progress;
     if (typeof VideoEncoder === "undefined") throw new Error("This browser has no WebCodecs VideoEncoder. Use Chrome or Edge.");
     const [W, H] = this.size(o), k4 = W > 1920;
@@ -183,7 +183,7 @@ FV.Exporter = class {
     let nOut = 0;
     const cto = (ts) => (depth ? ts - Math.round(((nOut++ - depth) * 1e6) / fps) : undefined);
     const qOpt = cfg.bitrateMode === "quantizer" ? { avc: { quantizer: QP } } : {};
-    const { times, cams } = this.plan(kind, fps, view, slow);
+    const { times, cams } = this.plan(kind, fps, view, quick);
     // Soundtrack: rendered from the same frame times before the video (it takes a second or two).
     if (this.app.el.xsound.checked) progress(0, "Sound");
     const audio = this.app.el.xsound.checked ? await this.soundtrack(times, fps, view, cams) : null;
