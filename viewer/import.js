@@ -8,7 +8,9 @@ FV.Import = (() => {
   const G = FV.G;
 
   // ------------------------------------------------------------------ CSV reading
+  // d: the separator, or " " for columns lined up with spaces.
   function splitLine(line, d) {
+    if (d === " ") return line.trim().replace(/\s+(?=[(\[])/g, "").split(/\s+/); // "Time (s)" stays one name
     if (!line.includes('"')) return line.split(d);
     const out = [];
     let cur = "", q = false;
@@ -25,20 +27,37 @@ FV.Import = (() => {
     out.push(cur);
     return out;
   }
-  const isNum = (s) => s !== "" && isFinite(+s);
+  // A cell as a number: plain, with thousands commas, with a decimal comma (dc: allowed when commas
+  // aren't the separator), or with its unit written after it ("12.5 m"). NaN for anything else.
+  const CELL = /^([-+]?(?:\d[\d.,]*|[.,]\d+)(?:e[-+]?\d+)?)\s*(s|sec|ms|us|m|ft|feet|g|gs|pa|hpa|kpa|mbar|psi|atm|inhg|v|a|°?[cfk]|%|°|deg|deg\/s|dps|rad\/s|m\/s|m\/s²|m\/s2|m\/s\^2|ft\/s|mph)?$/i;
+  function num(s, dc) {
+    if (s === "") return NaN;
+    const v = +s;
+    if (v === v) return s.trim() === "" ? NaN : v;
+    const m = CELL.exec(s.trim());
+    if (!m) return NaN;
+    let x = m[1];
+    if (x.includes(",")) {
+      const dec = x.includes(".") ? x.lastIndexOf(",") > x.lastIndexOf(".") : x.split(",").length === 2 && (dc || !/^[-+]?\d{1,3},\d{3}$/.test(x));
+      x = dec ? x.replace(/\./g, "").replace(",", ".") : x.replace(/,/g, "");
+    }
+    return +x;
+  }
+  const isNum = (s, dc) => isFinite(num(s, dc));
 
   // Lines -> { head: [names], cols: [typed arrays], str: [string[] | null], n }. Reads as it goes, so a
   // log of a gigabyte or more never has to sit in memory as text: lines come from an async iterator.
   // Time columns (and the first column) keep full precision; the rest are stored as 32-bit floats.
   async function parseLines(lines, name) {
     // Header and delimiter from the first rows.
-    const head0 = [];
+    const head0 = [], notes = [];
     let done = false;
     for (;;) {
       const r = await lines.next();
       if (r.done) { done = true; break; }
       const l = r.value;
-      if (!l.trim() || /^\s*(#|\/\/)/.test(l)) continue;
+      if (!l.trim()) continue;
+      if (/^\s*(#|\/\/)/.test(l)) { notes.push(l.replace(/^\s*(#|\/\/)\s*/, "")); continue; } // some write the column names as a comment
       head0.push(l);
       if (head0.length >= 300) break;
     }
@@ -46,21 +65,38 @@ FV.Import = (() => {
     const sample = head0.slice(0, 60);
     // Delimiter: the candidate that gives the most consistent field count over the sample.
     let d = ",", best = -1;
-    for (const c of [",", ";", "\t", "|"]) {
+    // A semicolon, tab or bar on most rows wins over commas, which may then be decimal commas; spaces
+    // only count when there is nothing else.
+    for (const c of [";", "\t", "|", ",", " "]) {
       const counts = sample.map((l) => splitLine(l, c).length);
-      const mode = modeOf(counts), score = mode > 1 ? counts.filter((k) => k === mode).length * mode : 0;
-      if (score > best) { best = score; d = c; }
+      const mode = modeOf(counts), hits = mode > 1 ? counts.filter((k) => k === mode).length : 0;
+      if (c === " " && best > 0) break;
+      if (hits * mode > best) { best = hits * mode; d = c; }
+      if (c !== "," && hits > 0.6 * sample.length) break;
     }
+    const dc = d !== ",";
     // Header: the last non-numeric line before the first run of numeric rows with the same width.
     const rows = head0.map((l) => splitLine(l, d).map((s) => s.trim()));
     const width = modeOf(rows.slice(0, 200).map((r) => r.length));
     // A data row starts with a number (the time) or is at least half numbers.
-    const isData = (r) => r.length === width && (isNum(r[0]) || r.filter(isNum).length >= Math.max(1, width / 2));
+    const isData = (r) => r.length === width && (isNum(r[0], dc) || r.filter((s) => isNum(s, dc)).length >= Math.max(1, width / 2));
     const first = rows.findIndex((r, i) => isData(r) && rows.slice(i, i + 5).every(isData));
     if (first < 0) throw new Error(`${name}: could not find rows of numbers`);
-    let head = first > 0 && rows[first - 1].length >= width - 1 && !isData(rows[first - 1]) ? rows[first - 1] : null;
+    const names = (r) => r && r.length >= width - 1 && r.some((s) => /[a-z]/i.test(s)) && !isData(r);
+    let head = first > 0 && names(rows[first - 1]) ? rows[first - 1] : null;
+    // A row of units under the names: "Time,Altitude" then "(sec),(ft)".
+    const UNIT = /^[(\[]?\s*(s|sec|seconds|ms|us|m|meters|metres|ft|feet|g|gs|pa|hpa|kpa|mbar|psi|atm|inhg|v|volts|a|°?[cf]|deg ?[cf]?|%|deg\/s|dps|rad\/s|m\/s|m\/s²|m\/s2|m\/s\^2|ft\/s|mph|-)?\s*[)\]]?$/i;
+    if (head && first > 1 && names(rows[first - 2]) && head.every((s) => UNIT.test(s))) {
+      const u = head;
+      head = rows[first - 2].map((h, j) => (u[j] ? `${h} (${u[j].replace(/[()[\]]/g, "")})` : h));
+    }
+    if (!head) head = notes.map((l) => splitLine(l, d).map((s) => s.trim())).reverse().find(names) || null;
+    const named = !!head;
     if (!head) head = Array.from({ length: width }, (_, j) => "column " + (j + 1));
     head = head.map((h, j) => h.replace(/^"|"$/g, "") || "column " + (j + 1));
+    // Units written in the cells ("12.5 m") go with the name.
+    head = head.map((h, j) => { const u = CELL.exec(rows[first][j] || "")?.[2]; return u && !normHead(h).unit ? `${h} (${u})` : h; });
+    if (head.filter((h) => /^time@/i.test(h)).length > 1) return channels(head, rows.slice(first), done ? null : lines, d, name);
     // Growing columns.
     let cap = 1 << 16, n = 0;
     const wide = head.map((h, j) => j === 0 || role(h)?.r === "time");
@@ -73,7 +109,7 @@ FV.Import = (() => {
         cols = cols.map((c) => { const g = new c.constructor(cap); g.set(c); return g; });
       }
       for (let j = 0; j < width; j++) {
-        const s = r[j] ?? "", v = s === "" ? NaN : +s;
+        const s = r[j] ?? "", v = num(s, dc);
         cols[j][n] = v;
         if (s !== "" && v !== v) {
           // First text in this column (event names): keep its strings from here on.
@@ -93,7 +129,62 @@ FV.Import = (() => {
       add(splitLine(l, d));
     }
     for (let j = 0; j < width; j++) if (str[j] && str[j].length > n) str[j].length = n;
-    return { name, head, cols: cols.map((c) => c.slice(0, n)), str, n };
+    return { name, head, cols: cols.map((c) => c.slice(0, n)), str, n, named };
+  }
+  // Featherweight Raven exports: every channel has its own clock, as "Time@Baro (Atm), Baro (Atm), bILBA"
+  // triples side by side. A channel that has run out leaves two empty fields instead of three, which
+  // shifts the rest of the row, so rows are read channel by channel. Channels sharing a clock become
+  // one table; the result is { parts: [tables] }, only the ones the viewer can use.
+  async function channels(head, rows, lines, d, name) {
+    const ch = [];
+    head.forEach((h, j) => { if (/^time@/i.test(h)) ch.push({ name: (head[j + 1] || "").replace(/^\[(.*)\]$/, "$1"), at: j, t: [], v: [] }); });
+    ch.forEach((c, i) => (c.w = (i + 1 < ch.length ? ch[i + 1].at : head.length) - c.at));
+    const add = (r) => {
+      let i = 0;
+      for (const c of ch) {
+        if (i >= r.length) break;
+        if (!isNum(r[i].trim())) { i += Math.max(1, c.w - 1); continue; }
+        c.t.push(+r[i]); c.v.push(isNum((r[i + 1] ?? "").trim()) ? +r[i + 1] : NaN);
+        i += c.w;
+      }
+    };
+    rows.forEach(add);
+    if (lines) for (;;) {
+      const r = await lines.next();
+      if (r.done) break;
+      if (r.value.trim()) add(splitLine(r.value, d));
+    }
+    const parts = [];
+    for (const c of ch) {
+      const r = role(c.name)?.r;
+      if (!c.t.length || !(r === "acc1" || r === "alt" || r === "pressure")) continue;
+      const same = parts.find((T) => T.n === c.t.length && T.cols[0][0] === c.t[0] && T.cols[0][T.n - 1] === c.t[T.n - 1]);
+      if (same) { same.head.push(c.name); same.cols.push(Float32Array.from(c.v)); same.str.push(null); }
+      else parts.push({ name, label: c.name, head: ["Time (s)", c.name], cols: [Float64Array.from(c.t), Float32Array.from(c.v)], str: [null, null], n: c.t.length });
+    }
+    if (!parts.length) throw new Error(`${name}: could not find an altitude, pressure or acceleration channel`);
+    // The charges: a channel sits at the battery's voltage until it fires, then drops to nothing.
+    const ev = [];
+    for (const c of ch) {
+      const m = /pyro/i.test(c.name) && c.name.match(/apogee|main/i);
+      if (!m) continue;
+      const live = quantile(c.v.slice(0, Math.max(1, c.v.length >> 5)), 0.5);
+      const k = live > 1 ? c.v.findIndex((v, i) => i > 2 && v < 0.3 * live && c.v[i - 1] > 0.7 * live) : -1;
+      if (k >= 0) ev.push({ t: c.t[k], w: /main/i.test(m[0]) ? "main" : "drogue" });
+    }
+    if (ev.length) parts.push({ name, label: "Charges", head: ["Time (s)", "event"], cols: [Float64Array.from(ev, (e) => e.t), new Float32Array(ev.length).fill(NaN)], str: [null, ev.map((e) => e.w)], n: ev.length });
+    return { name, parts };
+  }
+  // Times written as a clock ("Apr 17 2021 19:06:45.800 UTC") -> seconds since midnight, running on past it.
+  function clockTimes(str) {
+    let day = 0, last = null;
+    return Float64Array.from(str, (s) => {
+      const m = /(\d{1,2}):(\d\d):(\d\d(?:\.\d+)?)\s*([ap]m)?/i.exec(s || "");
+      if (!m) return NaN;
+      let t = (m[4] ? (+m[1] % 12) + (/p/i.test(m[4]) ? 12 : 0) : +m[1]) * 3600 + +m[2] * 60 + +m[3] + day;
+      if (last != null && t < last - 43200) { day += 86400; t += 86400; }
+      return (last = t);
+    });
   }
   // Text (small files, tests) -> the same.
   async function parseCSV(text, name) {
@@ -103,16 +194,24 @@ FV.Import = (() => {
   }
   // A file's lines, read in chunks. onBytes(read) reports progress.
   function fileLines(f, onBytes) {
-    const rd = f.stream().getReader(), dec = new TextDecoder();
+    const rd = f.stream().getReader();
+    let dec = null;
     let buf = "", q = [], qi = 0, eof = false, read = 0, first = true;
     return {
       async next() {
         while (qi >= q.length) {
           if (eof) return { done: true };
           const r = await rd.read();
-          if (r.done) { eof = true; buf += dec.decode(); q = buf ? [buf] : []; buf = ""; qi = 0; continue; }
+          if (r.done) { eof = true; if (dec) buf += dec.decode(); q = buf ? [buf] : []; buf = ""; qi = 0; continue; }
           read += r.value.length;
           if (onBytes) onBytes(read);
+          if (!dec) {
+            // UTF-16 from its byte-order mark; text that isn't UTF-8 is an older Windows file.
+            const [a, b] = r.value;
+            let enc = a === 255 && b === 254 ? "utf-16le" : a === 254 && b === 255 ? "utf-16be" : "utf-8";
+            if (enc === "utf-8" && new TextDecoder().decode(r.value.subarray(0, 4096)).slice(0, -2).includes("\uFFFD")) enc = "windows-1252";
+            dec = new TextDecoder(enc);
+          }
           buf += dec.decode(r.value, { stream: true });
           if (first) { buf = buf.replace(/^\uFEFF/, ""); first = false; }
           const parts = buf.split(/\r\n|\n|\r/);
@@ -133,6 +232,7 @@ FV.Import = (() => {
   // ------------------------------------------------------------------ guessing columns and units
   // Header -> { key: normalised name without units, unit: unit text (from brackets or a suffix) }.
   function normHead(h) {
+    h = h.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); // accents
     const br = h.match(/[\(\[\{]([^\)\]\}]*)[\)\]\}]/);
     let key = h.replace(/[\(\[\{].*?[\)\]\}]/g, " ").replace(/²/g, "2").replace(/°/g, "deg").replace(/µ/g, "u")
       .replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
@@ -154,17 +254,19 @@ FV.Import = (() => {
       if (/^(event|events|event_name)$/.test(k)) return { r: "event" };
       return null;
     }
-    if (/^(t|time|timestamp|ts|millis|micros|ms|us|sec|seconds|elapsed|elapsed_time|flight_time|time_since_boot|clock|tick)$/.test(k) || /^time(_|$)/.test(k)) return { r: "time" };
+    if (/^(t|time|timestamp|ts|unixtime|unix|epoch|utctime|utc|datetime|date_time|millis|micros|ms|us|sec|seconds|elapsed|elapsed_time|flight_time|time_since_boot|clock|tick)$/.test(k) || /^time(_|$)/.test(k)) return { r: "time" };
+    if (/^(zeit|tiempo|tempo)(_|$)/.test(k)) return { r: "time" };
     let m = k.match(/^(?:imu_)?(?:a|acc|accel|accl|acceleration|lin_acc|low_g|lowg)_?([xyz])$/) || k.match(/^([xyz])_?(?:acc|accel|acceleration)$/);
     if (m) return { r: "acc", ax: AX[m[1]] };
     m = k.match(/^(?:high_g|highg|hg)_?(?:acc|accel)?_?([xyz])$/);
     if (m) return { r: "acc_hi", ax: AX[m[1]] };
     m = k.match(/^(?:imu_)?(?:g|gyr|gyro|gyroscope|w|omega|rate|rot|ang_vel|angular_velocity|angular_rate)_?([xyz])$/) || k.match(/^([xyz])_?(?:gyro|rate)$/);
     if (m) return { r: "gyro", ax: AX[m[1]] };
-    if (/^(acc|accel|accl|acceleration|axial_acc(el)?(eration)?|acc_axial|accel_axial|accel_z?_?axial|a)$/.test(k)) return { r: "acc1" };
-    if (/press|^p$|^baro_p/.test(k)) return { r: "pressure" };
-    if (/alt|height|^agl$|^asl$|^h$|^baro$|^baro_m$/.test(k)) return { r: "alt" };
-    if (/^(state|flight_state|phase|mode|status)$/.test(k)) return { r: "state" };
+    if (/^(acc|accel|accl|acceleration|axial_acc(el)?(eration)?|acc_axial|accel_axial|accel_z?_?axial|a|beschleunigung|aceleracion)$/.test(k)) return { r: "acc1" };
+    if (/press|^pres$|presion|druck|^p$|^baro_p/.test(k) || (/^baro(meter)?$/.test(k) && /^(atm|k?pa|hpa|mbar|psi|inhg)$/.test(unit))) return { r: "pressure" };
+    // (Not one worked out from the accelerometer: it drifts.)
+    if (/alt|height|hohe|hoehe|hauteur|quota|^agl$|^asl$|^h$|^baro$|^baro_m$/.test(k)) return /accel/.test(k + unit) ? null : { r: "alt" };
+    if (/^(state|state_name|flight_state|flight_phase|phase|mode|status)$/.test(k)) return { r: "state" };
     if (/^(event|events|event_name)$/.test(k)) return { r: "event" };
     return null;
   }
@@ -197,6 +299,7 @@ FV.Import = (() => {
     if (/\b(ms|msec|millis|milliseconds)\b|_ms\b|millis/.test(u)) return 1e-3;
     if (/\b(s|sec|secs|seconds)\b/.test(u)) return 1;
     const f = finiteVals(v), d = [];
+    if (/unix|epoch/.test(u) && f.length) return f[0] > 1e14 ? 1e-6 : f[0] > 1e11 ? 1e-3 : 1; // seconds since 1970
     for (let i = 1; i < f.length; i++) if (f[i] > f[i - 1]) d.push(f[i] - f[i - 1]);
     let lo = Infinity, hi = -Infinity;
     for (const x of f) { if (x < lo) lo = x; if (x > hi) hi = x; }
@@ -208,7 +311,7 @@ FV.Import = (() => {
   const ACC_UNITS = { "m/s²": 1, g: G };
   const GYRO_UNITS = { "deg/s": Math.PI / 180, "rad/s": 1 };
   const ALT_UNITS = { m: 1, ft: 0.3048 };
-  const P_UNITS = { Pa: 1, "hPa / mbar": 100, kPa: 1000, psi: 6894.757, inHg: 3386.39 };
+  const P_UNITS = { Pa: 1, "hPa / mbar": 100, kPa: 1000, psi: 6894.757, inHg: 3386.39, atm: 101325 };
   const TIME_UNITS = { s: 1, ms: 1e-3, "µs": 1e-6 };
 
   function accUnit(h, cols) {
@@ -269,6 +372,7 @@ FV.Import = (() => {
     if (/kpa/.test(u)) return "kPa";
     if (/psi/.test(u)) return "psi";
     if (/inhg/.test(u)) return "inHg";
+    if (/atm/.test(u)) return "atm";
     if (/^pa$/.test(u)) return "Pa";
     const m = median(finiteVals(v));
     return m > 20000 ? "Pa" : m > 200 ? "hPa / mbar" : m > 35 ? "kPa" : m > 15 ? "inHg" : "psi";
@@ -276,10 +380,17 @@ FV.Import = (() => {
 
   // Files -> a suggested configuration (everything the dialog lets you change).
   function guess(tables, meta) {
+    tables = tables.flatMap((T) => T.parts || [T]);
     const cfg = { tables, meta: meta || {}, time: [], acc: null, gyro: null, alt: null, state: null, events: null, tab: null, axis: "auto", title: "" };
     tables.forEach((T, f) => {
-      const ti = T.head.findIndex((h) => role(h)?.r === "time");
-      const tc = ti >= 0 ? ti : 0;
+      // The first time column with numbers in it; failing that, one written as clock times.
+      const tcs = T.head.map((h, j) => (role(h)?.r === "time" ? j : -1)).filter((j) => j >= 0), textual = (j) => T.str[j] && T.cols[j].filter(Number.isFinite).length < T.n / 2;
+      const tc = tcs.find((j) => !textual(j)) ?? tcs[0] ?? 0;
+      if (textual(tc)) {
+        T.cols[tc] = clockTimes(T.str[tc]); T.str[tc] = null;
+        cfg.time[f] = { col: tc, unit: "s" };
+        return;
+      }
       cfg.time[f] = { col: tc, unit: unitName(TIME_UNITS, timeScale(T.head[tc], T.cols[tc])) };
     });
     const pick = (fn) => {
@@ -319,6 +430,7 @@ FV.Import = (() => {
       // Pressure beats a computed altitude column only when there is no altitude.
       if (ja >= 0) return { file: f, col: ja, kind: "alt", score: 2e9 + T.n - (/agl/.test(T.head[ja].toLowerCase()) ? 1e6 : 0) };
       if (jp >= 0) return { file: f, col: jp, kind: "pressure", score: 1e9 + T.n };
+      if (T.named === false && T.head.length === 2) return { file: f, col: 1, kind: "alt", score: T.n }; // no names, two columns: time and altitude
       return null;
     });
     if (cfg.alt) {
@@ -333,7 +445,7 @@ FV.Import = (() => {
       }
     }
     cfg.state = pick((T, f) => {
-      const j = T.head.findIndex((h) => role(h)?.r === "state");
+      const js = T.head.map((h, i) => (role(h)?.r === "state" ? i : -1)).filter((i) => i >= 0), j = js.find((i) => T.str[i]) ?? js[0] ?? -1; // words over numbers
       return j >= 0 && !T.head.some((h) => role(h)?.r === "event") ? { file: f, col: j, score: T.n } : null;
     });
     cfg.tab = pick((T, f) => {
@@ -440,10 +552,12 @@ FV.Import = (() => {
     const T = cfg.tables[file], tc = cfg.time[file], ts = TIME_UNITS[tc.unit], tv = T.cols[tc.col];
     const idx = [];
     for (let i = 0; i < T.n; i++) if (Number.isFinite(tv[i]) && cols.every((j) => j == null || Number.isFinite(T.cols[j][i]))) idx.push(i);
-    // Segments split where the clock goes backwards by more than a second (a logger reset).
+    // Segments split where the clock goes backwards by more than a second (a logger reset). One stray
+    // row from later in the log is not a reset: the clock carries on from the row before it.
+    const back = (k) => (tv[idx[k]] - tv[idx[k - 1]]) * ts < -1 && !(k > 1 && tv[idx[k]] >= tv[idx[k - 2]]);
     const segs = [];
     let a = 0;
-    for (let k = 1; k <= idx.length; k++) if (k === idx.length || (tv[idx[k]] - tv[idx[k - 1]]) * ts < -1) { segs.push(idx.slice(a, k)); a = k; }
+    for (let k = 1; k <= idx.length; k++) if (k === idx.length || back(k)) { segs.push(idx.slice(a, k)); a = k; }
     let best = segs[0] || [], bestR = -1;
     if (segs.length > 1) for (const s of segs) {
       let r;
@@ -625,7 +739,17 @@ FV.Import = (() => {
       const ev = cfg.events ? readEvents(cfg).find((e) => e.event === "launch") : null;
       if (ev) { tLaunch = ev.t; launchFrom = "events"; }
     }
-    if (tLaunch == null) throw new Error(notFlight("there's no 3 g push on the accelerometer and no climb of more than 10 m"));
+    if (tLaunch == null) {
+      const v = finiteVals(alt), r = quantile(v, 0.99) - quantile(v, 0.01);
+      if (r < 10) throw new Error(`This log has no flight in it: the altitude stays within ${Math.max(1, Math.ceil(r))} m from start to end${derivedAcc ? "" : ", and the accelerometer never sees a 3 g push"}. If that's wrong, check the altitude column and its unit under Adjust columns.`);
+      throw new Error(notFlight(`there's no climb of more than 10 m${derivedAcc ? "" : " and no 3 g push on the accelerometer"}`));
+    }
+    // Some altimeters take gravity out of a single axis: it reads about 0 on the pad instead of 1 g.
+    if (cfg.acc && !derivedAcc && (cfg.acc.cols[0] == null || cfg.acc.cols[1] == null)) {
+      const pad = [];
+      for (let i = 0; i < ti.length && ti[i] < tLaunch - 0.2; i++) pad.push(az[i]);
+      if (pad.length >= 10 && Math.abs(median(pad)) < 0.3 * G) { az = az.map((v) => v + G); notes.push("The accelerometer reads 0 on the pad, so 1 g was added."); }
+    }
     if (launchFrom === "altitude" && !derivedAcc) notes.push("Launch found from the altitude.");
 
     // Ground reference: mean altitude over the 5 s before launch.
@@ -829,7 +953,7 @@ FV.Import = (() => {
     };
     if (hasGyro) { stats.max_spin_dps = maxSpin; stats.gyro_bias_dps = att.bias; stats.pad_tilt_deg = att.padTilt; }
 
-    notes.unshift(`From ${cfg.tables.map((T) => T.name).join(", ")}.`);
+    notes.unshift(`From ${[...new Set(cfg.tables.map((T) => T.name))].join(", ")}.`);
     if (!hasGyro) notes.push("No gyro, so the rocket's angle and its sideways drift in the 3D view are estimates: a near-vertical launch, tipping over at apogee.");
 
     const rel = (t) => Float64Array.from(t, (v) => v - tLaunch), f32 = (a) => Float32Array.from(a);
@@ -926,19 +1050,22 @@ FV.Import = (() => {
 
   // ------------------------------------------------------------------ reading dropped files
   // FileList / File[] -> { tables, meta }. Folders dropped from Explorer arrive as files with paths.
+  const LOG_EXT = /\.(csv|txt|tsv|log|dat|pf2|asc|prn)$/i;
   async function readFiles(files, onProgress) {
     const tables = [];
     let meta = null;
-    const logs = files.filter((f) => /\.(csv|txt|tsv|log|dat)$/i.test(f.name)), total = logs.reduce((s, f) => s + f.size, 0) || 1;
+    // Known extensions; if there are none, whatever else was chosen, as altimeters use their own (.pf2).
+    const other = /\.(ork|json|zip|png|jpe?g|gif|pdf|mp4|mov|xlsx?|docx?|exe|bin)$/i, known = files.filter((f) => LOG_EXT.test(f.name));
+    const logs = known.length ? known : files.filter((f) => !other.test(f.name)), total = logs.reduce((s, f) => s + f.size, 0) || 1;
     let before = 0;
     for (const f of files) {
       if (/\.json$/i.test(f.name)) { try { meta = JSON.parse(await f.text()); } catch (e) { throw new Error(`${f.name}: not valid JSON (${e.message})`); } continue; }
-      if (!/\.(csv|txt|tsv|log|dat)$/i.test(f.name)) continue;
+      if (!logs.includes(f)) continue;
       if (f.size > 4e9) throw new Error(`${f.name} is ${(f.size / 1e9).toFixed(1)} GB; the limit is 4 GB.`);
       tables.push(await parseLines(fileLines(f, (b) => onProgress && onProgress((before + b) / total)), f.name));
       before += f.size;
     }
-    if (!tables.length) throw new Error("No CSV files found (.csv, .txt, .tsv, .log or .dat).");
+    if (!tables.length) throw new Error("No logs found. Burnout reads text logs, such as .csv and .txt.");
     // Known file roles first, so imu.csv / baro.csv / status.csv / events.csv stay in their roles.
     const order = ["imu", "baro", "status", "events"];
     tables.sort((a, b) => rank(a) - rank(b));
@@ -946,5 +1073,5 @@ FV.Import = (() => {
     return { tables, meta };
   }
 
-  return { parseCSV, parseLines, guess, build, readFiles, role, TIME_UNITS, ACC_UNITS, GYRO_UNITS, ALT_UNITS, P_UNITS };
+  return { LOG_EXT, parseCSV, parseLines, guess, build, readFiles, role, TIME_UNITS, ACC_UNITS, GYRO_UNITS, ALT_UNITS, P_UNITS };
 })();
