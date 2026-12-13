@@ -47,7 +47,7 @@ FV.LoadUI = class {
     const orks = files.filter((f) => /\.ork$/i.test(f.name)), logs = files.filter((f) => !/\.ork$/i.test(f.name));
     if (orks.length) {
       try { await this.takeOrk(orks[0]); } catch (e) { this.err.textContent = e.message; this.ork = null; this.orkbox.hidden = true; this.btn.disabled = true; return; }
-      if (!logs.some((f) => /\.(csv|txt|tsv|log|dat)$/i.test(f.name))) { this.cfg = null; this.found.hidden = this.adjust.hidden = true; return; }
+      if (!logs.some((f) => FV.Import.LOG_EXT.test(f.name))) { this.cfg = null; this.found.hidden = this.adjust.hidden = true; return; }
       files = logs;
     }
     try {
@@ -102,17 +102,17 @@ FV.LoadUI = class {
         if (f0 != null && f !== f0) return;
         T.head.forEach((name, j) => {
           const v = f + ":" + j;
-          h += `<option value="${v}"${sel === v ? " selected" : ""}>${tables.length > 1 && f0 == null ? esc(T.name) + " › " : ""}${esc(name)}</option>`;
+          h += `<option value="${v}"${sel === v ? " selected" : ""}>${tables.length > 1 && f0 == null ? esc(T.label || T.name) + " › " : ""}${esc(name)}</option>`;
         });
       });
       return h;
     };
     const opts = (obj, sel) => Object.keys(obj).map((k) => `<option${k === sel ? " selected" : ""}>${esc(k)}</option>`).join("");
     const fc = (o, j) => (o && o.cols ? (o.cols[j] == null ? "" : o.file + ":" + o.cols[j]) : "");
-    let h = `<p class="files">${tables.map((T) => `${esc(T.name)}: ${T.n.toLocaleString()} rows`).join(" · ")}</p><table>`;
+    let h = `<p class="files">${tables.map((T) => `${esc(T.label || T.name)}: ${T.n.toLocaleString()} rows`).join(" · ")}</p><table>`;
     h += `<tr><td>Title</td><td><input type="text" id="m_title" value="${esc(c.title)}"></td></tr>`;
     tables.forEach((T, f) => {
-      h += `<tr><td>Time${tables.length > 1 ? " (" + esc(T.name) + ")" : ""}</td><td><select id="m_t${f}">${colOpts(f + ":" + c.time[f].col, f).replace('<option value="">none</option>', "")}</select>
+      h += `<tr><td>Time${tables.length > 1 ? " (" + esc(T.label || T.name) + ")" : ""}</td><td><select id="m_t${f}">${colOpts(f + ":" + c.time[f].col, f).replace('<option value="">none</option>', "")}</select>
         <select id="m_tu${f}">${opts(I.TIME_UNITS, c.time[f].unit)}</select></td></tr>`;
     });
     h += `<tr><td>Altitude or pressure</td><td><select id="m_alt">${colOpts(c.alt ? c.alt.file + ":" + c.alt.col : "")}</select>

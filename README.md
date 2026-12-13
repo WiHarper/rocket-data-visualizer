@@ -57,6 +57,8 @@ On flights above 2.5 km, Highlights uses the tripod only for liftoff, because th
 
 Drop files anywhere on the page. You need a time column and an altitude or pressure column. Burnout guesses columns and units from the names and the numbers, shows what it found, and lets you change it under **Adjust columns**. Files can be up to 4 GB. The flight is cut to 5 s before launch through 5 s after landing.
 
+**Layouts.** Load the file as your altimeter or its software saved it. Commas, semicolons, tabs or spaces between columns all work, and so do decimal commas, units on their own row or in the cells, clock times, lines of text above the table, and Featherweight Raven exports, where each channel has its own time column. The log has to be text: a spreadsheet or a raw binary download needs exporting as CSV first.
+
 **Units.** If the file doesn't say whether altitude is in metres or feet, Burnout looks at the coast to apogee. A coasting rocket slows at about 9.8 m/s², which is 32 in feet. The flight's notes (under **About**) say when the unit was guessed.
 
 **Barometer-only logs.** A barometer gives height and nothing else, so the 3D view adds a plausible path: a launch 1.5° off vertical, tipping over at apogee, then a slow drift under the parachute. It never shows in the charts or readouts. Acceleration is worked out from the altitude and is rough.
