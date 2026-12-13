@@ -469,7 +469,7 @@ FV.Import = (() => {
   function checkFlight(t, agl, tLaunch, tApo, apo, vz) {
     const up = tApo - tLaunch, m = (v) => Math.round(v).toLocaleString("en-US");
     if (!(apo > 5)) throw new Error(notFlight("apart from spikes, the altitude never rises more than 5 m"));
-    if (apo > 200000) throw new Error(notFlight(`it peaks at ${m(apo / 1000)} km`));
+    if (apo > 1e6) throw new Error(notFlight(`it peaks at ${m(apo / 1000)} km`));
     // 2h/t2 is the steady acceleration that covers the climb in that time.
     if (up < 0.3 || (2 * apo) / (up * up) > 150 * G) throw new Error(notFlight(`it climbs ${m(apo)} m in ${up.toFixed(2)} s`));
     // Falling: even without air it takes sqrt(2h/g). The first time it is back below a tenth of the height.
@@ -483,8 +483,8 @@ FV.Import = (() => {
     for (let i = 1; i < step.length; i++) travel += Math.abs(step[i] - step[i - 1]);
     if (travel > 8 * apo + 60) throw new Error(notFlight("the altitude jumps up and down all the way through, like noise"));
     let fast = 0;
-    for (const v of vz) if (Math.abs(v) > 3500) fast++;
-    if (fast > 0.01 * vz.length) throw new Error(notFlight("parts of it move faster than 3,500 m/s"));
+    for (const v of vz) if (Math.abs(v) > 5000) fast++;
+    if (fast > 0.01 * vz.length) throw new Error(notFlight("parts of it move faster than 5,000 m/s"));
   }
 
   // Drogue, then main: the descent as two straight lines. Returns the time it slows down, or null unless

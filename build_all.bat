@@ -1,5 +1,5 @@
 @echo off
-rem Rebuild the synthetic flight bundle (flights\synthetic.js) from data\synthetic\.
+rem Rebuild the synthetic flight bundle (flights\demo.js) from data\synthetic\.
 rem   build_all.bat            rebuild the bundle (fast)
 rem   build_all.bat regen      also regenerate the synthetic flight data
 setlocal

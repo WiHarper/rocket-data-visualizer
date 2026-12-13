@@ -1,17 +1,18 @@
-"""Generate a synthetic flight on an Estes Cosmic Cargo (C6-5), in the flightviz CSV format.
+"""Generate the demo flight, in the flightviz CSV format: an L1 certification sort of flight on an H motor.
 
     python prep/make_synthetic.py <out_dir> [--replay <replay.exe>] [--seed 7]
 
-Not real data. It exists so the gyro/attitude features can be built before real flights.
+Not real data, and no particular rocket or motor.
 - Ascent: 6-DOF rigid body (thrust curve, drag, normal force, weathercocking into a 3 m/s wind,
-  fin-cant roll, small turbulence) launched off a 1 m rod tilted 4 deg.
-- Ejection 1.0 s after apogee (a C6-5 delay chosen by the spec rule), 0.8 s tumble, then hanging under a 12" chute (~4.6 m/s) with a
+  fin-cant roll, small turbulence) launched off a 1.8 m rail tilted 2.5 deg. 66 mm x 1.22 m, 1.4 kg.
+- Ejection 1.0 s after apogee, 0.8 s tumble, then hanging under one parachute (~5.7 m/s) with a
   damped swing and slow spin; lands, falls over and lies still.
-- Sensors as the flight computer logs them: IMU 960 Hz (120 Hz averaged for the 2 s pre-trigger), +/-32 g and
-  +/-4000 dps int16 quantisation, noise, bias, motor vibration; BMP581 at 100 Hz with noise and
-  a small static-port (dynamic pressure) error; status at 10 Hz.
+- Sensors as a flight computer logs them: IMU 200 Hz to 3 s after the ejection and 50 Hz under the
+  parachute (averages of a 1000 Hz simulation), +/-32 g and +/-4000 dps int16 quantisation, noise,
+  bias, motor vibration; barometer at 50 Hz with noise and a small static-port (dynamic pressure)
+  error; status at 10 Hz. The log ends 5 s after landing. Small on purpose: it is the first thing the page loads.
 - Flight-logic states/events: the flight computer's own flight logic, run on this data by replay.exe at
-  100 Hz (accel averaged), if found. PYRO_ENABLED = 0, so pyro events say "gate not driven".
+  100 Hz (accel averaged), if found.
 """
 import argparse
 import csv
@@ -24,24 +25,23 @@ from pathlib import Path
 import numpy as np
 
 G = 9.80665
-FS = 960.0
+FS = 1000.0
 DEFAULT_REPLAY = Path.home() / "Documents/KiCad/10.0/projects/TinyFC V2/firmware/test/build/replay.exe"
 
-# Estes C6 thrust curve (s, N), standard RASP points. Total impulse ~8.8 N s.
-C6 = np.array([(0, 0), (0.031, 0.946), (0.092, 4.826), (0.139, 9.936), (0.192, 14.09), (0.209, 11.446),
-               (0.231, 7.381), (0.248, 6.151), (0.292, 5.489), (0.37, 4.921), (0.475, 4.448), (0.671, 4.258),
-               (0.702, 4.542), (0.723, 4.164), (0.85, 4.448), (1.063, 4.353), (1.211, 4.353), (1.242, 4.069),
-               (1.303, 4.258), (1.468, 4.353), (1.656, 4.448), (1.821, 4.448), (1.834, 2.933), (1.847, 1.325),
-               (1.86, 0)])
-T_BURN = C6[-1, 0]
+# A made-up H motor (s, N): about 170 N s in 1.35 s, 126 N on average.
+MOTOR = np.array([(0, 0), (0.02, 95), (0.05, 158), (0.12, 150), (0.3, 152), (0.55, 154), (0.8, 146), (1.0, 128),
+                  (1.12, 108), (1.2, 70), (1.27, 28), (1.35, 0)], float)
+T_BURN = MOTOR[-1, 0]
 
-M_DRY = 0.068 + 0.013          # rocket + flight computer + battery + empty motor case, kg
-M_PROP = 0.0124
-LEN, RAD = 0.424, 0.0124
+M_DRY, M_PROP = 1.30, 0.095    # rocket with the empty motor, and the propellant, kg
+LEN, RAD = 1.22, 0.033
 AREA = np.pi * RAD ** 2
-CD, CNA, MARGIN = 0.75, 10.0, 0.037     # drag coeff, normal-force slope /rad, CP behind CG (m)
+CD, CNA, MARGIN = 0.62, 10.0, 0.10      # drag coeff, normal-force slope /rad, CP behind CG (m)
+DAMP, TURB = 3.6e-3, 5e-3               # pitch damping (N m per rho V w), turbulence (N m)
+ROLL_F, ROLL_D, I_ROLL = 5e-6, 1e-4, 1.5e-3   # fin-cant roll: forcing, damping, inertia
 RHO = 1.2
-ROD = 0.9
+ROD = 1.8
+SINK = 5.7                              # under the parachute, m/s
 T_LAUNCH_MCU = 61.234                   # MCU clock at first motion (s since power-on)
 
 
@@ -76,27 +76,27 @@ def slerp(a, b, s):
 
 
 def thrust(t):
-    return float(np.interp(t, C6[:, 0], C6[:, 1], left=0, right=0))
+    return float(np.interp(t, MOTOR[:, 0], MOTOR[:, 1], left=0, right=0))
 
 
-IMP = float(np.sum(np.diff(C6[:, 0]) * (C6[1:, 1] + C6[:-1, 1]) / 2))
-CUM = np.r_[0, np.cumsum(np.diff(C6[:, 0]) * (C6[1:, 1] + C6[:-1, 1]) / 2)]
+IMP = float(np.sum(np.diff(MOTOR[:, 0]) * (MOTOR[1:, 1] + MOTOR[:-1, 1]) / 2))
+CUM = np.r_[0, np.cumsum(np.diff(MOTOR[:, 0]) * (MOTOR[1:, 1] + MOTOR[:-1, 1]) / 2)]
 
 
 def mass(t):
-    return M_DRY + M_PROP * (1 - float(np.interp(t, C6[:, 0], CUM)) / IMP)
+    return M_DRY + M_PROP * (1 - float(np.interp(t, MOTOR[:, 0], CUM)) / IMP)
 
 
 def simulate(rng):
-    """Truth at 960 Hz from T-30 s to T+125 s: time, position, velocity, attitude quaternion, events."""
-    t = np.arange(-30.0, 125.0, 1 / FS)
+    """Truth at 1000 Hz from T-30 s to T+160 s: time, position, velocity, attitude quaternion, events."""
+    t = np.arange(-30.0, 160.0, 1 / FS)
     n = len(t)
     pos, vel, q = np.zeros((n, 3)), np.zeros((n, 3)), np.zeros((n, 4))
     spikes = np.zeros((n, 3))            # extra body-frame specific force (shocks)
 
-    # Pad: rod tilted 4 deg towards azimuth 60 deg; board heading on the rod arbitrary (37 deg).
+    # Pad: rail tilted 2.5 deg towards azimuth 60 deg; board heading on the rod arbitrary (37 deg).
     tilt_axis = np.array([-np.sin(np.radians(60)), np.cos(np.radians(60)), 0])
-    q_pad = qmul(qaxis(tilt_axis, np.radians(4)), qaxis([0, 0, 1], np.radians(37)))
+    q_pad = qmul(qaxis(tilt_axis, np.radians(2.5)), qaxis([0, 0, 1], np.radians(37)))
     wind = np.array([3.0 * np.cos(np.radians(200)), 3.0 * np.sin(np.radians(200)), 0.0])
     gust = np.zeros(3)
 
@@ -113,7 +113,7 @@ def simulate(rng):
     while t[k] < t_ej:
         tk = t[k] - 0.0
         m = mass(tk)
-        I = np.array([m * LEN ** 2 / 12, m * LEN ** 2 / 12, 0.5 * m * RAD ** 2])
+        I = np.array([m * LEN ** 2 / 12, m * LEN ** 2 / 12, I_ROLL])
         R = rotm(qq)
         zb = R[:, 2]
         gust += (-gust / 2.0) * dt + 0.8 * np.sqrt(2 * dt / 2.0) * rng.standard_normal(3) * np.r_[1, 1, 0.3]
@@ -127,11 +127,11 @@ def simulate(rng):
             fn_b = -qd * AREA * CNA * np.r_[vb[0], vb[1], 0.0]
             F += R @ fn_b
             tau = np.cross([0, 0, -MARGIN], fn_b)
-            tau += -6.1e-5 * RHO * V * np.r_[w[0], w[1], 0] * 1.2
-            tau[2] += 1.24e-7 * qd - 3.1e-7 * RHO * V * w[2]
+            tau += -DAMP * RHO * V * np.r_[w[0], w[1], 0]
+            tau[2] += ROLL_F * qd - ROLL_D * RHO * V * w[2]
         else:
             tau = np.zeros(3)
-        turb += (-turb / 0.05) * dt + 4e-5 * np.sqrt(2 * dt / 0.05) * rng.standard_normal(3) * np.r_[1, 1, 0.05]
+        turb += (-turb / 0.05) * dt + TURB * np.sqrt(2 * dt / 0.05) * rng.standard_normal(3) * np.r_[1, 1, 0.05]
         tau = tau + turb * min(1.0, V / 30)
         a = F / m + np.r_[0, 0, -G]
         if on_rod:
@@ -189,7 +189,7 @@ def simulate(rng):
             if s < 0.6:
                 qp = slerp(q_open, qp, 0.5 - 0.5 * np.cos(np.pi * s / 0.6))
             qq = qp
-            target = np.r_[wind[0], wind[1], -4.6]
+            target = np.r_[wind[0], wind[1], -SINK]
             v = v + (target - v) * min(1.0, dt / 0.4)
         p = p + v * dt
         if p[2] <= 0:
@@ -239,7 +239,7 @@ def sensors(rng, t, pos, vel, q, spikes, land_k):
     w = body_rates(t, q)
 
     # Motor vibration (scaled by thrust) and aero buffeting.
-    th = np.array([thrust(x) for x in t]) / 14.09
+    th = np.array([thrust(x) for x in t]) / MOTOR[:, 1].max()
     vib = np.zeros((n, 3))
     for fr, amp in ((187.0, 0.9), (263.0, 0.6), (411.0, 0.4)):
         vib += amp * G * np.sin(2 * np.pi * fr * t[:, None] * (1 + 0.01 * rng.standard_normal(3)) + rng.uniform(0, 6.3, 3))
@@ -260,7 +260,7 @@ def sensors(rng, t, pos, vel, q, spikes, land_k):
     alt = np.interp(tb, t, pos[:, 2]) + 182.0
     p = 101800.0 * (1 - alt / 44330.77) ** (1 / 0.190263)
     qd = 0.5 * RHO * np.interp(tb, t, speed) ** 2
-    p -= 0.02 * qd
+    p -= 0.004 * qd
     p += rng.standard_normal(len(tb)) * 1.2
     temp = 23.5 + 0.004 * (tb - tb[0]) + rng.standard_normal(len(tb)) * 0.01
     return f, w, tb, p, temp
@@ -276,7 +276,7 @@ def main():
     t, pos, vel, q, spikes, ev, q_pad, land_k = simulate(rng)
     k_ej = int(np.searchsorted(t, ev["ejection"]))
     p_ej = np.zeros(len(t))
-    p_ej[k_ej:k_ej + 96] = 40.0           # ejection gas puff in the bay: +40 Pa for 0.1 s
+    p_ej[k_ej:k_ej + 100] = 40.0           # ejection gas puff in the bay: +40 Pa for 0.1 s
     f, w, tb, p, temp = sensors(rng, t, pos, vel, q, spikes, land_k)
     p += np.interp(tb, t, p_ej)
 
@@ -289,29 +289,27 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    # Logged window: 2 s pre-trigger at 120 Hz (mean of 8), then 960 Hz until trigger + 120 s.
+    # Logged: from 2 s before launch to 5 s after landing, averaged from the simulation's 1000 Hz.
     t_trig = 0.05
-    pre = (t >= t_trig - 2.0) & (t < t_trig)
-    ipre = np.flatnonzero(pre)
-    ipre = ipre[: len(ipre) // 8 * 8].reshape(-1, 8)
-    post = (t >= t_trig) & (t < t_trig + 120)
+    t_slow, t_end = ev["ejection"] + 3.0, ev["landing"] + 5.0
+    k0, k1, k2 = (int(np.searchsorted(t, x)) for x in (t_trig - 2.0, t_slow, t_end))
+    blocks = [slice(k, k + 5) for k in range(k0, k1, 5)]
+    blocks += [slice(k, k + 20) for k in range(blocks[-1].stop, k2, 20)]
     with open(out / "imu.csv", "w", newline="") as fh:
         wr = csv.writer(fh)
         wr.writerow(["t_s", "ax", "ay", "az", "gx", "gy", "gz"])
-        for blk in ipre:
-            wr.writerow([f"{mcu[blk].mean():.6f}", *(f"{x:.4f}" for x in f[blk].mean(0)), *(f"{x:.5f}" for x in w[blk].mean(0))])
-        for k in np.flatnonzero(post):
-            wr.writerow([f"{mcu[k]:.6f}", *(f"{x:.4f}" for x in f[k]), *(f"{x:.5f}" for x in w[k])])
-    bw = (tb >= t_trig - 2.0) & (tb < t_trig + 120)
+        for b in blocks:
+            wr.writerow([f"{mcu[b].mean():.6f}", *(f"{x:.4f}" for x in f[b].mean(0)), *(f"{x:.5f}" for x in w[b].mean(0))])
+    bw = np.flatnonzero((tb >= t_trig - 2.0) & (tb < t_end))
     with open(out / "baro.csv", "w", newline="") as fh:
         wr = csv.writer(fh)
         wr.writerow(["t_s", "pressure_pa", "temp_c"])
-        for k in np.flatnonzero(bw):
+        for k in bw[::2]:
             wr.writerow([f"{mcub[k]:.6f}", f"{p[k]:.2f}", f"{temp[k]:.2f}"])
 
     replay = Path(a.replay)
     if replay.exists():
-        run_flight_logic(replay, out, t, f, tb, mcub, p, t_trig)
+        run_flight_logic(replay, out, t, f, tb, mcub, p, t_trig, T_LAUNCH_MCU + t_end)
     else:
         print(f"replay.exe not found at {replay}: no status.csv / events.csv")
 
@@ -323,14 +321,14 @@ def main():
         "apogee_t": [T_LAUNCH_MCU + ev["apogee"] - 0.3, T_LAUNCH_MCU + ev["apogee"] + 0.3],
         "apogee_agl_m": [apo - 2.0, apo + 2.0],
         "landing_t": [T_LAUNCH_MCU + ev["landing"] - 1.0, T_LAUNCH_MCU + ev["landing"] + 1.0],
-        "descent_rate_mps": [-5.0, -4.2],
+        "descent_rate_mps": [-SINK - 0.4, -SINK + 0.4],
         "fl_apogee_t": [T_LAUNCH_MCU + ev["apogee"], T_LAUNCH_MCU + ev["apogee"] + 1.5],
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
     print(f"wrote {out}")
 
 
-def run_flight_logic(replay, out, t, f, tb, mcub, p, t_trig):
+def run_flight_logic(replay, out, t, f, tb, mcub, p, t_trig, t_stop):
     """Feed the real flight logic: 100 Hz, baro altitude + accel averaged over each 10 ms, from power-on."""
     alt = 44330.77 * (1 - (p / 101325.0) ** 0.190263)
     k = np.searchsorted(t, tb)
@@ -350,14 +348,14 @@ def run_flight_logic(replay, out, t, f, tb, mcub, p, t_trig):
     times = dict((k2, float(v)) for k2, v in re.findall(r"(launch|burnout|apogee|landed) (\d+\.\d+)", line))
     ev = [(v, k2 if k2 != "landed" else "landed", "", "") for k2, v in times.items()]
     ev += [(float(tp), "pyro", ms, 0) for tp, ms in re.findall(r"@(\d+\.\d+)/(\d+)ms", line)]
-    ev.sort()
+    ev = sorted(e for e in ev if e[0] < t_stop)
     with open(out / "events.csv", "w", newline="") as fh:
         wr = csv.writer(fh)
         wr.writerow(["t_s", "event", "value", "gate_driven"])
         for e in ev:
             wr.writerow([f"{e[0]:.3f}", e[1], e[2], e[3]])
     t0 = T_LAUNCH_MCU + t_trig - 2.0
-    m = (tr["t_s"] >= t0) & (tr["t_s"] < T_LAUNCH_MCU + t_trig + 120)
+    m = (tr["t_s"] >= t0) & (tr["t_s"] < t_stop)
     ts, st, agl = tr["t_s"][m], tr["state"][m].astype(int), tr["alt_agl_smoothed"][m]
     keep = np.r_[True, np.diff(np.floor(ts * 10)) > 0]       # 10 Hz, as the flight computer's status record
     with open(out / "status.csv", "w", newline="") as fh:
@@ -368,18 +366,13 @@ def run_flight_logic(replay, out, t, f, tb, mcub, p, t_trig):
 
 
 META = {
-    "id": "synthetic",
-    "title": "Synthetic flight",
-    "subtitle": "Simulated flight on a C6-5 motor (not real data)",
+    "id": "demo",
+    "title": "",
+    "subtitle": "",
     "rocket_note": "",
-    "notes": [
-        "SYNTHETIC: a 6-DOF simulation plus modelled flight-computer sensors, for building the viewer before real flights.",
-        "Altitude: simulated BMP581 pressure -> ISA altitude, minus the pad mean. Includes a small static-port error at speed.",
-        "Vertical speed: derived from baro (straight-line fit over +/-0.25 s).",
-        "Attitude: integrated from the gyro, starting from gravity on the pad. Roll and heading are relative, not absolute, and drift.",
-        "Horizontal position: from the IMU (no GPS or magnetometer), so its compass bearing is arbitrary.",
-        "Flight-logic states and events: the flight computer's own flight logic, run on this data on a PC, at 100 Hz. PYRO_ENABLED = 0: 'would have fired'.",
-    ],
+    "notes": ["Simulated, not a real flight."],
+    "rocket": {"name": "L1 rocket", "diameter_mm": 66, "length_mm": 1220, "nose_mm": 230, "payload_mm": 300, "coupler_mm": 10,
+               "fins": 4, "fin_root_mm": 210, "fin_tip_mm": 90, "fin_span_mm": 116, "fin_sweep_mm": 104, "scale": 2},
 }
 
 if __name__ == "__main__":

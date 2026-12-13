@@ -69,6 +69,7 @@ FV.LoadUI = class {
   // An OpenRocket design: its shape for the 3D rocket, and a choice of what to fly it on.
   async takeOrk(file) {
     const doc = await FV.Ork.read(file), spec = FV.Ork.design(doc), sims = FV.Ork.sims(doc), box = this.orkbox;
+    spec.file = file.name.replace(/\.ork$/i, "");
     this.ork = { spec, sims };
     const len = spec.stages.reduce((s, st) => s + FV.stageLen(st), 0), esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]), ok = sims.filter((s) => s.branch);
     const opts = ok.map((s, i) => `<option value="${sims.indexOf(s)}"${i ? "" : " selected"}>${esc(s.name)}${s.apogee ? ` (${Math.round(s.apogee).toLocaleString("en-US")} m)` : ""}</option>`).join("");
@@ -197,7 +198,7 @@ FV.LoadUI = class {
       if (!this.cfg) {
         // Only a design: one of its simulations, or the flight that is up.
         const v = document.getElementById("orkfly").value;
-        if (v === "now") this.app.flyOrk(); else this.app.showUpload(FV.Ork.flight(this.ork.sims[+v], this.ork.spec.name));
+        if (v === "now") this.app.flyOrk(); else this.app.showUpload({ ...FV.Ork.flight(this.ork.sims[+v], this.ork.spec.name), file: this.ork.spec.file });
         this.dlg.close();
         return;
       }

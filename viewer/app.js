@@ -39,13 +39,13 @@ class App {
       stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), theme: $("theme"), hbar: $("hbar"), bsound: $("bsound"),
       flight: $("flight"), speed: $("speed"), auto: $("auto"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
-      xview: $("xview"), xcam: $("xcam"), xslow: $("xslow"), xslowrow: $("xslowrow"), xviewhint: $("xviewhint"), xcamhint: $("xcamhint"), xtext: $("xtext"), xq: $("xq"), xres: $("xres"), xspp: $("xspp"), xspprow: $("xspprow"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
+      xview: $("xview"), xcam: $("xcam"), xslow: $("xslow"), xslowrow: $("xslowrow"), xviewhint: $("xviewhint"), xcamhint: $("xcamhint"), xtext: $("xtext"), xfast: $("xfast"), xres: $("xres"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
       modal: $("modal"), mtext: $("mtext"), mbar: $("mbar"), mstep: $("mstep"), mleft: $("mleft"), chartlist: $("chartlist"), mcancel: $("mcancel"),
       quality: $("quality"), qinfo: $("qinfo"), fnotes: $("fnotes"), loading: $("loading"), ltext: $("ltext"),
       xmp4: $("xmp4"), rocket: $("rocket"), evtab: $("evtab"),
     };
     this.el.speed = new FV.Seg(this.el.speed);
-    for (const k of ["xq", "xres", "xfps", "xspp"]) this.el[k] = new FV.Seg(this.el[k]);
+    for (const k of ["xres", "xfps"]) this.el[k] = new FV.Seg(this.el[k]);
     for (const k of ["xview", "xcam"]) this.el[k] = new FV.Seg(this.el[k]);
     this.el.cam = new FV.Seg(this.el.cam);
     if (!$("gate").hidden) return; // phone notice (viewer/gate.js)
@@ -56,6 +56,7 @@ class App {
   }
 
   fail(msg) {
+    if (document.getElementById("about")) this.homeAbout();
     this.el.loading.classList.remove("done");
     this.el.loading.innerHTML = `<div id="ltext"></div><div class="sub"></div>`;
     this.el.loading.firstChild.textContent = "The viewer can't start";
@@ -84,8 +85,8 @@ class App {
     const want = new URLSearchParams(location.search).get("flight");
     const rk = new URLSearchParams(location.search).get("rocket");
     this.urlRocket = ["classic", "delta", "tabs", "twostage"].includes(rk) ? rk : null;
-    // One built-in flight (synthetic); ?flight= can pick another bundle if one is added.
-    this.curId = want && list.includes(want) ? want : list.includes("synthetic") ? "synthetic" : list[0];
+    // The demo flight; ?flight= can pick another bundle.
+    this.curId = want && list.includes(want) ? want : list.includes("demo") ? "demo" : list[0];
     this.loader = new FV.LoadUI(this);
     if (!("VideoEncoder" in window)) { this.el.xmp4.disabled = true; this.el.xmp4.title = "MP4 export needs WebCodecs (a current Chrome or Edge)"; }
     this.qPref = localStorage.getItem("fv.quality") || "auto";
@@ -197,7 +198,7 @@ class App {
     const F = this.F, box = this.el.evtab, ov = F.overridden || [];
     const rows = [["launch", "Launch"], ["burnout", "Burnout"], ...(F.burns.length || F.drops.length ? this.stageKeys().map((k) => [k, this.stageName(k)]) : []), ["apogee", "Apogee"], ["eject", "Ejection"], ["shock", F.ev.main != null ? "Drogue open" : "Chute open"], ["main", "Main chute"], ["landing", "Landing"]];
     const cur = { ...F.ev, eject: F.ev.sep, shock: F.ev.shock };
-    box.innerHTML = "<tr><td></td><td class='auto'>detected</td><td class='auto'>in use</td><td></td></tr>";
+    box.innerHTML = "<tr><td></td><td class='head'>detected</td><td class='head'>in use</td><td></td></tr>";
     for (const [k, label] of rows) {
       const auto = F.evAuto[k], tr = document.createElement("tr");
       const fmt = (v) => (v == null ? "none" : v.toFixed(3));
@@ -222,7 +223,7 @@ class App {
       const d = FV.CHARTS.find((c) => c.key === k), here = C.has(k), li = document.createElement("li");
       li.draggable = true;
       li.className = here ? "" : "none";
-      li.innerHTML = `<span class="grip" aria-hidden="true">⠿</span><label><input type="checkbox"${C.off.has(k) ? "" : " checked"}> ${d.name}${here ? "" : ` <span class="hint">not in this log</span>`}</label>
+      li.innerHTML = `<span class="grip" aria-hidden="true">⠿</span><label><input type="checkbox"${C.off.has(k) ? "" : " checked"}> ${d.name}${here ? "" : ` <span class="hint">(not in this log)</span>`}</label>
         <button class="up" title="Move up" aria-label="Move ${d.name} up">↑</button><button class="dn" title="Move down" aria-label="Move ${d.name} down">↓</button>`;
       li.querySelector("input").onchange = (e) => { if (e.target.checked) C.off.delete(k); else C.off.add(k); apply(); };
       const up = li.querySelector(".up"), dn = li.querySelector(".dn");
@@ -246,10 +247,22 @@ class App {
     this.scene.env.ready.then(() => this.scene.warm()).catch((e) => console.warn("warm-up", e)).then(() => {
       if (this.qPref === "auto") this.bench();
       if (window.fvLoading) fvLoading.done();
-      this.el.loading.classList.add("done");
-      setTimeout(() => (this.el.loading.hidden = true), 500);
+      const go = () => {
+        this.el.loading.classList.add("done");
+        setTimeout(() => { this.el.loading.hidden = true; this.homeAbout(); }, 500);
+      };
+      if (!window.fvLoading?.first) return go();
+      // First visit: the About text stays up until Start is pressed.
+      const b = document.getElementById("lstart");
+      this.el.ltext.hidden = true;
+      this.el.loading.querySelector(".lbar").hidden = true;
+      b.hidden = false;
+      b.focus({ preventScroll: true });
+      b.onclick = () => { b.onclick = null; b.blur(); try { localStorage.setItem("fv.seen", "1"); } catch (e) { /* storage blocked */ } go(); };
     });
   }
+  // The About text is written once, on the loading screen; afterwards it lives in the About panel.
+  homeAbout() { document.getElementById("aboutbody").append(document.getElementById("about")); }
 
   // ------------------------------------------------------------ quality
   setQ(i) {
@@ -353,8 +366,9 @@ class App {
     if (!long && this.tl.speed === 20) { this.el.speed.value = "1"; this.tl.speed = 1; }
     // Burnout is the program (the wordmark in the header); the flight's own name sits beside it.
     this.flightName = F.title;
-    document.title = this.curId === "synthetic" ? "Burnout" : F.title + " | Burnout";
+    document.title = F.title ? F.title + " | Burnout" : "Burnout";
     this.el.fnotes.replaceChildren(...[F.subtitle, ...(F.notes || []), F.rocket_note].filter(Boolean).map((n) => Object.assign(document.createElement("li"), { textContent: n })));
+    document.getElementById("thisflight").hidden = this.curId !== "upload";
     this.el.flight.textContent = this.flightName;
     this.buildEvents();
     this.buildChartList();
@@ -364,7 +378,7 @@ class App {
 
   // Size the stage. layout(): fill the window above the controls (responsive design size).
   // layout(cssW): the fixed 1280 x 720 export layout at cssW CSS px wide.
-  // ?flight=synthetic&t=1.2&win=boost|full|20|4|1|a,b&cam=chase|ground&chase=1&light=midday|golden&speed=0.1&auto=1
+  // ?flight=high&t=1.2&win=boost|full|20|4|1|a,b&cam=chase|ground&chase=1&light=midday|golden&speed=0.1&auto=1
   applyUrl() {
     const p = new URLSearchParams(location.search), el = this.el;
     if (p.has("speed")) { el.speed.value = p.get("speed"); this.tl.speed = +p.get("speed"); }
@@ -415,7 +429,8 @@ class App {
     this.render();
   }
 
-  render() {
+  // no3d: lay everything out for this moment, but leave drawing the 3D view to the caller.
+  render(no3d = false) {
     const F = this.F;
     if (!F) return;
     const t = Math.max(F.tMin, Math.min(F.tMax, this.tl.t));
@@ -423,7 +438,7 @@ class App {
     // Highlights: the camera this moment of the flight cuts to.
     if (this.tl.reel && !this.exporting) { const c = FV.liveCamAt(F, t); if (c !== this.scene.mode) this.scene.setMode(c, true); }
     if (this.scene.mode === "chase") r.chase = FV.chaseAt(F, t, +this.el.chase.value);
-    this.scene.update(r, t);
+    this.scene.update(r, t, no3d);
     this.charts.applyWindow(t);
     this.hud.draw(F, r, this);
     if (!this.exporting) {
@@ -511,12 +526,13 @@ class App {
   }
   exportView() { return FV.exportView(this.el.xview.value, this.el.xcam.value); }
 
-  // Cinematic export settings, or null for the normal (real-time quality) export.
-  cineOpts() {
-    const el = this.el;
-    // Cinematic: 16 or 64 renders averaged per frame (edges, soft shadows, sky light); no motion blur
-    // or depth of field.
-    return el.xq.value === "cine" ? { res: el.xres.value, spp: +el.xspp.value, blur: false, dof: false } : null;
+  // How an export is drawn. Videos: the wider scenery in steady light, 4 passes averaged per frame (clean
+  // edges, finer clouds). Pictures: 64 passes, with soft shadows and shaded sky light built up from them.
+  // Faster export: the live scenery in one pass, without the 65 MB download.
+  exportOpts(kind) {
+    const el = this.el, res = el.xres.value;
+    if (el.xfast.checked) return { res, fast: true };
+    return kind === "png" ? { res, spp: 64 } : { res, spp: 4, steady: true };
   }
 
   async runExport(kind) {
@@ -543,7 +559,7 @@ class App {
       el.mleft.textContent = est > 5400 ? `about ${(est / 3600).toFixed(1)} h left` : est > 90 ? `about ${Math.round(est / 60)} min left` : est > 10 ? `about ${Math.ceil(est / 5) * 5} s left` : "nearly done";
     };
     try {
-      const o = this.cineOpts(), v = this.exportView();
+      const o = this.exportOpts(kind), v = this.exportView();
       if (kind === "png") await ex.png(o, progress, v);
       else await ex.mp4(el.xrange.value, +el.xfps.value, progress, o, v, v.reel && el.xslow.checked);
     } catch (e) {
@@ -661,16 +677,13 @@ class App {
     document.getElementById("evreset").onclick = () => this.resetOverrides();
     el.xrange.onchange = el.xfps.onchange = () => this.updateExportInfo();
     const xq = () => {
-      const cine = el.xq.value === "cine";
-      if (!cine) el.xres.value = "1080p";
-      for (const b of el.xres.el.querySelectorAll("button")) b.disabled = !cine;
-      el.xspprow.hidden = !cine;
-      el.xqhint.textContent = cine
-        ? "Cinematic adds 3D ground, more plants, soft shadows and cloud shadows. It is slow: minutes for a few seconds of video. 64 samples look cleaner than 16 and take four times as long. The first one downloads about 65 MB of extra scenery."
-        : "Standard looks like the live view, in 1080p.";
+      el.xqhint.textContent = el.xfast.checked
+        ? "Uses the same scenery as the live view, with no extra download."
+        : "Draws extra scenery. The first export downloads about 65 MB for it.";
     };
-    el.xq.onchange = xq;
+    el.xfast.onchange = xq;
     xq();
+    document.getElementById("xff").hidden = !/firefox/i.test(navigator.userAgent);
     el.xview.onchange = el.xcam.onchange = el.xslow.onchange = () => this.updateExportInfo();
     document.getElementById("chartreset").onclick = () => { this.charts.resetPrefs(); this.buildChartList(); this.layout(); };
     // Panels are manual popovers (Firefox closes automatic ones when a dropdown opens): close them on
@@ -708,6 +721,7 @@ class App {
       if (this.qPref === "auto" && this.shown) this.rebench = setTimeout(() => { this.qCeil = FV.QUALITY.length - 1; this.qLocked = false; this.bench(); }, 600);
     });
     window.addEventListener("keydown", (e) => {
+      if (!el.loading.hidden) return;
       if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT" && e.target.type !== "range" || this.exporting || document.querySelector("dialog[open]")) return;
       if (e.code === "Space") { e.preventDefault(); this.playing ? this.pause() : this.play(); }
       else if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
@@ -715,7 +729,7 @@ class App {
         const d = (e.shiftKey ? 1 : this.F.imuHz > 200 ? 1 / 960 : 0.05) * (e.code === "ArrowRight" ? 1 : -1);
         this.pause();
         this.seek(this.tl.t + d);
-      } else if (e.key === "Home") this.seek(this.F.tMin);
+      } else if (e.key === "Home") this.seek(0);
       else if (e.key === "w" || e.key === "W") this.setChartWindow("full");
       else if (e.key === "f" || e.key === "F") this.toggleFullscreen();
       else if (e.key === "m" || e.key === "M") el.bsound.click();

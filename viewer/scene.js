@@ -69,6 +69,14 @@ FV.ROCKETS = {
     dims: { diameter_mm: 54, length_mm: 1220, nose_mm: 230, payload_mm: 280, coupler_mm: 8 },
     fin: { kind: "trap", root: 210, tip: 130, span: 110, sweep: 80, te: 0, notch: { s0: 0.313, s1: 0.687, chord: 38 } } },
 };
+// The airframe to draw for a flight. A flight's bundle can ask for the trapezoid-fin rocket in another size
+// (rocket.scale: the demo flight's is a 4 ft one).
+FV.airframe = function (model, rocket) {
+  const M = FV.ROCKETS[model] || FV.ROCKETS.classic, k = M === FV.ROCKETS.classic ? rocket?.scale || 1 : 1;
+  if (k === 1) return M;
+  const by = (o) => Object.fromEntries(Object.entries(o).map(([n, v]) => [n, typeof v === "number" ? v * k : v]));
+  return { ...M, dims: by(M.dims), fin: by(M.fin) };
+};
 // Fin thickness along the chord (u: 0 leading edge, 1 trailing edge), as a share of the thickest:
 // a rounded nose, full thickness 40% back, tapering to a blunt trailing edge.
 FV.finSection = (u) => (u < 0.4 ? Math.sqrt(Math.max(0, 1 - Math.pow((0.4 - u) / 0.4, 2.2))) : 1 - 0.65 * Math.pow((u - 0.4) / 0.6, 1.4));
@@ -362,9 +370,9 @@ FV.Scene = class {
   setFlight(F) {
     this.F = F;
     this.world.clear();
-    // Launch pad: the 2 ft rocket on a rod pad, the 4 ft ones on a pad half as big again with a rail.
+    // Launch pad: a 2 ft rocket on a rod pad, the 4 ft ones on a pad half as big again with a rail.
     this.spec = this.model === "ork" ? FV.orkSpec : this.model === "twostage" ? FV.TWO_STAGE : null;
-    const dims = (FV.ROCKETS[this.model] || FV.ROCKETS.classic).dims, tall = this.spec ? this.spec.stages.reduce((s, st) => s + FV.stageLen(st), 0) * 1000 : dims ? dims.length_mm : 0;
+    const dims = FV.airframe(this.model, F.rocket).dims, tall = this.spec ? this.spec.stages.reduce((s, st) => s + FV.stageLen(st), 0) * 1000 : dims ? dims.length_mm : 0;
     this.padK = tall > 900 ? 1.5 : 1;
     this.PAD = 0.3 * this.padK; // launch pad height (m): the blast plate the rocket sits on
     this.rocketDims = F.rocket;
@@ -492,7 +500,7 @@ FV.Scene = class {
   buildRocket(rk0) {
     if (this.spec) return this.buildStack(this.spec, this.drops.length);
     this.flames = []; this.boosters = []; this.BL = 0;
-    const mm = 0.001, M = FV.ROCKETS[this.model] || FV.ROCKETS.classic, rk = { ...rk0, ...M.dims };
+    const mm = 0.001, M = FV.airframe(this.model, rk0), rk = { ...rk0, ...M.dims };
     const R = (rk.diameter_mm / 2) * mm, L = rk.length_mm * mm;
     const nose = rk.nose_mm * mm, pay = rk.payload_mm * mm, cpl = rk.coupler_mm * mm;
     const body = L - nose - pay - cpl;
@@ -1665,20 +1673,24 @@ FV.Scene = class {
   // reaching much further, a camera range to match with lighter haze, sun shadows over a wider area
   // from a sharper map, and finer ambient occlusion. Soft shadow edges come from FV.Cinematic, which
   // moves the sun across its disc between samples.
-  setCinematicScene(on) {
-    if (!!this.cineOn === on) return;
+  // steady (videos): the wider scenery in the live view's light, which needs no averaging: the sky light
+  // comes from the sky picture and ambient occlusion, and the sun's shadows are softened in one pass.
+  setCinematicScene(on, steady = false) {
+    if (!!this.cineOn === on && (!on || this.steady === steady)) return;
     this.cineOn = on;
+    this.steady = steady = on && steady;
+    const sky = on && !steady;
     this.env.setCinematic(on);
     this.landY = this.env.groundY(this.landXZ[0], this.landXZ[1]);
     // Sky light with shadows (70% of the sky's light; the image-based light keeps 30%, and its
     // reflections), ground bounce, and cloud shadows on the sun.
     const E = this.env;
-    this.skyLight.visible = this.skyLight.castShadow = on;
+    this.skyLight.visible = this.skyLight.castShadow = sky;
     this.skyLight.color.setRGB(0.78, 0.86, 1.0);
-    this.bounce.visible = on;
+    this.bounce.visible = sky;
     this.bounce.groundColor.setRGB(0.34, 0.27, 0.19).multiplyScalar((E.skyIrr + E.sunIrr) * 0.7);
-    this.scene.environmentIntensity = on ? 0.3 : 1;
-    this.grade.uniforms.uSat.value = on ? 0.98 : 1.06; // (cinematic's light is richer by itself: this matches the live view)
+    this.scene.environmentIntensity = sky ? 0.3 : 1;
+    this.grade.uniforms.uSat.value = sky ? 0.98 : 1.06; // (cinematic's light is richer by itself: this matches the live view)
     this.shadeByClouds(this.scene);
     this.aoPass.updateGtaoMaterial({ samples: on ? 32 : 16 });
     // The motor flame casts shadows (rod, deflector, the rocket on the ground) at ignition.
@@ -1699,7 +1711,7 @@ FV.Scene = class {
     if (on && ks.mapSize.x !== skySize) { ks.mapSize.set(skySize, skySize); if (ks.map) { ks.map.dispose(); ks.map = null; } }
     Object.assign(ks.camera, { left: -50, right: 50, top: 50, bottom: -50 });
     ks.camera.updateProjectionMatrix();
-    if (this.smoke) { this.smoke.castShadow = on; this.smokeDepth.uPxO.value = pxm; }
+    if (this.smoke) { this.smoke.castShadow = sky; this.smokeDepth.uPxO.value = pxm; }
     this.renderer.shadowMap.needsUpdate = true;
     this.version++;
   }
@@ -1748,10 +1760,10 @@ FV.Scene = class {
 
   resize(wCss, hCss, dpr) {
     this.size = [wCss, hCss, dpr];
-    // Live: the quality level's resolution (supersampled at High) on top of MSAA. Cinematic export:
-    // output resolution (it jitters instead).
+    // Live: the quality level's resolution (supersampled at High) on top of MSAA. Exports with
+    // the wider scenery: output resolution (they jitter instead). Faster exports in 4K too.
     const m = this.q.mul;
-    this.renderer.setPixelRatio(this.cinematic ? dpr : Math.max(0.5, Math.min(3, m > 1 ? 3 : dpr, dpr * m)));
+    this.renderer.setPixelRatio(this.cinematic || this.oneToOne ? dpr : Math.max(0.5, Math.min(3, m > 1 ? 3 : dpr, dpr * m)));
     this.renderer.setSize(wCss, hCss, false);
     const pr = this.renderer.getPixelRatio();
     this.composer.setPixelRatio(pr);

@@ -1,23 +1,32 @@
 {
-  "id": "synthetic",
-  "title": "Synthetic flight",
-  "subtitle": "Simulated flight on a C6-5 motor (not real data)",
+  "id": "demo",
+  "title": "",
+  "subtitle": "",
   "rocket_note": "",
   "notes": [
-    "SYNTHETIC: a 6-DOF simulation plus modelled flight-computer sensors, for building the viewer before real flights.",
-    "Altitude: simulated BMP581 pressure -> ISA altitude, minus the pad mean. Includes a small static-port error at speed.",
-    "Vertical speed: derived from baro (straight-line fit over +/-0.25 s).",
-    "Attitude: integrated from the gyro, starting from gravity on the pad. Roll and heading are relative, not absolute, and drift.",
-    "Horizontal position: from the IMU (no GPS or magnetometer), so its compass bearing is arbitrary.",
-    "Flight-logic states and events: the flight computer's own flight logic, run on this data on a PC, at 100 Hz. PYRO_ENABLED = 0: 'would have fired'."
+    "Simulated, not a real flight."
   ],
+  "rocket": {
+    "name": "L1 rocket",
+    "diameter_mm": 66,
+    "length_mm": 1220,
+    "nose_mm": 230,
+    "payload_mm": 300,
+    "coupler_mm": 10,
+    "fins": 4,
+    "fin_root_mm": 210,
+    "fin_tip_mm": 90,
+    "fin_span_mm": 116,
+    "fin_sweep_mm": 104,
+    "scale": 2
+  },
   "truth": {
-    "rod_exit": 61.4527,
-    "ejection": 69.408,
-    "burnout": 63.094,
-    "landing": 117.3913,
-    "apogee": 68.4069,
-    "apogee_agl_m": 235.43
+    "rod_exit": 61.443,
+    "ejection": 71.949,
+    "burnout": 62.584,
+    "landing": 152.598,
+    "apogee": 70.949,
+    "apogee_agl_m": 472.49
   },
   "expected": {
     "launch_t": [
@@ -25,24 +34,24 @@
       61.334
     ],
     "apogee_t": [
-      68.10691666663287,
-      68.70691666663286
+      70.64900000004853,
+      71.24900000004853
     ],
     "apogee_agl_m": [
-      233.426254903816,
-      237.426254903816
+      470.4934911025886,
+      474.4934911025886
     ],
     "landing_t": [
-      116.3912916665883,
-      118.3912916665883
+      151.59800000014832,
+      153.59800000014832
     ],
     "descent_rate_mps": [
-      -5.0,
-      -4.2
+      -6.1000000000000005,
+      -5.3
     ],
     "fl_apogee_t": [
-      68.40691666663287,
-      69.90691666663287
+      70.94900000004853,
+      72.44900000004853
     ]
   }
 }
