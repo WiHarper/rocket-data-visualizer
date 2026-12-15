@@ -64,10 +64,10 @@ FV.ROCKETS = {
     fin: { kind: "trap", root: 230, tip: 40, span: 115, sweep: 190 } },
   // Tabs: set into a notch in each fin's trailing edge (flush, the fin's thickness), hinged at the
   // notch's forward edge; s0-s1 of the span, chord mm deep.
-  // Fins: a rectangle with a triangular leading edge (straight trailing edge and tip).
+  // Fins: flat plates (th mm thick) with a tapered leading edge, so a tab's few degrees show past the fin.
   tabs: { label: "Fins with roll tabs", base: "#f3f4f6", stripe: "#1f5cc4", accent: 0x1f5cc4, tabs: true, tabCol: 0xf3f4f6,
     dims: { diameter_mm: 54, length_mm: 1220, nose_mm: 230, payload_mm: 280, coupler_mm: 8 },
-    fin: { kind: "trap", root: 210, tip: 130, span: 110, sweep: 80, te: 0, notch: { s0: 0.313, s1: 0.687, chord: 38 } } },
+    fin: { kind: "trap", root: 210, tip: 130, span: 110, sweep: 80, te: 0, th: 10, flat: true, notch: { s0: 0.313, s1: 0.687, chord: 38 } } },
 };
 // The airframe to draw for a flight. A flight's bundle can ask for the trapezoid-fin rocket in another size
 // (rocket.scale: the demo flight's is a 4 ft one).
@@ -80,6 +80,8 @@ FV.airframe = function (model, rocket) {
 // Fin thickness along the chord (u: 0 leading edge, 1 trailing edge), as a share of the thickest:
 // a rounded nose, full thickness 40% back, tapering to a blunt trailing edge.
 FV.finSection = (u) => (u < 0.4 ? Math.sqrt(Math.max(0, 1 - Math.pow((0.4 - u) / 0.4, 2.2))) : 1 - 0.65 * Math.pow((u - 0.4) / 0.6, 1.4));
+// A flat plate: the leading edge tapered over the front 15% of the chord, full thickness from there back.
+FV.flatSection = (u) => (u < 0.15 ? 1 - Math.pow(1 - u / 0.15, 2) : 1);
 // One fin, in its own frame (x out from the axis, y along the body from the tail, z across): the airfoil
 // section above along the swept chord, with a rounded tip, and the notch a roll tab sits in.
 // plan(s), if given: how far the leading and trailing edges are behind the root's leading edge at share s of
@@ -88,12 +90,12 @@ FV.finEdges = ({ root, tip, sweep, fy, plan }) => {
   const le = fy + root;
   return { lead: (s) => (plan ? le - plan(s)[0] : le - sweep * s), trail: (s) => (plan ? le - plan(s)[1] : fy + (root - sweep - tip) * s) };
 };
-FV.finGeometry = function ({ x0, root, tip, span, sweep, fy, ft, notch, plan }) {
+FV.finGeometry = function ({ x0, root, tip, span, sweep, fy, ft, notch, plan, sec = FV.finSection }) {
   const pos = [], nor = [], idx = [], { lead, trail: teAt } = FV.finEdges({ root, tip, sweep, fy, plan }), NW = 26, cap = Math.min(0.5, (ft * 0.5) / span);
   // Point on the skin: s along the span, w from -1 (trailing edge, one side) through 0 (nose) to 1.
   const P = (s, w, end) => {
     const u = w * w * end, lx = lead(s), c = Math.max(1e-4, lx - teAt(s)), q = Math.max(0, (s - (1 - cap)) / cap);
-    return [x0 + s * span, lx - u * c, Math.sign(w) * ft * 0.5 * Math.min(1, c / (2.2 * ft)) * FV.finSection(u) * Math.sqrt(Math.max(0.0004, 1 - q * q))];
+    return [x0 + s * span, lx - u * c, Math.sign(w) * ft * 0.5 * Math.min(1, c / (2.2 * ft)) * sec(u) * Math.sqrt(Math.max(0.0004, 1 - q * q))];
   };
   const strip = (s0, s1, cut, NSp) => {
     const base = pos.length / 3, W = 2 * NW + 1;
@@ -121,7 +123,7 @@ FV.finGeometry = function ({ x0, root, tip, span, sweep, fy, ft, notch, plan }) 
     // The notch's two side walls.
     for (const [s, sg] of [[notch.s0, 1], [notch.s1, -1]]) {
       const base = pos.length / 3, c = lead(s) - teAt(s), u0 = 1 - notch.chord / c, N = 6;
-      for (let i = 0; i <= N; i++) { const u = u0 + ((1 - u0) * i) / N, h = ft * 0.5 * FV.finSection(u); for (const z of [-h, h]) { pos.push(x0 + s * span, lead(s) - u * c, z); nor.push(sg, 0, 0); } }
+      for (let i = 0; i <= N; i++) { const u = u0 + ((1 - u0) * i) / N, h = ft * 0.5 * sec(u); for (const z of [-h, h]) { pos.push(x0 + s * span, lead(s) - u * c, z); nor.push(sg, 0, 0); } }
       for (let i = 0; i < N; i++) { const a = base + 2 * i; if (sg > 0) idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); else idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     }
   }
@@ -132,14 +134,14 @@ FV.finGeometry = function ({ x0, root, tip, span, sweep, fy, ft, notch, plan }) 
   return g;
 };
 // Both fillets of one fin, in the fin's frame (x out, y along the axis from the tail, z across).
-FV.filletGeometry = function ({ R, rf, x0, root, tip, span, sweep, fy, ft, plan }) {
+FV.filletGeometry = function ({ R, rf, x0, root, tip, span, sweep, fy, ft, plan, sec = FV.finSection }) {
   const { lead, trail } = FV.finEdges({ root, tip, sweep, fy, plan }), rise = Math.max(1e-3, (lead(0) - lead(0.25)) / (0.25 * span)); // how fast the leading edge falls back, per metre out
   const NS = 96, NA = 14, pos = [], nor = [], idx = [], le = fy + root, ahead = rf * 1.2;
   // Half the fin's thickness at height x and station y, 0 in front of its (swept, rounded) leading edge.
   const half = (x, y) => {
     const s = Math.min(1, Math.max(0, (x - x0) / span)), lx = lead(s), d = lx - y;
     if (d <= 0) return 0;
-    return ft * 0.5 * FV.finSection(Math.min(1, d / Math.max(1e-4, lx - trail(s))));
+    return ft * 0.5 * sec(Math.min(1, d / Math.max(1e-4, lx - trail(s))));
   };
   for (const sd of [1, -1]) {
     const base = pos.length / 3;
@@ -559,8 +561,9 @@ FV.Scene = class {
     cyl(R, band, accent, body + cpl + pay - band / 2, hi);
     // Fins: an airfoil section in the model's planform, thicker on a bigger rocket (1.5 cm on the 4 ft
     // ones, about 9 mm on the 2 ft one).
-    const ft = Math.max(2 * mm, R * 0.555), fy = (M.fin.te || 0) * mm, f = M.fin;
-    const finDim = { x0: R * 0.9, root: f.root * mm, tip: f.tip * mm, span: f.span * mm + R * 0.1, sweep: f.sweep * mm, fy, ft };
+    // (A model can give its own thickness, th mm, and flat plates.)
+    const f = M.fin, ft = f.th ? f.th * mm : Math.max(2 * mm, R * 0.555), fy = (f.te || 0) * mm;
+    const finDim = { x0: R * 0.9, root: f.root * mm, tip: f.tip * mm, span: f.span * mm + R * 0.1, sweep: f.sweep * mm, fy, ft, sec: f.flat ? FV.flatSection : FV.finSection };
     const fg = FV.finGeometry({ ...finDim, notch: f.notch && { s0: f.notch.s0, s1: f.notch.s1, chord: f.notch.chord * mm } });
     // Fillets, as on a fin with tip-to-tip plies: a concave curve that leaves the body tube flush and runs
     // up into the fin's face, so the two read as one piece. In each section it is an arc of radius rf
@@ -579,9 +582,9 @@ FV.Scene = class {
         const tw = (n.s1 - n.s0) * span - 2 * gap, tc = n.chord * mm - gap;
         const pivot = new THREE.Group();
         pivot.position.set(finDim.x0 + ((n.s0 + n.s1) / 2) * span, fy + n.chord * mm, 0);
-        // As thick as the fin around it: full at the hinge, thinning to the trailing edge.
+        // As thick as the fin around it (at the hinge and at the trailing edge).
         const tabG = new THREE.BoxGeometry(tw, tc, 1), tp = tabG.attributes.position, sMid = (n.s0 + n.s1) / 2, chord = finDim.root - finDim.sweep * sMid;
-        for (let k = 0; k < tp.count; k++) tp.setZ(k, tp.getZ(k) * ft * 1.03 * FV.finSection(1 - (tp.getY(k) > 0 ? (n.chord * mm) / chord : 0)));
+        for (let k = 0; k < tp.count; k++) tp.setZ(k, tp.getZ(k) * ft * 1.03 * finDim.sec(1 - (tp.getY(k) > 0 ? (n.chord * mm) / chord : 0)));
         tabG.computeVertexNormals();
         const plate = new THREE.Mesh(tabG, new THREE.MeshPhysicalMaterial({ color: M.tabCol, roughness: 0.4, clearcoat: 0.7, clearcoatRoughness: 0.2 }));
         plate.position.y = -tc / 2 - gap;
@@ -625,8 +628,8 @@ FV.Scene = class {
     pod.position.copy(out).multiplyScalar(R - fr * 0.1).setY(camY); pod.rotation.y = camA;
     hi.add(pod);
     // The picture is taken from a little further out than the lens is drawn, so it sees the fins' faces
-    // (and the tabs) at an angle, not edge-on.
-    const podOut = Math.max(2.6 * mm, R * 0.9);
+    // (and the tabs) at an angle, not edge-on; further out on the tab rocket, so the tabs show.
+    const podOut = M.tabs ? R * 2.2 : Math.max(2.6 * mm, R * 0.9);
     // Motor: casing poking out of the tail, nozzle, retainer hook; sized to the airframe (18 mm in a
     // 25 mm tube, scaled up for larger ones).
     cyl(R * 0.98, 2 * mm, dark, 1 * mm, lo, 48);
