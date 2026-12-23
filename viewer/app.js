@@ -36,7 +36,7 @@ class App {
   constructor() {
     const $ = (id) => document.getElementById(id);
     this.el = {
-      stage: $("stage"), c3d: $("c3d"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), theme: $("theme"), hbar: $("hbar"), bsound: $("bsound"),
+      stage: $("stage"), c3d: $("c3d"), vcv: $("vcv"), hud: $("hud"), play: $("play"), scrub: $("scrub"), marks: $("marks"), bfull: $("bfull"), theme: $("theme"), hbar: $("hbar"), bsound: $("bsound"),
       flight: $("flight"), speed: $("speed"), auto: $("auto"), cam: $("cam"), chase: $("chase"), light: $("light"), controls: $("controls"),
       xrange: $("xrange"), xfps: $("xfps"), xinfo: $("xinfo"),
       xview: $("xview"), xcam: $("xcam"), xquick: $("xquick"), xquickrow: $("xquickrow"), xviewhint: $("xviewhint"), xcamhint: $("xcamhint"), xtext: $("xtext"), xfast: $("xfast"), xres: $("xres"), xread: $("xread"), xsound: $("xsound"), xreadrow: $("xreadrow"), xqhint: $("xqhint"),
@@ -74,6 +74,7 @@ class App {
     this.hud = new FV.Hud(this.el.hud);
     this.exporter = new FV.Exporter(this);
     this.sound = new FV.Sound();
+    this.video = new FV.LaunchVideo(this);
     this.playing = false;
     this.exporting = false;
     this.cache = {};
@@ -275,6 +276,7 @@ class App {
   // Time a few Medium frames (readPixels waits for the GPU) and start Auto from what they say.
   bench() {
     const sc = this.scene, gl = sc.renderer.getContext(), px = new Uint8Array(4), ms = [];
+    this.force3d = true; // (also while a video covers it)
     this.setQ(FV.QUALITY_PRESETS.medium);
     for (let i = 0; i < 11; i++) {
       const t0 = performance.now();
@@ -283,6 +285,7 @@ class App {
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
       if (i >= 3) ms.push(performance.now() - t0);
     }
+    this.force3d = false;
     ms.sort((a, b) => a - b);
     const m = ms[ms.length >> 1];
     this.setQ(m < 7 ? 4 : m < 12 ? 3 : m < 22 ? 2 : m < 40 ? 1 : 0);
@@ -305,7 +308,7 @@ class App {
   // browser tidying up): it takes two bad windows out of three.
   adapt(dt) {
     // (Over half a second: the tab was hidden or the computer busy elsewhere, not the 3D view.)
-    if (this.qPref !== "auto" || !this.playing || this.exporting || !dt || dt > 0.5) { this.qSamples.length = 0; return; }
+    if (this.qPref !== "auto" || !this.playing || this.exporting || this.videoOn() || !dt || dt > 0.5) { this.qSamples.length = 0; return; }
     // Judge every 90 frames or 1.5 s, whichever comes first (a slow GPU can't wait 90 frames).
     this.qSamples.push(dt);
     const sum = this.qSamples.reduce((x, y) => x + y, 0);
@@ -421,6 +424,9 @@ class App {
     const pr = this.exporting ? devicePixelRatio : FV.pr();
     this.lastPr = pr;
     this.scene.resize(V.w * s, V.h * s, pr);
+    Object.assign(this.el.vcv.style, { left: V.x * s + "px", top: V.y * s + "px", width: V.w * s + "px", height: V.h * s + "px" });
+    this.el.vcv.width = Math.round(V.w * s * pr);
+    this.el.vcv.height = Math.round(V.h * s * pr);
     this.hud.resize(cssW, h, pr, s);
     st.style.setProperty("--s", s); // header controls scale with the stage
     Object.assign(this.el.hbar.style, { left: V.x * s + "px", top: V.y * s + "px", width: Math.max(120, V.w - 175) * s + "px" });
@@ -428,6 +434,10 @@ class App {
     this.buildMarks();
     this.render();
   }
+
+  // Whether the user's video is on screen: its camera is picked and it has footage of this moment. Where it
+  // has none, the 3D view shows, cut as in Highlights.
+  videoOn() { return !this.exporting && !this.force3d && this.el.cam.value === "video" && this.video.covers(this.tl.t); }
 
   // no3d: lay everything out for this moment, but leave drawing the 3D view to the caller.
   render(no3d = false) {
@@ -438,7 +448,10 @@ class App {
     // Highlights: the camera this moment of the flight cuts to.
     if (this.tl.reel && !this.exporting) { const c = FV.liveCamAt(F, t); if (c !== this.scene.mode) this.scene.setMode(c, true); }
     if (this.scene.mode === "chase") r.chase = FV.chaseAt(F, t, +this.el.chase.value);
-    this.scene.update(r, t, no3d);
+    const vid = this.videoOn();
+    this.el.vcv.hidden = !vid;
+    this.scene.update(r, t, no3d || vid);
+    if (vid) this.video.paint();
     this.charts.applyWindow(t);
     this.hud.draw(F, r, this);
     if (!this.exporting) {
@@ -455,10 +468,14 @@ class App {
       const t0 = this.tl.t;
       if (this.playing) {
         this.tl.advance(this.F, dt);
+        if (this.videoOn()) this.video.sync(t0);
         if (this.tl.t >= this.F.tMax) { this.tl.t = this.F.tMax; this.pause(); }
       }
+      const vid = this.videoOn();
+      if (!vid || !this.playing) this.video.sync(t0);
       this.renderOrRefine();
-      this.sound.update(this.F, this.tl.t, t0, this.playing, this.scene.soundPath());
+      this.sound.hush(vid);
+      this.sound.update(this.F, this.tl.t, t0, this.playing && !vid, this.scene.soundPath());
     } else if (this.F) this.sound.update(this.F, this.tl.t, this.tl.t, false); // exporting: flight sounds off
     requestAnimationFrame((t) => this.loop(t));
   }
@@ -467,6 +484,14 @@ class App {
   // jittered sub-renders and show their average (anti-aliasing like a paused cinematic frame), then
   // stop drawing until something changes.
   renderOrRefine() {
+    if (this.videoOn()) {
+      const v = this.video.v, k = ["video", this.tl.t, v.currentTime, v.seeking, this.video.pics, this.scene.version].join();
+      if (this.refine?.n) this.refine.end();
+      if (this.playing || k !== this.refineKey) this.render();
+      this.refineKey = k;
+      this.still = 0;
+      return;
+    }
     const sc = this.scene, key = [this.tl.t, sc.mode, this.el.chase.value, sc.version, ...sc.camera.matrixWorld.elements].join();
     if (this.playing || key !== this.refineKey) {
       if (this.refine?.n) this.refine.end();
@@ -491,7 +516,7 @@ class App {
     this.tl.reset(this.F);
     this.el.play.classList.add("on");
   }
-  pause() { this.playing = false; this.el.play.classList.remove("on"); }
+  pause() { this.playing = false; this.video.v?.pause(); this.el.play.classList.remove("on"); }
   seek(t) {
     this.tl.t = Math.max(this.F.tMin, Math.min(this.F.tMax, t));
     this.tl.reset(this.F);
@@ -514,9 +539,10 @@ class App {
   // The Export panel's notes: what each choice means, and how long the video will be.
   updateExportInfo() {
     if (!this.F) return;
-    const el = this.el, dash = el.xview.value === "dash", reel = el.xcam.value === "highlights", quick = reel && el.xquick.checked;
-    el.xviewhint.textContent = dash ? "Charts, readouts and the 3D view." : "Only the 3D view, filling the frame.";
-    el.xcamhint.textContent = { highlights: "Cuts between the other three at the key moments.", chase: "Follows beside the rocket, from the angle you have set.", ground: "From a tripod near the pad, like real launch footage.", onboard: "From the rocket, looking down at the fins." }[el.xcam.value];
+    const el = this.el, dash = el.xview.value === "dash", reel = el.xcam.value === "highlights", quick = reel && el.xquick.checked, vid = el.xcam.value === "video";
+    el.xviewhint.textContent = dash ? `Charts, readouts and ${vid ? "your video" : "the 3D view"}.` : `Only ${vid ? "your video" : "the 3D view"}, filling the frame.`;
+    el.xview.el.querySelector('[data-v="3d"]').textContent = vid ? "Video only" : "3D view only";
+    el.xcamhint.textContent = { highlights: "Cuts between the other three at the key moments.", chase: "Follows beside the rocket, from the angle you have set.", ground: "From a tripod near the pad, like real launch footage.", onboard: "From the rocket, looking down at the fins.", video: "Your own launch video, with the 3D view where it has no footage." }[el.xcam.value];
     el.xquickrow.hidden = !reel;
     el.xreadrow.hidden = dash;
     const fps = +el.xfps.value, n = this.exporter.plan(el.xrange.value, fps, this.exportView(), quick).times.length, sec = n / fps;
@@ -561,7 +587,7 @@ class App {
     try {
       const o = this.exportOpts(kind), v = this.exportView();
       if (kind === "png") await ex.png(o, progress, v);
-      else await ex.mp4(el.xrange.value, +el.xfps.value, progress, o, v, v.reel && el.xquick.checked);
+      else await ex.mp4(el.xrange.value, +el.xfps.value, progress, o, v, v.reel && !v.video && el.xquick.checked);
     } catch (e) {
       alert("Export failed: " + e.message);
       console.error(e);
@@ -667,9 +693,9 @@ class App {
     el.speed.onchange = () => { this.tl.speed = +el.speed.value; this.updateExportInfo(); };
     el.auto.onchange = () => { this.tl.auto = el.auto.checked; this.updateExportInfo(); };
     el.cam.onchange = () => {
-      this.tl.reel = el.cam.value === "highlights";
+      this.tl.reel = ["highlights", "video"].includes(el.cam.value); // (Video: the 3D shots where it has no footage)
       if (!this.tl.reel) this.scene.setMode(el.cam.value, true);
-      el.chase.disabled = !["chase", "highlights"].includes(el.cam.value);
+      el.chase.disabled = !["chase", "highlights", "video"].includes(el.cam.value);
       if (this.F) { this.tl.reset(this.F); this.updateExportInfo(); this.render(); }
     };
     el.light.onchange = () => this.scene.applyPreset(el.light.value);
@@ -734,7 +760,7 @@ class App {
       else if (e.key === "f" || e.key === "F") this.toggleFullscreen();
       else if (e.key === "m" || e.key === "M") el.bsound.click();
       else if (e.key === "t" || e.key === "T") this.setThemePref(FV.T.name === "dark" ? "light" : "dark");
-      else if (e.key === "c" || e.key === "C") { el.cam.value = { highlights: "chase", chase: "ground", ground: "onboard", onboard: "highlights" }[el.cam.value]; el.cam.onchange(); }
+      else if (e.key === "c" || e.key === "C") { el.cam.value = { highlights: "chase", chase: "ground", ground: "onboard", onboard: this.video.lift != null ? "video" : "highlights", video: "highlights" }[el.cam.value]; el.cam.onchange(); }
       else if (e.key === "?") document.getElementById("phelp").togglePopover();
     });
   }

@@ -44,10 +44,24 @@ FV.LoadUI = class {
   async take(files) {
     this.err.textContent = "";
     if (!files.length) return;
+    // A launch video: on its own it goes on the flight on screen, with a log it waits for Show flight.
+    const vids = files.filter((f) => FV.VIDEO_EXT.test(f.name));
+    let verr = "";
+    if (vids.length) {
+      files = files.filter((f) => !vids.includes(f));
+      this.err.textContent = "Opening the video";
+      try { this.vid = await FV.LaunchVideo.open(vids[0]); } catch (e) { this.vid = null; verr = e.message; }
+      this.err.textContent = verr;
+      const box = document.getElementById("vidbox");
+      box.hidden = !this.vid;
+      box.textContent = `Launch video: ${vids[0].name}`;
+      if (!files.length) { if (this.vid && !this.pending) this.startVideo(); return; }
+    }
+    this.pending = false;
     const orks = files.filter((f) => /\.ork$/i.test(f.name)), logs = files.filter((f) => !/\.ork$/i.test(f.name));
     if (orks.length) {
       try { await this.takeOrk(orks[0]); } catch (e) { this.err.textContent = e.message; this.ork = null; this.orkbox.hidden = true; this.btn.disabled = true; return; }
-      if (!logs.some((f) => FV.Import.LOG_EXT.test(f.name))) { this.cfg = null; this.found.hidden = this.adjust.hidden = true; return; }
+      if (!logs.some((f) => FV.Import.LOG_EXT.test(f.name))) { this.cfg = null; this.found.hidden = this.adjust.hidden = true; this.pending = true; if (verr) this.err.textContent = verr; return; }
       files = logs;
     }
     try {
@@ -57,8 +71,9 @@ FV.LoadUI = class {
       this.cfg = FV.Import.guess(tables, meta);
       // A design dropped along with a log is the rocket for that log.
       if (orks.length) document.getElementById("orkfly")?.closest("tr").remove(); else { this.ork = null; this.orkbox.hidden = true; }
-      this.err.textContent = "";
+      this.err.textContent = verr;
       this.render();
+      this.pending = !this.btn.disabled;
     } catch (e) {
       this.err.textContent = e.message;
       this.found.hidden = this.adjust.hidden = true;
@@ -191,6 +206,20 @@ FV.LoadUI = class {
     if (c.events && !c.tables[e[0]].str[e[1]]) throw new Error("Events: that column holds numbers; pick the column of event names.");
   }
 
+  finish() {
+    this.pending = false;
+    this.dlg.close();
+    if (this.vid) this.startVideo();
+  }
+  startVideo() {
+    const v = this.vid;
+    this.vid = null;
+    document.getElementById("vidbox").hidden = true;
+    this.err.textContent = "";
+    if (this.dlg.open) this.dlg.close();
+    this.app.video.use(v);
+  }
+
   build() {
     this.err.textContent = "";
     try {
@@ -199,14 +228,14 @@ FV.LoadUI = class {
         // Only a design: one of its simulations, or the flight that is up.
         const v = document.getElementById("orkfly").value;
         if (v === "now") this.app.flyOrk(); else this.app.showUpload({ ...FV.Ork.flight(this.ork.sims[+v], this.ork.spec.name), file: this.ork.spec.file });
-        this.dlg.close();
+        this.finish();
         return;
       }
       this.readForm();
       const raw = FV.Import.build(this.cfg);
       if (this.ork) raw.rocket_model = "ork";
       this.app.showUpload(raw);
-      this.dlg.close();
+      this.finish();
     } catch (e) {
       this.err.textContent = e.message;
       console.error(e);

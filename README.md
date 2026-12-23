@@ -39,6 +39,7 @@ It is one HTML page and plain JavaScript. There is no framework and no build ste
 - **Chase** follows the rocket. Measured acceleration pushes it around in the frame.
 - **Tripod** films from 40 m away, like real launch footage, zoomed to fit the rocket on the pad.
 - **Onboard** looks down the body at the fins.
+- **Video** shows your own launch video instead of the 3D view. It appears once you load one (see below).
 
 On flights above 2.5 km, Highlights uses the tripod only for liftoff, because the rocket is soon too small to see.
 
@@ -71,6 +72,8 @@ Drop files anywhere on the page. You need a time column and an altitude or press
 
 **OpenRocket files.** Opening an `.ork` file builds its rocket in 3D: nose shapes, transitions, trapezoidal, elliptical and freeform fins, and any number of stages, each dropped when the simulation drops it. You can fly one of its simulations, or put the rocket on the flight on screen. To see a real flight with your own rocket, drop the `.ork` and the log together. OpenRocket normally saves only summary figures, so run the simulation, choose **File > Save as**, and pick **All simulated data** under **Save options**. Files from OpenRocket 24.12 and 26.11 have been tried. Pods, side boosters and tube fins aren't drawn. A simulation that lands more than 25 km away is drawn closer in, because the modelled ground ends there.
 
+**Launch video.** Drop a video of the launch on the page, alone or with the log. Find the moment the rocket starts to move and press **Liftoff is here**, and it plays in step with the charts, with its own sound (muted when sped up). Where the video has no footage of the flight, the 3D view shows. Burnout remembers the liftoff moment for that file, but the video has to be loaded again after a reload. To change it or remove the video, open **Settings**. iPhones often record HEVC, which not every browser plays; an H.264 MP4 works everywhere.
+
 **Files that aren't flights** are refused with the reason: pressure that isn't outside air, a climb or fall no rocket could make, a peak above 1,000 km, or plain noise. Odd flights still load.
 
 The format for a custom logger is in [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md).
@@ -79,7 +82,7 @@ The format for a custom logger is in [docs/DATA_FORMAT.md](docs/DATA_FORMAT.md).
 
 **Export** saves an MP4, or a PNG of the moment on screen.
 
-- **Show** is either the **Dashboard** (the whole screen, with charts and readouts) or the **3D view only**.
+- **Show** is either the **Dashboard** (the whole screen, with charts and readouts) or the **3D view only** (**Video only** with the Video camera).
 - **Camera** is the camera that films the 3D part in both cases. It starts on the one you are using.
 - **Speed through the quiet parts** appears with the Highlights camera. It plays the coast and descent faster and the key moments at normal speed. With it off, the video runs at the speed set in the bar.
 - **Resolution** is 1080p or 4K. Each frame is four renders averaged together, with 3D ground, more plants and finer shadows. On an RTX 5070 laptop a 4K frame of the 3D view takes about 0.4 s, and 1080p about 0.1 s. The first export downloads about 65 MB of extra scenery.

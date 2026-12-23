@@ -44,6 +44,13 @@ FV.Sound = class {
     else if (this.ctx) this.ctx.suspend();
   }
 
+  // Silence while the user's own video plays its sound instead.
+  hush(on) {
+    if (!this.v || on === this.hushed) return;
+    this.hushed = on;
+    this.v.master.gain.setTargetAtTime(on ? 0 : 0.8, this.ctx.currentTime, 0.03);
+  }
+
   // Each animation frame. t0: flight time on the previous frame. path(t): { delay, dist } from the
   // rocket to the listener (see FV.Sound.drive).
   update(F, t, t0, playing, path) {

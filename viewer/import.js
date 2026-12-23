@@ -822,8 +822,13 @@ FV.Import = (() => {
       if (a != null) { const [b] = firstSustained(ti, Array.from(az, (v) => v < 0), 0.05, a + 0.3); burn2 = [a, b ?? a + 2]; }
     }
     if (!burn2) tStage = null; else if (tStage == null || tStage < tBurn || tStage > burn2[1]) tStage = Math.max(tBurn + 0.2, burn2[0] - 1.2);
+    const tEnd = tb[tb.length - 1], iEnd = upperBound(tb, tEnd - 5), final = median(Array.from(agl.subarray(iEnd)));
+    // On a low flight the landing comes soon after, and its bump can be harder than the parachute opening: look
+    // no later than just before the rocket is down.
+    let tDown = Infinity;
+    for (let i = ia + 1; i < tb.length; i++) if (agl[i] <= final + 3) { if (tb[i] - 0.5 > tApo + 1) tDown = tb[i] - 0.5; break; }
     let ish = null;
-    if (!derivedAcc) { let m = Infinity; for (let i = 0; i < ti.length; i++) if (ti[i] >= tApo - 3 && ti[i] <= Math.min(tApo + 15, (tMain ?? Infinity) - 1) && az[i] < m) { m = az[i]; ish = i; } }
+    if (!derivedAcc) { let m = Infinity; for (let i = 0; i < ti.length; i++) if (ti[i] >= tApo - 3 && ti[i] <= Math.min(tApo + 15, tDown, (tMain ?? Infinity) - 1) && az[i] < m) { m = az[i]; ish = i; } }
     // The strongest pull against the axis is the chute opening (the lines going taut). When the
     // ejection charge fired noticeably earlier, it shows before that as a separate jolt: one very short
     // spike (tens of ms) well above the drag around it. Then the charge is "ejection" and that pull
@@ -844,7 +849,6 @@ FV.Import = (() => {
         if (ti[b] - ti[a] < 0.06) iej = a;
       }
     }
-    const tEnd = tb[tb.length - 1], iEnd = upperBound(tb, tEnd - 5), final = median(Array.from(agl.subarray(iEnd)));
     let tLand = null;
     // A log that stops while the rocket is still coming down: it lands where that descent meets the
     // ground, if that is close; otherwise there is no landing.

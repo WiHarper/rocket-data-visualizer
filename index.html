@@ -60,11 +60,12 @@
 <div id="main">
 <div id="stage">
   <canvas id="c3d"></canvas>
+  <canvas id="vcv" hidden></canvas>
   <canvas id="hud"></canvas>
   <div id="hbar">
     <span id="brand" title="Burnout, a rocket flight-log viewer"><img src="favicon.ico" alt="">Burnout</span>
     <span id="flight"></span>
-    <button id="bload" class="primary" title="Open your own flight log (CSV) or rocket (.ork). Files stay on your computer.">Load data</button>
+    <button id="bload" class="primary" title="Open your own flight log (CSV), rocket (.ork) or launch video. Files stay on your computer.">Load data</button>
   </div>
 </div>
 </div>
@@ -79,7 +80,7 @@
     <button data-v="1" class="on">1x</button><button data-v="2">2x</button><button data-v="5">5x</button><button data-v="20" id="fast" hidden>20x</button>
   </div>
   <div class="seg" id="cam" title="Camera (C)">
-    <button data-v="highlights" class="on">Highlights</button><button data-v="chase">Chase</button><button data-v="ground">Tripod</button><button data-v="onboard">Onboard</button>
+    <button data-v="highlights" class="on">Highlights</button><button data-v="chase">Chase</button><button data-v="ground">Tripod</button><button data-v="onboard">Onboard</button><button data-v="video" hidden>Video</button>
   </div>
   <div class="tools">
     <button id="bsound" class="quiet ico" title="Mute (M)" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
@@ -122,6 +123,11 @@
     <select id="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select>
   </label>
   <p id="qinfo" class="hint"></p>
+  <div id="vrow" hidden>
+    <h3>Launch video</h3>
+    <p class="hint" id="vname"></p>
+    <p class="prow"><button id="vline">Line up again</button><button id="vdrop">Remove</button></p>
+  </div>
 </div>
 
 <div id="pcharts" class="panel" popover="manual">
@@ -142,7 +148,7 @@
   <h2>Export</h2>
   <div class="frow"><span>Show</span><div class="seg" id="xview"><button data-v="dash" class="on">Dashboard</button><button data-v="3d">3D view only</button></div></div>
   <p class="hint under" id="xviewhint"></p>
-  <div class="frow"><span>Camera</span><div class="seg" id="xcam"><button data-v="highlights" class="on">Highlights</button><button data-v="chase">Chase</button><button data-v="ground">Tripod</button><button data-v="onboard">Onboard</button></div></div>
+  <div class="frow"><span>Camera</span><div class="seg" id="xcam"><button data-v="highlights" class="on">Highlights</button><button data-v="chase">Chase</button><button data-v="ground">Tripod</button><button data-v="onboard">Onboard</button><button data-v="video" hidden>Video</button></div></div>
   <p class="hint under" id="xcamhint"></p>
   <div class="frow" id="xquickrow"><span></span><label title="Plays the coast and the descent faster. The speed buttons are ignored."><input type="checkbox" id="xquick" checked> Speed through the quiet parts</label></div>
   <div class="frow" id="xreadrow" hidden><span></span><label><input type="checkbox" id="xread" checked> Time and altitude in the corner</label></div>
@@ -174,13 +180,14 @@
 <dialog id="dload">
   <form method="dialog" class="dhead"><h2>Load your data</h2><button value="close" aria-label="Close">&times;</button></form>
   <div id="drop">
-    <p>Drop a CSV log, an OpenRocket file, or a folder here</p>
+    <p>Drop a CSV log, an OpenRocket file, a launch video, or a folder here</p>
     <p><button id="pickf">Choose files</button> <button id="pickd">Choose a folder</button></p>
     <p class="hint">Files stay on your computer.</p>
     <input id="ffile" type="file" multiple hidden>
     <input id="fdir" type="file" webkitdirectory hidden>
   </div>
   <div id="orkbox" hidden></div>
+  <p id="vidbox" class="hint" hidden></p>
   <div id="found" hidden></div>
   <details id="adjust" hidden><summary>Adjust columns</summary><div id="map"></div></details>
   <details id="fmthelp">
@@ -199,6 +206,14 @@
   </details>
   <p id="lerr" class="errtxt"></p>
   <div class="dfoot"><button id="lbuild" class="primary" disabled>Show flight</button></div>
+</dialog>
+
+<dialog id="dvid">
+  <form method="dialog" class="dhead"><h2>Line up your video</h2><button value="close" aria-label="Close">&times;</button></form>
+  <p class="hint">Find the moment the rocket starts to move, then press Liftoff is here. Scroll on the video to zoom in.</p>
+  <div id="vbox"></div>
+  <input id="vpos" type="range" min="0" step="0.01" value="0" aria-label="Video time">
+  <div class="prow"><button id="vplay">Play</button><button id="vback">Back a frame</button><button id="vfwd">Forward a frame</button><span id="vtime" class="hint">0.00 s</span><button id="vset" class="primary">Liftoff is here</button></div>
 </dialog>
 
 <div id="modal" hidden>
@@ -225,6 +240,7 @@
 <script defer src="viewer/ork.js"></script>
 <script defer src="viewer/loadui.js"></script>
 <script defer src="viewer/sound.js"></script>
+<script defer src="viewer/video.js"></script>
 <script defer src="viewer/app.js"></script>
 </body>
 </html>

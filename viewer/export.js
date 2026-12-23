@@ -4,10 +4,11 @@
 "use strict";
 
 // What an export films: layout "dash" (the dashboard as laid out on screen) or "3d" (the 3D view alone,
-// full frame), with one of the live cameras; "highlights" cuts between the others (reel).
+// full frame), with one of the live cameras; "highlights" cuts between the others (reel), and "video" is the
+// user's own footage, with those cuts where it has none.
 FV.exportView = function (layout, cam) {
-  const full = layout === "3d", reel = cam === "highlights";
-  return { full, reel, cam: reel ? "chase" : cam, tag: `${full ? "_3d" : ""}_${cam === "ground" ? "tripod" : cam}` };
+  const full = layout === "3d", video = cam === "video", reel = cam === "highlights" || video;
+  return { full, reel, video, cam: reel ? "chase" : cam, tag: `${full ? "_3d" : ""}_${cam === "ground" ? "tripod" : cam}` };
 };
 FV.DASH = { full: false, reel: false, cam: null, tag: "" };
 
@@ -63,6 +64,7 @@ FV.Exporter = class {
   // Lay out for a W x H device-px output, run fn, restore. o: see app.exportOpts. A full-frame view sizes the 3D canvas to the whole output and switches its camera.
   async atSize(W, H, fn, o, view = FV.DASH) {
     const cine = !o.fast;
+    this.view = view;
     const app = this.app, sc = app.scene, dpr = devicePixelRatio;
     const oldMode = sc.mode, oldRest = sc.REST, oldQ = sc.qi;
     await sc.env.ready; // photo textures decoded
@@ -95,8 +97,10 @@ FV.Exporter = class {
   async frame(t, dt, o, onSub) {
     const app = this.app;
     app.tl.t = t;
-    app.render(!o.fast);
-    if (!o.fast) {
+    this.onVideo = !!this.view.video && app.video.covers(t);
+    app.render(!o.fast || this.onVideo);
+    if (this.onVideo) await app.video.frameAt(t);
+    else if (!o.fast) {
       this.cine = this.cine || new FV.Cinematic(app.scene);
       await this.cine.render(app, t, dt, o, onSub);
     }
@@ -107,7 +111,8 @@ FV.Exporter = class {
   composite(out, view = FV.DASH) {
     const app = this.app, c = out.getContext("2d");
     if (view.full) {
-      c.drawImage(app.el.c3d, 0, 0, out.width, out.height);
+      if (this.onVideo) app.video.draw(c, 0, 0, out.width, out.height);
+      else c.drawImage(app.el.c3d, 0, 0, out.width, out.height);
       if (app.el.xread.checked) this.readout(c, out.width, out.height);
       return;
     }
@@ -119,7 +124,10 @@ FV.Exporter = class {
       const r = cv.getBoundingClientRect();
       c.drawImage(cv, (r.left - st.left) * k, (r.top - st.top) * k, r.width * k, r.height * k);
     };
-    put(app.el.c3d);
+    if (this.onVideo) {
+      const r = app.el.c3d.getBoundingClientRect(), h = r.height * k;
+      app.video.draw(c, (r.left - st.left) * k, (r.top - st.top) * k, r.width * k, h, FV.LaunchVideo.strip() * h);
+    } else put(app.el.c3d);
     for (const u of app.charts.plots) put(u.ctx.canvas);
     put(app.el.hud);
   }
@@ -144,6 +152,7 @@ FV.Exporter = class {
     if (view.reel) view = { ...view, cam: FV.liveCamAt(this.app.F, t) };
     const ft = this.frameTimes(t, Math.min(this.app.F.tMax, t + 1), 30, 2);
     const dt = ft.length > 1 ? ft[1] - ft[0] : 1 / 30;
+    if (view.video && this.app.video.covers(t)) o = { ...o, fast: true }; // nothing 3D to draw: skip its download
     await this.atSize(W, H, async () => {
       await this.frame(t, dt, o, async (k, n) => { progress(k / n, `Sample ${k} of ${n}`); await yieldUI(); return this.cancel; });
       const out = canvas(W, H);
@@ -184,6 +193,7 @@ FV.Exporter = class {
     const cto = (ts) => (depth ? ts - Math.round(((nOut++ - depth) * 1e6) / fps) : undefined);
     const qOpt = cfg.bitrateMode === "quantizer" ? { avc: { quantizer: QP } } : {};
     const { times, cams } = this.plan(kind, fps, view, quick);
+    if (view.video && times.every((t) => this.app.video.covers(t))) o = { ...o, fast: true }; // nothing 3D to draw: skip its download
     // Soundtrack: rendered from the same frame times before the video (it takes a second or two).
     if (this.app.el.xsound.checked) progress(0, "Sound");
     const audio = this.app.el.xsound.checked ? await this.soundtrack(times, fps, view, cams) : null;
@@ -277,6 +287,7 @@ FV.Exporter = class {
     });
     enc.configure(cfg);
     const n = Math.min(buf.length, Math.round((times.length / fps) * 48000)), L = buf.getChannelData(0), R = buf.getChannelData(1), B = 4800;
+    if (view.video) await this.app.video.mixInto(L, R, times, fps);
     for (let i = 0; i < n; i += B) {
       const k = Math.min(B, n - i), data = new Float32Array(2 * k);
       data.set(L.subarray(i, i + k), 0);
