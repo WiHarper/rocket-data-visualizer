@@ -485,7 +485,7 @@ class App {
   // stop drawing until something changes.
   renderOrRefine() {
     if (this.videoOn()) {
-      const v = this.video.v, k = ["video", this.tl.t, v.currentTime, v.seeking, this.video.pics, this.scene.version].join();
+      const v = this.video.v, k = ["video", this.tl.t, v.currentTime, v.seeking, this.video.pics, this.video.framed, this.scene.version].join();
       if (this.refine?.n) this.refine.end();
       if (this.playing || k !== this.refineKey) this.render();
       this.refineKey = k;

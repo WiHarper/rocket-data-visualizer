@@ -34,6 +34,78 @@ FV.LaunchVideo = class {
       v.style.transform = `translate(${this.pan[0]}px, ${this.pan[1]}px) scale(${z})`;
     }, { passive: false });
     this.dlg.addEventListener("close", () => this.v?.pause());
+    this.frameWith(this.cv);
+    $("vfit").onclick = () => this.setFrame({ ...this.frame, fill: false, z: 1 });
+    $("vfill").onclick = () => this.setFrame({ ...this.frame, fill: true, z: 1 });
+  }
+
+  // Framing. fill: covers the whole view (or else the whole video shows); z: zoom on top of that; x, y: the
+  // spot of the video (0 to 1) at the middle of the view.
+  static whole() { return { fill: false, z: 1, x: 0.5, y: 0.5 }; }
+
+  // Where the video goes in a w by h view: its corner and scale. below: the height the readouts take at the
+  // bottom, which the video keeps clear of until it is too tall to.
+  place(w, h, below = 0, f = this.frame) {
+    const W = this.v.videoWidth, V = this.v.videoHeight, H = h - below, fit = Math.min(w / W, H / V), cover = Math.max(w / W, h / V);
+    const s = (f.fill ? cover : fit) * f.z, vw = W * s, vh = V * s;
+    const put = (at, size, room, all) => (size <= room ? (room - size) / 2 : Math.min(0, Math.max(Math.min(0, all - size), all / 2 - at * size))); // no gap past its edges
+    return { x: put(f.x, vw, w, w), y: put(f.y, vh, H, h), s, vw, vh, fit, cover, max: Math.max(8 * fit, 2 * cover) };
+  }
+
+  // The same for the view on screen, in CSS pixels.
+  onScreen(f) { const r = this.cv.getBoundingClientRect(); return { r, p: this.place(r.width, r.height, FV.LaunchVideo.strip() * r.height, f) }; }
+
+  setFrame(f, save = true) {
+    this.frame = f;
+    this.framed++; // (redraws a paused view)
+    document.getElementById("vfit").classList.toggle("on", !f.fill && f.z === 1);
+    document.getElementById("vfill").classList.toggle("on", f.fill && f.z === 1);
+    if (save) try { localStorage.setItem(this.key() + "|frame", JSON.stringify(f)); } catch (e) { /* storage blocked */ }
+  }
+
+  // Put the video's corner at x, y (CSS pixels) at scale s, as far as its edges allow.
+  moveTo(x, y, s) {
+    const { r, p } = this.onScreen(), f = { ...this.frame };
+    s = Math.max(p.fit, Math.min(p.max, s));
+    f.fill = s >= p.cover * (1 - 1e-6); // zoomed in enough to fill the view: it also fills an export of another shape
+    f.z = Math.max(1, s / (f.fill ? p.cover : p.fit));
+    f.x = (r.width / 2 - x) / (this.v.videoWidth * s);
+    f.y = (r.height / 2 - y) / (this.v.videoHeight * s);
+    // Keep the middle it really got, so dragging back from an edge responds at once.
+    const q = this.onScreen(f).p;
+    f.x = q.vw > r.width ? (r.width / 2 - q.x) / q.vw : this.frame.x;
+    f.y = q.vh > r.height ? (r.height / 2 - q.y) / q.vh : this.frame.y;
+    this.setFrame(f, !this.drag);
+  }
+  // Zoom to scale s around the pointer.
+  zoomAt(e, s) {
+    const { r, p } = this.onScreen(), k = Math.max(p.fit, Math.min(p.max, s)) / p.s, px = e.clientX - r.left, py = e.clientY - r.top;
+    this.moveTo(px - (px - p.x) * k, py - (py - p.y) * k, p.s * k);
+  }
+
+  // Scroll to zoom, drag to move, double-click for Fit or Fill.
+  frameWith(cv) {
+    cv.addEventListener("wheel", (e) => { e.preventDefault(); this.zoomAt(e, this.onScreen().p.s * Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+    cv.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      const { p } = this.onScreen();
+      this.drag = { x: p.x - e.clientX, y: p.y - e.clientY };
+      cv.setPointerCapture(e.pointerId);
+    });
+    cv.addEventListener("pointermove", (e) => {
+      if (!this.drag) return;
+      const { p } = this.onScreen();
+      this.moveTo(e.clientX + this.drag.x, e.clientY + this.drag.y, p.s);
+      // Past an edge: carry on from there, so it follows as soon as the pointer turns back.
+      const q = this.onScreen().p;
+      this.drag = { x: q.x - e.clientX, y: q.y - e.clientY };
+    });
+    const end = () => { if (this.drag) { this.drag = null; if (this.v) this.setFrame(this.frame); } };
+    for (const n of ["pointerup", "pointercancel", "lostpointercapture"]) cv.addEventListener(n, end);
+    cv.addEventListener("dblclick", (e) => {
+      if (this.frame.fill) this.setFrame({ ...this.frame, fill: false, z: 1 });
+      else this.zoomAt(e, this.onScreen().p.cover);
+    });
   }
 
   // Open a file far enough to know that this browser can show it.
@@ -75,6 +147,11 @@ FV.LaunchVideo = class {
     this.pos.value = 0;
     this.zoom = 1;
     this.pan = null;
+    this.framed = 0;
+    let f = null;
+    try { f = JSON.parse(localStorage.getItem(this.key() + "|frame")); } catch (e) { /* storage blocked */ }
+    const ok = f && [f.z, f.x, f.y].every(Number.isFinite) && f.z >= 1;
+    this.setFrame(ok ? { fill: !!f.fill, z: f.z, x: f.x, y: f.y } : FV.LaunchVideo.whole(), false);
     this.row.hidden = false;
     document.getElementById("vname").textContent = file.name;
     let saved = null;
@@ -156,15 +233,20 @@ FV.LaunchVideo = class {
     tl.t = Math.max(t0, v.currentTime - this.lift);
   }
 
-  // Draw the current picture into a box, whole, with plain bars around it.
+  // Draw the current picture into a box, framed as the user set it, with plain bars where it doesn't reach.
   draw(c, x, y, w, h, below = 0) {
-    const v = this.v, H = h - below, s = Math.min(w / v.videoWidth, H / v.videoHeight), vw = v.videoWidth * s, vh = v.videoHeight * s;
+    const p = this.place(w, h, below);
+    c.save();
+    c.beginPath();
+    c.rect(x, y, w, h);
+    c.clip();
     c.fillStyle = "#141517";
     c.fillRect(x, y, w, h);
     c.imageSmoothingQuality = "high";
-    c.drawImage(v, x + (w - vw) / 2, y + (H - vh) / 2, vw, vh);
+    c.drawImage(this.v, x + p.x, y + p.y, p.vw, p.vh);
+    c.restore();
   }
-  // Live: into its canvas over the 3D view, clear of the readouts along the bottom.
+  // Live: into its canvas over the 3D view.
   paint() { this.draw(this.cv.getContext("2d"), 0, 0, this.cv.width, this.cv.height, FV.LaunchVideo.strip() * this.cv.height); }
   static strip() { return 92 / FV.L.view.h; }
 
